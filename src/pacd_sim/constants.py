@@ -32,7 +32,6 @@ DIAGNOSTIC_BASELINE_FILES: Final = (
 GUARDED_SCENARIO_FILES: Final = (
     "diagnostic_guarded_benign.yaml",
     "diagnostic_guarded_adverse.yaml",
-    "diagnostic_collateral_review_denied.yaml",
 )
 MISSION_WEIGHT_SCENARIO_FILES: Final = (
     "diagnostic_mission_core_high.yaml",
@@ -63,6 +62,8 @@ SERVICE_TOPOLOGY_FILES: Final = (
     "diagnostic_service_topology_saas_down.yaml",
     "diagnostic_service_topology_cloud_down.yaml",
 )
+COLLATERAL_DENIED_FILE: Final = "diagnostic_collateral_review_denied.yaml"
+# Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,
     "diagnostic_maintenance_window.yaml",
@@ -80,6 +81,7 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     *ENTERPRISE_POPULATION_FILES,
     *ASSET_CREDENTIAL_SCENARIO_FILES,
     *SERVICE_TOPOLOGY_FILES,
+    COLLATERAL_DENIED_FILE,
 )
 
 
@@ -112,5 +114,6 @@ def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
             *ENTERPRISE_POPULATION_FILES,
             *ASSET_CREDENTIAL_SCENARIO_FILES,
             *SERVICE_TOPOLOGY_FILES,
+            COLLATERAL_DENIED_FILE,
         )
     return True

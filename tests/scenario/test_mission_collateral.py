@@ -1,14 +1,17 @@
 """Charge verified guarded outages while retaining background mission loss."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 from conftest import CONFIG_ROOT, IsolatedWorkspace
 
+from pacd_sim.constants import DIAGNOSTIC_SCENARIO_FILES, SERVICE_TOPOLOGY_FILES
 from pacd_sim.harness.run import load_yaml_config
 from pacd_sim.metrics.mission_impact import MissionAction, MissionPoint, mission_collateral
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.evidence_validation import _select_controlled_yaml
 
 from .test_approval_burden import Command
 
@@ -129,3 +132,16 @@ def test_verified_cost_and_dispatch_binding(
         assert action["action_id"] == event["verification"]["action_id"]
         assert action["execution_id"] == event["verification"]["execution_id"]
         assert action["rolled_back"] is rollback
+
+
+def test_previous_producer_can_resolve_its_last_governed_scenario(tmp_path: Path) -> None:
+    # A producer checkout predating MIS-005 has no denied-control fixture.
+    root = CONFIG_ROOT / "scenarios"
+    for filename in DIAGNOSTIC_SCENARIO_FILES:
+        if filename != "diagnostic_collateral_review_denied.yaml":
+            shutil.copyfile(root / filename, tmp_path / filename)
+    target = SERVICE_TOPOLOGY_FILES[-1]
+    expected = load_yaml_config(root / target)
+    assert _select_controlled_yaml(
+        tmp_path, DIAGNOSTIC_SCENARIO_FILES, canonical_sha256(expected), "scenario"
+    ) == (target, expected)
