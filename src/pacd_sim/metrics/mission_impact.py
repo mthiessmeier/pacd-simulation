@@ -1,6 +1,7 @@
 """Time integrals of binary mission availability, loss and critical-function outages."""
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain, pairwise
 
@@ -140,4 +141,101 @@ def critical_outage(
         "possible_function_ticks": len(critical) * horizon,
         "any_outage_ticks": any_outage,
         "any_outage_fraction": any_outage / horizon if horizon else None,
+    }
+
+
+@dataclass(frozen=True)
+class MissionAction:
+    """Identifiers of one independently replayed, verified defensive dispatch."""
+
+    request_digest: str
+    action_id: str
+    execution_id: str
+
+
+@dataclass(frozen=True)
+class MissionPoint:
+    """Mission membership at reset or after a verified execution or rollback."""
+
+    tick: int
+    operational: tuple[str, ...]
+    action: MissionAction | None = None
+    rollback: bool = False
+
+
+def mission_collateral(
+    weights: Mapping[str, float], timeline: Sequence[MissionPoint], horizon: int
+) -> dict[str, object]:
+    """Charge each outage to its opening transition, for as long as it stays open."""
+    snapshots = [(point.tick, point.operational) for point in timeline]
+    rates = {mission: Fraction(str(weight)) for mission, weight in weights.items()}
+    unattributed = dict.fromkeys(weights, 0)
+    ticks_by_action: dict[MissionAction, dict[str, int]] = {}
+    rolled_back: set[MissionAction] = set()
+    owners: dict[str, MissionAction | None] = {}
+    intervals = _mission_intervals(weights, snapshots, horizon)
+    for index, (point, (duration, up)) in enumerate(zip(timeline, intervals, strict=True)):
+        action = point.action
+        if (index == 0) != (action is None) or (point.rollback and action is None):
+            raise ValueError("mission timeline requires reset followed by bound transitions")
+        if action is not None:
+            if point.rollback:
+                if action not in ticks_by_action or action in rolled_back:
+                    raise ValueError("rollback requires a preceding execution")
+                rolled_back.add(action)
+            else:
+                if action in ticks_by_action:
+                    raise ValueError("duplicate mission execution")
+                ticks_by_action[action] = {}
+        for mission in up:
+            owners.pop(mission, None)
+        for mission in rates.keys() - up:
+            owner = owners.setdefault(mission, action)
+            if owner is None:
+                unattributed[mission] += duration
+            else:
+                ticks = ticks_by_action[owner]
+                ticks[mission] = ticks.get(mission, 0) + duration
+
+    attributed = dict.fromkeys(weights, 0)
+    per_action = []
+    total = Fraction()
+    for action, ticks in ticks_by_action.items():
+        cost = Fraction()
+        for mission, duration in ticks.items():
+            attributed[mission] += duration
+            cost += rates[mission] * duration
+        total += cost
+        per_action.append(
+            {
+                "action_id": action.action_id,
+                "execution_id": action.execution_id,
+                "request_digest": action.request_digest,
+                "rolled_back": action in rolled_back,
+                "attributed_ticks_by_mission": dict(sorted(ticks.items())),
+                "weighted_cost": float(cost),
+            }
+        )
+    possible = sum(rates.values(), Fraction()) * horizon
+    unassigned_cost = sum((rates[m] * n for m, n in unattributed.items()), Fraction())
+    return {
+        "format": "pacd-mission-collateral-v1",
+        "metric_id": "MIS-005",
+        "attribution_model": "guarded_outage_onset_v1",
+        "clock_unit": "simulation_ticks",
+        "horizon_ticks": horizon,
+        "per_action": per_action,
+        "per_mission": [
+            {
+                "mission_id": mission,
+                "criticality": weights[mission],
+                "attributed_ticks": attributed[mission],
+                "unattributed_ticks": unattributed[mission],
+            }
+            for mission in sorted(weights)
+        ],
+        "weighted_cost": float(total),
+        "unattributed_weighted_loss": float(unassigned_cost),
+        "possible_weighted_ticks": float(possible),
+        "cost_fraction_exact": str(total / possible) if possible else None,
     }
