@@ -32,6 +32,7 @@ DIAGNOSTIC_BASELINE_FILES: Final = (
 GUARDED_SCENARIO_FILES: Final = (
     "diagnostic_guarded_benign.yaml",
     "diagnostic_guarded_adverse.yaml",
+    "diagnostic_collateral_review_denied.yaml",
 )
 MISSION_WEIGHT_SCENARIO_FILES: Final = (
     "diagnostic_mission_core_high.yaml",

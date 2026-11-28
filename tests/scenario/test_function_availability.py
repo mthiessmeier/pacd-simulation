@@ -136,7 +136,9 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         run_dir=invalid,
         manifest=json.loads((invalid / "manifest.json").read_bytes()),
     ).identity_assured
-    rejected = command("metrics", str(invalid), "--function-availability", code=1)
+    rejected = command(
+        "metrics", str(invalid), "--function-availability", "--mission-collateral", code=1
+    )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
 
     for slot, reason in zip(
@@ -149,13 +151,13 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         )
         harness._retain_interrupted_evidence(ws.root, owned, reason)
 
-    direct = command("metrics", valid, "--function-availability")
+    direct = command("metrics", valid, "--function-availability", "--mission-collateral")
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
         == 14
     )
     for inlet in (plan_args, reg_args):
-        report = command("metrics", *inlet, "--function-availability")
+        report = command("metrics", *inlet, "--function-availability", "--mission-collateral")
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
             "COMPLETED",
@@ -175,6 +177,6 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
     run = command("diagnostic", "--seed", "424242")["run_dir"]
     previous = command("metrics", run)
     assert "guarded_review" not in previous["metrics"]
-    assert canonical_json_bytes(command("metrics", run, "--function-availability")) == (
-        canonical_json_bytes(previous)
-    )
+    assert canonical_json_bytes(
+        command("metrics", run, "--function-availability", "--mission-collateral")
+    ) == (canonical_json_bytes(previous))

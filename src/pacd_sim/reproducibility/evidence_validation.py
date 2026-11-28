@@ -62,9 +62,10 @@ from pacd_sim.harness.static_review import (
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.mission_impact import (
-    MissionSnapshot,
+    MissionPoint,
     critical_outage,
     function_availability,
+    mission_collateral,
     mission_loss,
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
@@ -641,7 +642,7 @@ def _expected_event_rows(
     canonical_config: Mapping[str, object],
     seed: int,
     *,
-    mission_snapshots: list[MissionSnapshot] | None = None,
+    mission_timeline: list[MissionPoint] | None = None,
 ) -> list[dict[str, object]]:
     scenario = cast(dict[str, object], canonical_config["scenario"])
     baseline_definition = cast(dict[str, object], canonical_config["baseline_definition"])
@@ -706,8 +707,8 @@ def _expected_event_rows(
         )
 
     initial_availability = evaluate_availability(environment) if guarded is not None else None
-    if mission_snapshots is not None and initial_availability is not None:
-        mission_snapshots.append((0, initial_availability.operational_mission_ids))
+    if mission_timeline is not None and initial_availability is not None:
+        mission_timeline.append(MissionPoint(0, initial_availability.operational_mission_ids))
     emit(
         "run_started",
         tick=0,
@@ -730,7 +731,7 @@ def _expected_event_rows(
     actions_processed = False
     governor = SafetyGovernor(_build_policy(policy_config))
     queue = (
-        ExpectedReviewQueue(guarded, governor, rows, mission_snapshots)
+        ExpectedReviewQueue(guarded, governor, rows, mission_timeline)
         if guarded is not None
         else None
     )
@@ -1158,6 +1159,7 @@ class RetainedEvidenceValidation:
     document_identities: Mapping[str, _StableParquetIdentity] | None = None
     document_ingestion_failed: bool = False
     parquet_ingestion_failed: bool = False
+    mission_collateral: dict[str, object] | None = None
     mission_impact: dict[str, object] | None = None
     mission_recovery: dict[str, object] | None = None
     critical_outage: dict[str, object] | None = None
@@ -1728,6 +1730,7 @@ def validate_retained_evidence(
     *,
     repo_root: Path | str | None,
     include_function_availability: bool = False,
+    include_mission_collateral: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
     include_critical_outage: bool = False,
@@ -1747,6 +1750,7 @@ def validate_retained_evidence(
     document_identities: dict[str, _StableParquetIdentity] = {}
     document_ingestion_failed = False
     parquet_ingestion_failed = False
+    collateral = None
     impact = None
     recovery = None
     outage = None
@@ -1824,15 +1828,16 @@ def validate_retained_evidence(
                 document_sha256=document_sha256,
                 document_identities=document_identities,
             )
-        snapshots: list[MissionSnapshot] = []
+        timeline: list[MissionPoint] = []
         if (
             include_function_availability
+            or include_mission_collateral
             or include_mission_impact
             or include_mission_recovery
             or include_critical_outage
         ):
             expected_rows = _expected_event_rows(
-                expected_config, cast(int, seed), mission_snapshots=snapshots
+                expected_config, cast(int, seed), mission_timeline=timeline
             )
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
@@ -1878,7 +1883,7 @@ def validate_retained_evidence(
                 raw_file_identity=raw_file_identity,
                 summary_file_identity=summary_file_identity,
             )
-        if snapshots:
+        if timeline:
             scenario = ScenarioConfig.model_validate(expected_config["scenario"])
             if (
                 scenario.guarded_review is not None
@@ -1886,8 +1891,15 @@ def validate_retained_evidence(
             ):
                 horizon = scenario.guarded_review.end_tick
                 mission_ids = [mission.id for mission in scenario.missions]
+                snapshots = [(point.tick, point.operational) for point in timeline]
                 if include_function_availability:
                     availability = function_availability(mission_ids, snapshots, horizon)
+                if include_mission_collateral:
+                    collateral = mission_collateral(
+                        {mission.id: mission.criticality for mission in scenario.missions},
+                        timeline,
+                        horizon,
+                    )
                 if include_mission_impact:
                     impact = mission_loss(
                         {mission.id: mission.criticality for mission in scenario.missions},
@@ -1933,6 +1945,7 @@ def validate_retained_evidence(
         document_identities=document_identities,
         document_ingestion_failed=document_ingestion_failed,
         parquet_ingestion_failed=parquet_ingestion_failed,
+        mission_collateral=collateral,
         mission_impact=impact,
         mission_recovery=recovery,
         critical_outage=outage,

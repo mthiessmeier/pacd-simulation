@@ -19,7 +19,7 @@ from pacd_sim.execution.verification import (
     expected_sensing_profile,
 )
 from pacd_sim.governance.governor import PolicyDecision, SafetyGovernor
-from pacd_sim.metrics.mission_impact import MissionSnapshot
+from pacd_sim.metrics.mission_impact import MissionAction, MissionPoint
 from pacd_sim.oversight.review_brief import IMPACT_ASSUMPTION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.schema import (
@@ -47,12 +47,17 @@ def expected_availability(report: AvailabilityReport) -> dict[str, int | str]:
 def _expected_mission_effect(
     before: EnvironmentState,
     after: EnvironmentState,
-    mission_snapshots: list[MissionSnapshot] | None = None,
+    mission_timeline: list[MissionPoint] | None,
+    action: MissionAction,
+    *,
+    rollback: bool = False,
 ) -> dict[str, object]:
     previous = evaluate_availability(before)
     current = evaluate_availability(after)
-    if mission_snapshots is not None:
-        mission_snapshots.append((after.tick, current.operational_mission_ids))
+    if mission_timeline is not None:
+        mission_timeline.append(
+            MissionPoint(after.tick, current.operational_mission_ids, action, rollback)
+        )
     was_up = set(previous.operational_mission_ids)
     now_up = set(current.operational_mission_ids)
     groups = {
@@ -138,12 +143,12 @@ class ExpectedReviewQueue:
         config: GuardedReviewConfig,
         governor: SafetyGovernor,
         rows: list[dict[str, object]],
-        mission_snapshots: list[MissionSnapshot] | None = None,
+        mission_timeline: list[MissionPoint] | None = None,
     ) -> None:
         self.config = config
         self.governor = governor
         self.rows = rows
-        self.mission_snapshots = mission_snapshots
+        self.mission_timeline = mission_timeline
         self.pending: list[_ExpectedRequest] = []
         self.history: list[tuple[BaselineObservation, bool]] = []
 
@@ -397,10 +402,11 @@ class ExpectedReviewQueue:
             verification=verification.model_dump(mode="json"),
             dispatch_prestate_matches=True,
         )
+        source = MissionAction(req.digest, action.id, execution_id)
         record(
             "mission_effect",
             stage="execution",
-            **_expected_mission_effect(before, after, self.mission_snapshots),
+            **_expected_mission_effect(before, after, self.mission_timeline, source),
         )
         if not self.config.rollback:
             return after
@@ -419,6 +425,6 @@ class ExpectedReviewQueue:
         record(
             "mission_effect",
             stage="rollback",
-            **_expected_mission_effect(after, before, self.mission_snapshots),
+            **_expected_mission_effect(after, before, self.mission_timeline, source, rollback=True),
         )
         return before
