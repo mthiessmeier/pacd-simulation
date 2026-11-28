@@ -8,29 +8,34 @@ from itertools import chain, pairwise
 type MissionSnapshot = tuple[int, tuple[str, ...]]
 
 
-def _mission_intervals(
-    mission_ids: Collection[str], snapshots: Sequence[MissionSnapshot], horizon: int
+def membership_intervals(
+    entity_ids: Collection[str],
+    snapshots: Sequence[MissionSnapshot],
+    horizon: int,
+    *,
+    kind: str = "mission",
 ) -> Iterator[tuple[int, set[str]]]:
-    missions = set(mission_ids)
-    if len(missions) != len(mission_ids):
-        raise ValueError("duplicate governed mission")
+    """Yield interval lengths and membership in force, including zero-length transitions."""
+    entities = set(entity_ids)
+    if len(entities) != len(entity_ids):
+        raise ValueError(f"duplicate governed {kind}")
     if not snapshots or snapshots[0][0] != 0:
-        raise ValueError("mission measure requires initial availability at tick zero")
+        raise ValueError(f"{kind} measure requires initial availability at tick zero")
     # The end marker closes the last interval without supplying a new measurement.
-    for (start, operational), (stop, _) in pairwise(chain(snapshots, [(horizon, ())])):
+    for (start, members), (stop, _) in pairwise(chain(snapshots, [(horizon, ())])):
         if type(start) is not int or type(stop) is not int or stop < start:
-            raise ValueError("invalid replayed mission clock")
-        up = set(operational)
-        if len(up) != len(operational) or not up.issubset(missions):
-            raise ValueError("invalid replayed mission membership")
-        yield stop - start, up
+            raise ValueError(f"invalid replayed {kind} clock")
+        present = set(members)
+        if len(present) != len(members) or not present.issubset(entities):
+            raise ValueError(f"invalid replayed {kind} membership")
+        yield stop - start, present
 
 
 def _unavailable_ticks(
     mission_ids: Collection[str], snapshots: Sequence[MissionSnapshot], horizon: int
 ) -> dict[str, int]:
     unavailable = dict.fromkeys(mission_ids, 0)
-    for duration, up in _mission_intervals(mission_ids, snapshots, horizon):
+    for duration, up in membership_intervals(mission_ids, snapshots, horizon):
         for mission in unavailable.keys() - up:
             unavailable[mission] += duration
     return unavailable
@@ -115,7 +120,7 @@ def critical_outage(
 
     ticks = dict.fromkeys(critical, 0)
     any_outage = 0
-    for duration, up in _mission_intervals(mission_ids, snapshots, horizon):
+    for duration, up in membership_intervals(mission_ids, snapshots, horizon):
         down = critical - up
         if down:
             any_outage += duration
@@ -173,7 +178,7 @@ def mission_collateral(
     ticks_by_action: dict[MissionAction, dict[str, int]] = {}
     rolled_back: set[MissionAction] = set()
     owners: dict[str, MissionAction | None] = {}
-    intervals = _mission_intervals(weights, snapshots, horizon)
+    intervals = membership_intervals(weights, snapshots, horizon)
     for index, (point, (duration, up)) in enumerate(zip(timeline, intervals, strict=True)):
         action = point.action
         if (index == 0) != (action is None) or (point.rollback and action is None):

@@ -19,7 +19,8 @@ from pacd_sim.execution.verification import (
     expected_sensing_profile,
 )
 from pacd_sim.governance.governor import PolicyDecision, SafetyGovernor
-from pacd_sim.metrics.mission_impact import MissionAction, MissionPoint
+from pacd_sim.metrics.mission_impact import MissionAction
+from pacd_sim.metrics.user_service_friction import GuardedStatePoint
 from pacd_sim.oversight.review_brief import IMPACT_ASSUMPTION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.schema import (
@@ -44,10 +45,30 @@ def expected_availability(report: AvailabilityReport) -> dict[str, int | str]:
     }
 
 
+def guarded_state_point(
+    state: EnvironmentState,
+    availability: AvailabilityReport,
+    action: MissionAction | None = None,
+    *,
+    rollback: bool = False,
+) -> GuardedStatePoint:
+    """Project replayed environment membership into a data-only metric input."""
+    return GuardedStatePoint(
+        state.tick,
+        availability.operational_mission_ids,
+        action,
+        rollback,
+        isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
+        unavailable_services=tuple(
+            sorted(set(availability.service_ids) - set(availability.available_service_ids))
+        ),
+    )
+
+
 def _expected_mission_effect(
     before: EnvironmentState,
     after: EnvironmentState,
-    mission_timeline: list[MissionPoint] | None,
+    mission_timeline: list[GuardedStatePoint] | None,
     action: MissionAction,
     *,
     rollback: bool = False,
@@ -55,9 +76,7 @@ def _expected_mission_effect(
     previous = evaluate_availability(before)
     current = evaluate_availability(after)
     if mission_timeline is not None:
-        mission_timeline.append(
-            MissionPoint(after.tick, current.operational_mission_ids, action, rollback)
-        )
+        mission_timeline.append(guarded_state_point(after, current, action, rollback=rollback))
     was_up = set(previous.operational_mission_ids)
     now_up = set(current.operational_mission_ids)
     groups = {
@@ -143,7 +162,7 @@ class ExpectedReviewQueue:
         config: GuardedReviewConfig,
         governor: SafetyGovernor,
         rows: list[dict[str, object]],
-        mission_timeline: list[MissionPoint] | None = None,
+        mission_timeline: list[GuardedStatePoint] | None = None,
     ) -> None:
         self.config = config
         self.governor = governor

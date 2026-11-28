@@ -171,6 +171,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include time-weighted availability of each mission in verified guarded episodes",
     )
     metrics.add_argument(
+        "--user-service-friction",
+        action="store_true",
+        help="include observed session isolation and service interruption in guarded episodes",
+    )
+    metrics.add_argument(
         "--mission-collateral",
         action="store_true",
         help="include criticality-weighted outages attributed to verified defensive actions",
@@ -317,6 +322,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_sensing_freshness=arguments.sensing_freshness,
                     include_function_availability=arguments.function_availability,
                     include_mission_collateral=arguments.mission_collateral,
+                    include_user_service_friction=arguments.user_service_friction,
                     include_mission_impact=arguments.mission_impact,
                     include_mission_recovery=arguments.mission_recovery,
                     include_critical_outage=arguments.critical_outage,
@@ -334,6 +340,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 include_sensing_freshness=arguments.sensing_freshness,
                 include_function_availability=arguments.function_availability,
                 include_mission_collateral=arguments.mission_collateral,
+                include_user_service_friction=arguments.user_service_friction,
                 include_mission_impact=arguments.mission_impact,
                 include_mission_recovery=arguments.mission_recovery,
                 include_critical_outage=arguments.critical_outage,
@@ -352,6 +359,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_evidence_readings=arguments.command == "evidence-trace",
         include_sensing_freshness=arguments.command == "metrics" and arguments.sensing_freshness,
         include_mission_collateral=arguments.command == "metrics" and arguments.mission_collateral,
+        include_user_service_friction=arguments.command == "metrics"
+        and arguments.user_service_friction,
         include_mission_impact=arguments.command == "metrics" and arguments.mission_impact,
         include_function_availability=arguments.command == "metrics"
         and arguments.function_availability,

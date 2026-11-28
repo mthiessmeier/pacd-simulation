@@ -394,6 +394,7 @@ def _verify_run_impl(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
     include_critical_outage: bool = False,
@@ -508,6 +509,7 @@ def _verify_run_impl(
         workspace,
         repo_root=repo_root,
         include_mission_collateral=include_mission_collateral,
+        include_user_service_friction=include_user_service_friction,
         include_mission_impact=include_mission_impact,
         include_function_availability=include_function_availability,
         include_mission_recovery=include_mission_recovery,
@@ -981,6 +983,11 @@ def _verify_run_impl(
                 and retained_validation.function_availability is not None
             ):
                 guarded_review["function_availability"] = retained_validation.function_availability
+            if (
+                include_user_service_friction
+                and retained_validation.user_service_friction is not None
+            ):
+                guarded_review["user_service_friction"] = retained_validation.user_service_friction
             if include_mission_collateral and retained_validation.mission_collateral is not None:
                 guarded_review["mission_collateral"] = retained_validation.mission_collateral
             if include_mission_impact and retained_validation.mission_impact is not None:
@@ -1040,6 +1047,7 @@ def verify_run_with_summary(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
     include_critical_outage: bool = False,
@@ -1060,6 +1068,7 @@ def verify_run_with_summary(
             include_sensing_freshness=include_sensing_freshness,
             include_function_availability=include_function_availability,
             include_mission_collateral=include_mission_collateral,
+            include_user_service_friction=include_user_service_friction,
             include_mission_impact=include_mission_impact,
             include_mission_recovery=include_mission_recovery,
             include_critical_outage=include_critical_outage,

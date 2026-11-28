@@ -137,7 +137,12 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         manifest=json.loads((invalid / "manifest.json").read_bytes()),
     ).identity_assured
     rejected = command(
-        "metrics", str(invalid), "--function-availability", "--mission-collateral", code=1
+        "metrics",
+        str(invalid),
+        "--function-availability",
+        "--mission-collateral",
+        "--user-service-friction",
+        code=1,
     )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
 
@@ -151,13 +156,25 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         )
         harness._retain_interrupted_evidence(ws.root, owned, reason)
 
-    direct = command("metrics", valid, "--function-availability", "--mission-collateral")
+    direct = command(
+        "metrics",
+        valid,
+        "--function-availability",
+        "--mission-collateral",
+        "--user-service-friction",
+    )
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
         == 14
     )
     for inlet in (plan_args, reg_args):
-        report = command("metrics", *inlet, "--function-availability", "--mission-collateral")
+        report = command(
+            "metrics",
+            *inlet,
+            "--function-availability",
+            "--mission-collateral",
+            "--user-service-friction",
+        )
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
             "COMPLETED",
@@ -178,5 +195,11 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
     previous = command("metrics", run)
     assert "guarded_review" not in previous["metrics"]
     assert canonical_json_bytes(
-        command("metrics", run, "--function-availability", "--mission-collateral")
+        command(
+            "metrics",
+            run,
+            "--function-availability",
+            "--mission-collateral",
+            "--user-service-friction",
+        )
     ) == (canonical_json_bytes(previous))
