@@ -57,6 +57,11 @@ ASSET_CREDENTIAL_SCENARIO_FILES: Final = (
     "diagnostic_dependency_asset_down.yaml",
     "diagnostic_dependency_credential_inactive.yaml",
 )
+SERVICE_TOPOLOGY_FILES: Final = (
+    "diagnostic_service_topology_nominal.yaml",
+    "diagnostic_service_topology_saas_down.yaml",
+    "diagnostic_service_topology_cloud_down.yaml",
+)
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,
     "diagnostic_maintenance_window.yaml",
@@ -73,6 +78,7 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     *CRITICAL_OUTAGE_FILES,
     *ENTERPRISE_POPULATION_FILES,
     *ASSET_CREDENTIAL_SCENARIO_FILES,
+    *SERVICE_TOPOLOGY_FILES,
 )
 
 
@@ -104,5 +110,6 @@ def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
             *CRITICAL_OUTAGE_FILES,
             *ENTERPRISE_POPULATION_FILES,
             *ASSET_CREDENTIAL_SCENARIO_FILES,
+            *SERVICE_TOPOLOGY_FILES,
         )
     return True
