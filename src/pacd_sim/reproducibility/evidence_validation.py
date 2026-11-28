@@ -71,7 +71,11 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.guarded_review import ExpectedReviewQueue, expected_availability
+from pacd_sim.reproducibility.guarded_review import (
+    ExpectedReviewQueue,
+    expected_availability,
+    guarded_state_point,
+)
 from pacd_sim.reproducibility.manifest import (
     sha256_file,
     validate_retained_json_text_depth,
@@ -708,7 +712,7 @@ def _expected_event_rows(
 
     initial_availability = evaluate_availability(environment) if guarded is not None else None
     if mission_timeline is not None and initial_availability is not None:
-        mission_timeline.append(GuardedStatePoint.from_state(environment, initial_availability))
+        mission_timeline.append(guarded_state_point(environment, initial_availability))
     emit(
         "run_started",
         tick=0,

@@ -9,6 +9,7 @@ from pacd_sim.environment.availability import evaluate_availability
 from pacd_sim.harness import run as harness
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.guarded_review import guarded_state_point
 
 from .test_approval_burden import Command
 
@@ -73,7 +74,7 @@ def test_an_inactive_session_is_not_an_isolation() -> None:
     state = state.model_copy(
         update={"sessions": (first.model_copy(update={"active": False}), second)}
     )
-    observed = GuardedStatePoint.from_state(state, evaluate_availability(state))
+    observed = guarded_state_point(state, evaluate_availability(state))
     assert observed.isolated_sessions == ()
     assert observed.unavailable_services == ("service-local",)
 

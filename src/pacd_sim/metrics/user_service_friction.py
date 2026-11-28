@@ -3,12 +3,8 @@
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Self
 
-from pacd_sim.environment.availability import AvailabilityReport
-from pacd_sim.environment.model import EnvironmentState
 from pacd_sim.metrics.mission_impact import (
-    MissionAction,
     MissionPoint,
     MissionSnapshot,
     membership_intervals,
@@ -21,26 +17,6 @@ class GuardedStatePoint(MissionPoint):
 
     isolated_sessions: tuple[str, ...]
     unavailable_services: tuple[str, ...]
-
-    @classmethod
-    def from_state(
-        cls,
-        state: EnvironmentState,
-        availability: AvailabilityReport,
-        action: MissionAction | None = None,
-        *,
-        rollback: bool = False,
-    ) -> Self:
-        return cls(
-            state.tick,
-            availability.operational_mission_ids,
-            action,
-            rollback,
-            isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
-            unavailable_services=tuple(
-                sorted(set(availability.service_ids) - set(availability.available_service_ids))
-            ),
-        )
 
 
 @dataclass

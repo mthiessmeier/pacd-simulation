@@ -45,6 +45,26 @@ def expected_availability(report: AvailabilityReport) -> dict[str, int | str]:
     }
 
 
+def guarded_state_point(
+    state: EnvironmentState,
+    availability: AvailabilityReport,
+    action: MissionAction | None = None,
+    *,
+    rollback: bool = False,
+) -> GuardedStatePoint:
+    """Project replayed environment membership into a data-only metric input."""
+    return GuardedStatePoint(
+        state.tick,
+        availability.operational_mission_ids,
+        action,
+        rollback,
+        isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
+        unavailable_services=tuple(
+            sorted(set(availability.service_ids) - set(availability.available_service_ids))
+        ),
+    )
+
+
 def _expected_mission_effect(
     before: EnvironmentState,
     after: EnvironmentState,
@@ -56,9 +76,7 @@ def _expected_mission_effect(
     previous = evaluate_availability(before)
     current = evaluate_availability(after)
     if mission_timeline is not None:
-        mission_timeline.append(
-            GuardedStatePoint.from_state(after, current, action, rollback=rollback)
-        )
+        mission_timeline.append(guarded_state_point(after, current, action, rollback=rollback))
     was_up = set(previous.operational_mission_ids)
     now_up = set(current.operational_mission_ids)
     groups = {
