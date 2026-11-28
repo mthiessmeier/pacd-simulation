@@ -62,7 +62,6 @@ from pacd_sim.harness.static_review import (
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.mission_impact import (
-    MissionPoint,
     critical_outage,
     function_availability,
     mission_collateral,
@@ -70,6 +69,7 @@ from pacd_sim.metrics.mission_impact import (
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
+from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.guarded_review import ExpectedReviewQueue, expected_availability
 from pacd_sim.reproducibility.manifest import (
@@ -642,7 +642,7 @@ def _expected_event_rows(
     canonical_config: Mapping[str, object],
     seed: int,
     *,
-    mission_timeline: list[MissionPoint] | None = None,
+    mission_timeline: list[GuardedStatePoint] | None = None,
 ) -> list[dict[str, object]]:
     scenario = cast(dict[str, object], canonical_config["scenario"])
     baseline_definition = cast(dict[str, object], canonical_config["baseline_definition"])
@@ -708,7 +708,7 @@ def _expected_event_rows(
 
     initial_availability = evaluate_availability(environment) if guarded is not None else None
     if mission_timeline is not None and initial_availability is not None:
-        mission_timeline.append(MissionPoint(0, initial_availability.operational_mission_ids))
+        mission_timeline.append(GuardedStatePoint.from_state(environment, initial_availability))
     emit(
         "run_started",
         tick=0,
@@ -1164,6 +1164,7 @@ class RetainedEvidenceValidation:
     mission_recovery: dict[str, object] | None = None
     critical_outage: dict[str, object] | None = None
     function_availability: dict[str, object] | None = None
+    user_service_friction: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1731,6 +1732,7 @@ def validate_retained_evidence(
     repo_root: Path | str | None,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
     include_critical_outage: bool = False,
@@ -1750,6 +1752,7 @@ def validate_retained_evidence(
     document_identities: dict[str, _StableParquetIdentity] = {}
     document_ingestion_failed = False
     parquet_ingestion_failed = False
+    friction = None
     collateral = None
     impact = None
     recovery = None
@@ -1828,9 +1831,10 @@ def validate_retained_evidence(
                 document_sha256=document_sha256,
                 document_identities=document_identities,
             )
-        timeline: list[MissionPoint] = []
+        timeline: list[GuardedStatePoint] = []
         if (
             include_function_availability
+            or include_user_service_friction
             or include_mission_collateral
             or include_mission_impact
             or include_mission_recovery
@@ -1894,6 +1898,13 @@ def validate_retained_evidence(
                 snapshots = [(point.tick, point.operational) for point in timeline]
                 if include_function_availability:
                     availability = function_availability(mission_ids, snapshots, horizon)
+                if include_user_service_friction:
+                    friction = user_service_friction(
+                        [session.id for session in scenario.sessions],
+                        [service.id for service in scenario.services],
+                        timeline,
+                        horizon,
+                    )
                 if include_mission_collateral:
                     collateral = mission_collateral(
                         {mission.id: mission.criticality for mission in scenario.missions},
@@ -1946,6 +1957,7 @@ def validate_retained_evidence(
         document_ingestion_failed=document_ingestion_failed,
         parquet_ingestion_failed=parquet_ingestion_failed,
         mission_collateral=collateral,
+        user_service_friction=friction,
         mission_impact=impact,
         mission_recovery=recovery,
         critical_outage=outage,
