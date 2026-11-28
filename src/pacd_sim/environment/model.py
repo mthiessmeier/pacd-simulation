@@ -260,6 +260,7 @@ def environment_to_graph(state: EnvironmentState, *, multigraph: bool = False) -
         graph.add_node(
             asset.id,
             entity_type="asset",
+            kind=asset.kind,
             available=asset.available,
             compromised=asset.compromised,
             criticality=asset.criticality,

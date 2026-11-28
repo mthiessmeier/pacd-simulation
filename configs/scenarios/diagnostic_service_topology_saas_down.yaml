@@ -1,0 +1,92 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+protocol_version: BOOTSTRAP_DRAFT_v1
+name: diagnostic_service_topology_saas_down
+synthetic: true
+default_seed: 424242
+telemetry:
+  noise_standard_deviation: 0.0
+  delay_ticks: 1
+guarded_review:
+  capacity: 2
+  delay_ticks: 4
+  validity_ticks: 4
+  end_tick: 8
+  response: approve
+  rollback: false
+  matched_signal_mean: 0.9
+  override_policy: retain_approval
+  decision_brief: operator-preview-v1
+availability_model: required_dependencies_v1
+assets:
+  - id: asset-app
+    kind: synthetic_mission_critical_application
+    available: true
+  - id: asset-cloud
+    kind: synthetic_cloud_service
+    available: true
+  - id: asset-endpoint
+    kind: synthetic_endpoint
+    available: true
+  - id: asset-saas
+    kind: synthetic_saas
+    available: false
+identities:
+  - id: identity-a
+    role: synthetic_user
+  - id: identity-b
+    role: synthetic_user
+sessions:
+  - id: session-a
+    identity_id: identity-a
+    service_id: service-local
+  - id: session-b
+    identity_id: identity-b
+    service_id: service-app
+services:
+  - id: service-app
+    mission_id: mission-command
+  - id: service-local
+    mission_id: mission-operations
+  - id: service-saas
+    mission_id: mission-operations
+missions:
+  - id: mission-command
+    criticality: 0.5
+  - id: mission-operations
+    criticality: 0.5
+dependencies:
+  - id: dep-session-a-asset-endpoint
+    upstream_id: session-a
+    downstream_id: asset-endpoint
+    weight: 1.0
+  - id: dep-asset-endpoint-service-local
+    upstream_id: asset-endpoint
+    downstream_id: service-local
+    weight: 1.0
+  - id: dep-asset-cloud-asset-saas
+    upstream_id: asset-cloud
+    downstream_id: asset-saas
+    weight: 1.0
+  - id: dep-asset-saas-service-saas
+    upstream_id: asset-saas
+    downstream_id: service-saas
+    weight: 1.0
+  - id: dep-asset-cloud-asset-app
+    upstream_id: asset-cloud
+    downstream_id: asset-app
+    weight: 1.0
+  - id: dep-asset-app-service-app
+    upstream_id: asset-app
+    downstream_id: service-app
+    weight: 1.0
+events:
+  - id: event-a
+    tick: 1
+    kind: benign_administrative
+    identity_id: identity-a
+  - id: event-b
+    tick: 4
+    kind: benign_administrative
+    identity_id: identity-b
+actions: []
