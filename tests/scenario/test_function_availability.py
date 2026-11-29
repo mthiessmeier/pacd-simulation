@@ -144,6 +144,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--user-service-friction",
         "--polymorphism-class-coverage",
         "--action-diversity",
+        "--switching-frequency",
         code=1,
     )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
@@ -166,6 +167,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--user-service-friction",
         "--polymorphism-class-coverage",
         "--action-diversity",
+        "--switching-frequency",
     )
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
@@ -175,6 +177,12 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
     assert coverage["coverage"]["numerator"] == 0 and coverage["coverage"]["denominator"] == 6
     assert coverage["verified_actions"] == []
     assert direct["metrics"]["guarded_review"]["action_diversity"]["gini_simpson"]["value"] is None
+    guarded = direct["metrics"]["guarded_review"]
+    frequency = guarded["switching_frequency"]
+    assert frequency["transitions"] == [] and frequency["operational_cost"] is None
+    assert frequency["changes_per_tick"]["value"] == 0.0
+    assert frequency["mission_unavailability"] == guarded["mission_availability"]
+    assert frequency["mission_unavailability"]["unavailable_mission_ticks"] > 0
     for inlet in (plan_args, reg_args):
         report = command(
             "metrics",
@@ -184,6 +192,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
             "--user-service-friction",
             "--polymorphism-class-coverage",
             "--action-diversity",
+            "--switching-frequency",
         )
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
@@ -213,5 +222,6 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
             "--user-service-friction",
             "--polymorphism-class-coverage",
             "--action-diversity",
+            "--switching-frequency",
         )
     ) == (canonical_json_bytes(previous))

@@ -207,11 +207,20 @@ def test_planned_and_registered_reads_match_episode_and_leave_unlaunched_null(
         "--invocation-id",
         str(attempts[0]["invocation_id"]),
     )
-    options = ("--sensing-freshness", "--polymorphism-class-coverage", "--action-diversity")
+    options = (
+        "--sensing-freshness",
+        "--polymorphism-class-coverage",
+        "--action-diversity",
+        "--switching-frequency",
+    )
     episode = _read(reports, "metrics", run["run_dir"], *options)
     view = episode["metrics"]["guarded_review"]["polymorphism_class_coverage"]
     assert view["coverage"]["numerator"] == 1 and view["coverage"]["denominator"] == 6
     assert episode["metrics"]["guarded_review"]["action_diversity"]["gini_simpson"]["value"] == 0
+    assert (
+        episode["metrics"]["guarded_review"]["switching_frequency"]["changes_per_tick"]["value"]
+        == 1 / 8
+    )
     for args in (
         binding,
         ["--register", str(register_path), "--register-sha256", canonical_sha256(register)],
