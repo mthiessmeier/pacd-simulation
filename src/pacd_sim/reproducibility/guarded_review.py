@@ -58,6 +58,7 @@ def guarded_state_point(
         availability.operational_mission_ids,
         action,
         rollback,
+        session_profiles=tuple((s.id, s.sensing_profile) for s in state.sessions),
         isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
         unavailable_services=tuple(
             sorted(set(availability.service_ids) - set(availability.available_service_ids))

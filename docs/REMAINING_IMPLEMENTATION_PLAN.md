@@ -232,6 +232,8 @@ The [POL-003 work order](work_orders/VERIFIED_SWITCHING_FREQUENCY_v1.0.md) measu
 
 The [POL-004 work order](work_orders/VERIFIED_SWITCHING_COST_v1.0.md) attributes normalized spend and mission loss to verified sensing switches.
 
+The [POL-005 work order](work_orders/PASSIVE_PROFILE_RELIABILITY_v1.0.md) compares dated passive estimates with each sampled session profile in verified replay.
+
 Start dependencies: WP00. Workstreams: SC-17, SC-18, SC-01. Sources: WO 6.5, TM layer 11 and 7, EC 10–11, MD 1–12.
 
 Verified disposition metrics, registered completion accounting and raw-to-derived regeneration are accepted. Forty-seven broader metric definitions remain individually tracked. The [CAL-006 sensing attribution work order](work_orders/SENSING_FRESHNESS_ATTRIBUTION_v1.0.md) measures the age of the original supporting evidence at candidate and execution time for the two WP08 conditions. The broader CAL-006 definition and failed-episode safety accounting remain open.

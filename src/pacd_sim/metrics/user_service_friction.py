@@ -17,6 +17,7 @@ class GuardedStatePoint(MissionPoint):
 
     isolated_sessions: tuple[str, ...]
     unavailable_services: tuple[str, ...]
+    session_profiles: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass

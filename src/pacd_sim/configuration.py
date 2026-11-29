@@ -181,6 +181,39 @@ class SensingOperatorConfig(StrictFrozenModel):
     detectability: Probability
 
 
+type ProfileTick = Annotated[int, Field(ge=0, le=20_000)]
+
+
+class ProfileEstimate(StrictFrozenModel):
+    as_of_tick: ProfileTick
+    profile: Literal["default", "alternate"]
+
+
+class ProfileProbe(StrictFrozenModel):
+    tick: ProfileTick
+    estimate: ProfileEstimate | None
+
+    @model_validator(mode="after")
+    def _reject_future_estimate(self) -> Self:
+        if self.estimate is not None and self.estimate.as_of_tick > self.tick:
+            raise ValueError("profile estimate cannot be dated after its probe")
+        return self
+
+
+class PassiveProfileBeliefs(StrictFrozenModel):
+    model: Literal["scripted_passive_observer_v1"]
+    session_id: StableId
+    max_age_ticks: ProfileTick
+    probes: BoundedArray[ProfileProbe]
+
+    @model_validator(mode="after")
+    def _ordered_probes(self) -> Self:
+        ticks = [probe.tick for probe in self.probes]
+        if ticks != sorted(set(ticks)):
+            raise ValueError("profile probes must have strictly increasing ticks")
+        return self
+
+
 class ScenarioConfig(DiagnosticRecord):
     protocol_version: NonemptyText
     name: NonemptyText
@@ -214,6 +247,9 @@ class ScenarioConfig(DiagnosticRecord):
     guarded_review: GuardedReviewConfig | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    profile_beliefs: PassiveProfileBeliefs | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     sensing_operator: SensingOperatorConfig | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -226,6 +262,14 @@ class ScenarioConfig(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _validate_review_scenario(self) -> Self:
+        if self.profile_beliefs is not None:
+            beliefs = self.profile_beliefs
+            if self.sensing_operator is None or self.guarded_review is None:
+                raise ValueError("profile beliefs require a guarded sensing scenario")
+            if sum(session.id == beliefs.session_id for session in self.sessions) != 1:
+                raise ValueError("profile beliefs must identify one configured session")
+            if beliefs.probes[-1].tick > self.guarded_review.end_tick:
+                raise ValueError("profile probes must fall within the episode horizon")
         if self.guarded_review is None:
             if self.critical_mission_ids is not None:
                 raise ValueError("critical mission designation requires guarded review")
@@ -258,6 +302,7 @@ class ScenarioConfig(DiagnosticRecord):
         "availability_model",
         "guarded_review",
         "sensing_operator",
+        "profile_beliefs",
         "critical_mission_ids",
         mode="before",
     )

@@ -68,6 +68,7 @@ from pacd_sim.metrics.mission_impact import (
     mission_loss,
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
+from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -1168,6 +1169,7 @@ class RetainedEvidenceValidation:
     mission_recovery: dict[str, object] | None = None
     critical_outage: dict[str, object] | None = None
     function_availability: dict[str, object] | None = None
+    profile_reliability: dict[str, object] | None = None
     user_service_friction: dict[str, object] | None = None
 
 
@@ -1736,6 +1738,7 @@ def validate_retained_evidence(
     repo_root: Path | str | None,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_profile_reliability: bool = False,
     include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
@@ -1756,6 +1759,7 @@ def validate_retained_evidence(
     document_identities: dict[str, _StableParquetIdentity] = {}
     document_ingestion_failed = False
     parquet_ingestion_failed = False
+    reliability = None
     friction = None
     collateral = None
     impact = None
@@ -1838,6 +1842,7 @@ def validate_retained_evidence(
         timeline: list[GuardedStatePoint] = []
         if (
             include_function_availability
+            or include_profile_reliability
             or include_user_service_friction
             or include_mission_collateral
             or include_mission_impact
@@ -1902,6 +1907,8 @@ def validate_retained_evidence(
                 snapshots = [(point.tick, point.operational) for point in timeline]
                 if include_function_availability:
                     availability = function_availability(mission_ids, snapshots, horizon)
+                if include_profile_reliability and scenario.profile_beliefs is not None:
+                    reliability = profile_reliability(scenario.profile_beliefs, timeline)
                 if include_user_service_friction:
                     friction = user_service_friction(
                         [session.id for session in scenario.sessions],
@@ -1961,6 +1968,7 @@ def validate_retained_evidence(
         document_ingestion_failed=document_ingestion_failed,
         parquet_ingestion_failed=parquet_ingestion_failed,
         mission_collateral=collateral,
+        profile_reliability=reliability,
         user_service_friction=friction,
         mission_impact=impact,
         mission_recovery=recovery,
