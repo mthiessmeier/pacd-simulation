@@ -161,6 +161,11 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
+        "--polymorphism-class-coverage",
+        action="store_true",
+        help="measure verified use of the six polymorphism classes in guarded episodes",
+    )
+    metrics.add_argument(
         "--sensing-freshness",
         action="store_true",
         help="include candidate and execution evidence ages for verified WP08 sensing episodes",
@@ -319,6 +324,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     repository,
                     arguments.plan_sha256,
                     planned=True,
+                    include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                     include_sensing_freshness=arguments.sensing_freshness,
                     include_function_availability=arguments.function_availability,
                     include_mission_collateral=arguments.mission_collateral,
@@ -337,6 +343,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 workspace,
                 repository,
                 arguments.register_sha256,
+                include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                 include_sensing_freshness=arguments.sensing_freshness,
                 include_function_availability=arguments.function_availability,
                 include_mission_collateral=arguments.mission_collateral,
@@ -357,6 +364,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         repo_root=repository,
         include_observations=arguments.command in ("baseline", "defender-trace"),
         include_evidence_readings=arguments.command == "evidence-trace",
+        include_polymorphism_class_coverage=arguments.command == "metrics"
+        and arguments.polymorphism_class_coverage,
         include_sensing_freshness=arguments.command == "metrics" and arguments.sensing_freshness,
         include_mission_collateral=arguments.command == "metrics" and arguments.mission_collateral,
         include_user_service_friction=arguments.command == "metrics"

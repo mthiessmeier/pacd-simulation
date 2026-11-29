@@ -40,6 +40,9 @@ def run_episode(
     ), outputs
     run = Path(outputs[-1]["run_dir"])
     assert cli.main(["metrics", str(run)]) == 0, outputs[-1:]
+    default = outputs[-1]["metrics"]
+    assert "polymorphism_class_coverage" not in default["guarded_review"]
+    assert cli.main(["metrics", str(run), "--polymorphism-class-coverage"]) == 0, outputs[-1:]
     report = outputs[-1]
     assert report["execution_identity_assured"] and report["metrics_sha256"] == canonical_sha256(
         report["metrics"]
@@ -47,6 +50,26 @@ def run_episode(
     rows = [json.loads(line) for line in (run / "raw/events.jsonl").read_bytes().splitlines()]
     for row in rows:
         row["payload"] = json.loads(row["payload_json"])
+    guarded = report["metrics"]["guarded_review"]
+    view = guarded["polymorphism_class_coverage"]
+    assert {k: v for k, v in guarded.items() if k != "polymorphism_class_coverage"} == default[
+        "guarded_review"
+    ]
+    expected = [
+        {
+            "class": "sensing",
+            "request_digest": row["payload"]["request_digest"],
+            "action_id": row["payload"]["verification"]["action_id"],
+            "execution_id": row["payload"]["verification"]["execution_id"],
+            "tick": int(row["tick"]),
+        }
+        for row in rows
+        if row["event_type"] == "guarded_review" and row["outcome"] == "verified"
+    ]
+    assert view["verified_actions"] == expected
+    assert view["verified_executions_by_class"]["sensing"] == len(expected)
+    assert view["coverage"]["numerator"] == int(bool(expected))
+    assert view["coverage"]["denominator"] == 6
     return rows, report["metrics"]["guarded_review"]
 
 

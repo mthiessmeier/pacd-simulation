@@ -18,6 +18,14 @@ type NonNegativeTick = Annotated[int, Field(ge=0)]
 type NonemptyText = Annotated[str, Field(min_length=1)]
 type Probability = Annotated[float, Field(ge=0.0, le=1.0)]
 type NonNegativeFloat = Annotated[float, Field(ge=0.0)]
+type OperatorCategory = Literal[
+    "sensing",
+    "deception",
+    "infrastructure",
+    "identity",
+    "response",
+    "coordination",
+]
 type SyntheticSource = Literal["synthetic"]
 type Sha256Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$", max_length=64)]
 type Signed64Count = Annotated[int, Field(ge=0, lt=2**63)]

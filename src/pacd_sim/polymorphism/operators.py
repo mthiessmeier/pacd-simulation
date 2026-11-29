@@ -1,19 +1,10 @@
 """Transparent scoring and deterministic selection of simulated variation operators."""
 
 from collections.abc import Iterable
-from typing import Literal
 
 from pacd_sim.reproducibility.canonical import create_rng
 from pacd_sim.schema import ConsequentialRecord, Probability, StableId
-
-type OperatorCategory = Literal[
-    "sensing",
-    "deception",
-    "infrastructure",
-    "identity",
-    "response",
-    "coordination",
-]
+from pacd_sim.schema import OperatorCategory as OperatorCategory
 
 
 class PolymorphismOperator(ConsequentialRecord):
