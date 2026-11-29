@@ -35,6 +35,8 @@ from pacd_sim.constants import (
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
+    MATCHED_REVIEW_FILES,
+    MATCHED_REVIEW_NAMES,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
@@ -44,7 +46,7 @@ from pacd_sim.constants import (
 )
 from pacd_sim.defenders.base import DefenderContext
 from pacd_sim.defenders.baselines.static import STATIC_REVIEW_VERSION
-from pacd_sim.defenders.observations import ReviewProposal
+from pacd_sim.defenders.observations import BaselineObservation, ReviewProposal
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.defenders.pacd.diagnostic import DiagnosticPACDDefender
 from pacd_sim.engine.scheduler import DeterministicScheduler, ScheduledEvent
@@ -64,6 +66,11 @@ from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
 from pacd_sim.execution.broker import SimulatedExecutionBroker
 from pacd_sim.execution.verification import verify_execution
 from pacd_sim.governance.governor import GovernanceContext, SafetyGovernor, SafetyPolicy
+from pacd_sim.harness.matched_review import (
+    SUBMISSION_ORDINAL,
+    MatchedReviewTeam,
+    admit_matched_referrals,
+)
 from pacd_sim.harness.static_review import (
     SELECTION_OPPORTUNITY,
     ReviewEpisodeGate,
@@ -366,6 +373,21 @@ def _validate_sensing_sources(
     baseline: Mapping[str, object],
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
+    if baseline_file.name in MATCHED_REVIEW_FILES or baseline.get("name") in MATCHED_REVIEW_NAMES:
+        configs = repository / "configs"
+        if (
+            baseline_file.name not in MATCHED_REVIEW_FILES
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name") != f"{baseline_file.stem}_v1"
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or "guarded_review" not in scenario
+            or policy_file != configs / "policies" / policy_file_for_scenario(scenario_file.name)
+        ):
+            raise ConfigurationError(
+                "Matched review requires its governed scenario, policy and defender identities"
+            )
     if (
         "sensing_operator" not in scenario
         and scenario_file.name not in SENSING_SCENARIO_FILES
@@ -1541,6 +1563,13 @@ def _run_diagnostic_worker(
             if guarded is not None
             else None
         )
+        condition = _expect_string(baseline_definition["name"], "defender name")
+        team = (
+            MatchedReviewTeam(coordinated=condition == "review_coordinated_v1")
+            if condition in MATCHED_REVIEW_NAMES
+            else None
+        )
+        matched_prefix: list[BaselineObservation] = []
         episode_gate = ReviewEpisodeGate() if queue is not None and sensing is None else None
         defender = DiagnosticPACDDefender(compromise_threshold=0.5)
         evidence_items: list[EvidenceItem] = []
@@ -1710,6 +1739,32 @@ def _run_diagnostic_worker(
                     )
                     if rejection is not None:
                         detail["reason"] = rejection
+                elif team is not None:
+                    if episode_gate is None:
+                        raise ConfigurationError("Matched review requires the guarded episode gate")
+                    reading = sensor_reading(observation)
+                    offers, specialist = team.propose(reading, ordinal, protocol_version)
+                    candidate, gate_suppressed = admit_matched_referrals(
+                        episode_gate,
+                        reading,
+                        offers,
+                        ordinal,
+                        protocol_version,
+                        prefix=matched_prefix,
+                        ballot=specialist,
+                        coordinated=condition == "review_coordinated_v1",
+                    )
+                    if ordinal < SUBMISSION_ORDINAL:
+                        matched_prefix.append(reading)
+                    specialist["episode_suppressed_ids"] = gate_suppressed
+                    detail["specialist_review"] = specialist
+                    outcome = (
+                        "proposed"
+                        if candidate
+                        else ("duplicate_suppressed" if gate_suppressed else "abstained")
+                    )
+                    defender_id = condition
+                    decision_type = "baseline_decision"
                 elif planner is None:
                     reading, candidate = static_review_candidate(
                         observation, ordinal, protocol_version
@@ -1727,7 +1782,7 @@ def _run_diagnostic_worker(
                     decision_type = "defender_decision"
                     outcome = step.outcome
                     detail["previous_elevated_tick"] = step.previous_elevated_tick
-                if episode_gate is not None:
+                if episode_gate is not None and team is None:
                     suppressed = episode_gate.suppress(reading, candidate)
                     detail["raw_candidate_action_id"] = candidate.id if candidate else None
                     detail["duplicate_suppressed"] = suppressed

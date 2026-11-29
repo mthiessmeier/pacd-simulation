@@ -40,6 +40,7 @@ def guarded_review_metrics(
     sensing: SensingOperatorConfig | None = None,
     *,
     include_switching_frequency: bool = False,
+    include_matched_review: bool = False,
 ) -> dict[str, object]:
     """Account for adjudicated review events from a single fully verified episode."""
     counts: Counter[str] = Counter()
@@ -51,11 +52,20 @@ def guarded_review_metrics(
     switch_tick = restoration_tick = None
     transitions: list[dict[str, object]] = []
     selection: str | None = None
+    proposal_counts: Counter[str] = Counter()
     for row in rows:
         event_type = row["event_type"]
         tick = int(cast(float, row["tick"]))
         if event_type == "manifest":
             horizon = tick
+        if include_matched_review and event_type == "baseline_decision":
+            ballot = json.loads(str(row["payload_json"]))["specialist_review"]
+            proposal_counts["opportunities"] += int(ballot["opportunity"])
+            proposal_counts["offered"] += len(ballot["offered_action_ids"])
+            proposal_counts["forwarded"] += len(ballot["forwarded_action_ids"])
+            proposal_counts["arbitration_suppressed"] += len(ballot["arbitration_suppressed_ids"])
+            proposal_counts["episode_suppressed"] += len(ballot["episode_suppressed_ids"])
+            proposal_counts["admitted"] += int(row["outcome"] == "proposed")
         if sensing is not None and event_type == "baseline_decision":
             if json.loads(str(row["payload_json"]))["opportunity"]:
                 selection = str(row["outcome"])
@@ -134,6 +144,11 @@ def guarded_review_metrics(
             "fraction_of_attempted_rollbacks",
         ),
     }
+    if include_matched_review:
+        result["proposal_arbitration"] = {
+            "format": "pacd-matched-review-counts-v1",
+            **proposal_counts,
+        }
     switch_charge = None
     if sensing is not None:
         switch_charge = sensing.switch_cost * counts["verified"]
