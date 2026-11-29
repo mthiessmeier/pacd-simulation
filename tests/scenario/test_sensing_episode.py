@@ -43,6 +43,11 @@ def run_episode(
     default = outputs[-1]["metrics"]
     assert "polymorphism_class_coverage" not in default["guarded_review"]
     assert cli.main(["metrics", str(run), "--polymorphism-class-coverage"]) == 0, outputs[-1:]
+    prior = outputs[-1]["metrics"]["guarded_review"]
+    assert "action_diversity" not in prior
+    assert (
+        cli.main(["metrics", str(run), "--polymorphism-class-coverage", "--action-diversity"]) == 0
+    )
     report = outputs[-1]
     assert report["execution_identity_assured"] and report["metrics_sha256"] == canonical_sha256(
         report["metrics"]
@@ -51,8 +56,9 @@ def run_episode(
     for row in rows:
         row["payload"] = json.loads(row["payload_json"])
     guarded = report["metrics"]["guarded_review"]
+    assert {k: v for k, v in guarded.items() if k != "action_diversity"} == prior
     view = guarded["polymorphism_class_coverage"]
-    assert {k: v for k, v in guarded.items() if k != "polymorphism_class_coverage"} == default[
+    assert {k: v for k, v in prior.items() if k != "polymorphism_class_coverage"} == default[
         "guarded_review"
     ]
     expected = [
@@ -70,6 +76,23 @@ def run_episode(
     assert view["verified_executions_by_class"]["sensing"] == len(expected)
     assert view["coverage"]["numerator"] == int(bool(expected))
     assert view["coverage"]["denominator"] == 6
+    diversity = guarded["action_diversity"]
+    n = len(expected)
+    restored = sum(
+        r["outcome"] == "rolled_back" for r in rows if r["event_type"] == "guarded_review"
+    )
+    assert diversity["verified_executions_by_action_type"] == (
+        {"switch_sensing_profile": n} if n else {}
+    )
+    assert diversity["gini_simpson"]["numerator"] == 0
+    assert diversity["gini_simpson"]["denominator"] == n**2
+    assert diversity["gini_simpson"]["value"] == (0.0 if n else None)
+    assert diversity["churn"] == dict(
+        verified_executions=n,
+        repeat_executions_by_type=max(0, n - 1),
+        verified_restorations=restored,
+        state_transitions=n + restored,
+    )
     return rows, report["metrics"]["guarded_review"]
 
 
