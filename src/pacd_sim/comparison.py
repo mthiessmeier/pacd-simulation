@@ -3,9 +3,10 @@
 from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from pacd_sim.configuration import BoundedArray
+from pacd_sim.constants import MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES, diagnostic_pair_supported
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.schema import Sha256Digest, Signed64Count, StrictFrozenModel
 
@@ -45,10 +46,35 @@ class ComparisonInputs(StrictFrozenModel):
         )
 
 
+def coordinated_config_sha256(config: Mapping[str, object]) -> str:
+    """Retain every governed input while naming the coordinated member of this treatment pair."""
+    baseline = config["baseline_definition"]
+    if not isinstance(baseline, Mapping) or baseline.get("name") not in MATCHED_REVIEW_NAMES:
+        raise ValueError("Expected a matched review condition")
+    return canonical_sha256(
+        {**config, "baseline_definition": {**baseline, "name": MATCHED_REVIEW_NAMES[0]}}
+    )
+
+
+class CoordinationPairBinding(StrictFrozenModel):
+    pair_id: PlanId
+    coordinated_config_sha256: Sha256Digest
+
+
 class PlannedAttempt(RegisteredAttempt):
     cell_id: PlanId
     comparison_mode: Literal["controlled", "system_level"]
     expected: ComparisonInputs
+    coordination_pair: CoordinationPairBinding | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("coordination_pair", mode="before")
+    @classmethod
+    def _reject_null_binding(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit coordination_pair on standalone attempts")
+        return value
 
 
 def validate_attempt_ids(attempts: tuple[RegisteredAttempt, ...]) -> None:
@@ -59,7 +85,7 @@ def validate_attempt_ids(attempts: tuple[RegisteredAttempt, ...]) -> None:
 
 
 class ComparisonPlan(StrictFrozenModel):
-    format: Literal["pacd-development-comparison-plan-v1"]
+    format: Literal["pacd-development-comparison-plan-v1", "pacd-development-comparison-plan-v2"]
     evidence_label: Literal["NON_REPORTABLE_DIAGNOSTIC"]
     attempts: BoundedArray[PlannedAttempt]
 
@@ -71,7 +97,60 @@ class ComparisonPlan(StrictFrozenModel):
             binding = (attempt.comparison_mode, attempt.expected, attempt.seed)
             if cells.setdefault(attempt.cell_id, binding) != binding:
                 raise ValueError("Retries for a cell must preserve mode, inputs and seed")
+        self.coordination_pairs()
         return self
+
+    def coordination_pairs(self) -> dict[str, tuple[PlannedAttempt, PlannedAttempt]]:
+        """Index prospectively enrolled attempts by pair and role, independently of row order."""
+        if self.format == "pacd-development-comparison-plan-v1":
+            if any(attempt.coordination_pair is not None for attempt in self.attempts):
+                raise ValueError("Coordination pairs require a v2 plan")
+            return {}
+        groups: dict[str, dict[str, PlannedAttempt]] = {}
+        for attempt in self.attempts:
+            binding = attempt.coordination_pair
+            role = attempt.expected.condition
+            if binding is None:
+                if role in MATCHED_REVIEW_NAMES:
+                    raise ValueError("Every matched review attempt in a v2 plan needs a pair")
+                continue
+            if (
+                role not in MATCHED_REVIEW_NAMES
+                or attempt.comparison_mode != "controlled"
+                or not diagnostic_pair_supported(
+                    f"{attempt.expected.scenario}.yaml", MATCHED_REVIEW_FILES[0]
+                )
+            ):
+                raise ValueError(
+                    "Coordination pairs require controlled, governed matched review members"
+                )
+            members = groups.setdefault(binding.pair_id, {})
+            if role in members:
+                raise ValueError("Duplicate role in coordination pair")
+            members[role] = attempt
+        if not groups:
+            raise ValueError("A v2 plan requires a coordination pair")
+        pairs = {}
+        for pair_id, members in groups.items():
+            if len(members) != 2:
+                raise ValueError("Missing role in coordination pair")
+            coordinated, independent = (members[name] for name in MATCHED_REVIEW_NAMES)
+            expected, peer = coordinated.expected, independent.expected
+            binding = coordinated.coordination_pair
+            if (
+                binding is None
+                or binding != independent.coordination_pair
+                or coordinated.seed != independent.seed
+                or expected.scenario != peer.scenario
+                or expected.code_commit != peer.code_commit
+                or expected.events_sha256 != peer.events_sha256
+                or expected.seed_registry_sha256 != peer.seed_registry_sha256
+                or expected.config_sha256 != binding.coordinated_config_sha256
+                or expected.config_sha256 == peer.config_sha256
+            ):
+                raise ValueError("Inconsistent controlled inputs in coordination pair")
+            pairs[pair_id] = (coordinated, independent)
+        return pairs
 
     def select(self, invocation_id: str | None) -> PlannedAttempt:
         for attempt in self.attempts:

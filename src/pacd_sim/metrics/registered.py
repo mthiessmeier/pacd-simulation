@@ -22,6 +22,7 @@ from pacd_sim.comparison import (
 )
 from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
@@ -61,6 +62,7 @@ class Outcome:
     observed_invocation_id: str | None = None
     observed_plan_sha256: str | None = None
     retained_status: str | None = None
+    coordination_evidence: CoordinationEvidence | None = None
 
 
 def _direct_stat(path: Path) -> os.stat_result | None:
@@ -158,6 +160,8 @@ def _final_outcome(
             workspace,
             repo_root=repo,
             include_comparison_inputs=isinstance(attempt, PlannedAttempt),
+            include_coordination_evidence=isinstance(attempt, PlannedAttempt)
+            and attempt.coordination_pair is not None,
             include_switching_frequency=include_switching_frequency,
             include_switching_cost=include_switching_cost,
             include_action_diversity=include_action_diversity,
@@ -181,6 +185,7 @@ def _final_outcome(
                 run.run_id,
                 episode_dispositions(summary.episode, summary.guarded_review),
                 observed=summary.comparison_inputs,
+                coordination_evidence=summary.coordination_evidence,
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
@@ -329,6 +334,19 @@ def _observe(
                 return replace(
                     outcome, status="INVALID", reason="cell_inputs_mismatch", metrics=None
                 )
+            pair = attempt.coordination_pair
+            evidence = outcome.coordination_evidence
+            if (
+                outcome.status == "COMPLETED"
+                and pair is not None
+                and (
+                    evidence is None
+                    or evidence.coordinated_config_sha256 != pair.coordinated_config_sha256
+                )
+            ):
+                return replace(
+                    outcome, status="INVALID", reason="coordination_inputs_mismatch", metrics=None
+                )
         return outcome
     except (OSError, ValueError, RecursionError):
         return Outcome("INVALID", "invalid_retained_evidence", run.run_id)
@@ -377,6 +395,13 @@ def registered_metrics(
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
         register, digest = load_register(path, workspace, AttemptRegister, expected_digest)
+    paired = (
+        isinstance(register, ComparisonPlan)
+        and register.format == "pacd-development-comparison-plan-v2"
+    )
+    if paired and expected_digest is None:
+        raise ValueError("Paired coordination metrics require the plan SHA-256")
+    pair_outcomes: dict[str, Outcome] = {}
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
@@ -405,6 +430,8 @@ def registered_metrics(
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
+        if isinstance(attempt, PlannedAttempt) and attempt.coordination_pair is not None:
+            pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
         metric = outcome.metrics
         if metric is not None:
@@ -430,7 +457,7 @@ def registered_metrics(
             }
         )
     completed = status_counts["COMPLETED"]
-    report = {
+    report: dict[str, object] = {
         "format": "pacd-development-comparison-metrics-v1"
         if planned
         else "pacd-registered-metrics-v1",
@@ -447,4 +474,9 @@ def registered_metrics(
             "fraction_of_candidate_actions",
         ),
     }
+    if paired and isinstance(register, ComparisonPlan):
+        report["format"] = "pacd-development-comparison-metrics-v2"
+        report["paired_coordination"] = paired_coordination_report(
+            register.coordination_pairs(), pair_outcomes
+        )
     return {**report, "report_sha256": canonical_sha256(report)}

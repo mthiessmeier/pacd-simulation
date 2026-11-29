@@ -8,6 +8,12 @@ Extend the existing pinned development plan with a v2 format. Every matched-revi
 
 At the pinned-plan metrics entry point, compare the verified decision-input traces, including the role offers and submission opportunity, across both completions. Report differences as independent minus coordinated. Positive values indicate fewer forwarded referrals or fewer unavailable mission ticks in the coordinated episode. Present both arms, both statuses, run/attempt identity, separate units and endpoint denominators. Average observed differences over eligible enrolled pairs with a measured endpoint. Keep incomplete, failed, timed-out, invalid and incomparable pairs visible. A missing endpoint yields a null difference; equal measured values yield zero. The pair is an enrolled comparison of attempts. The statistic weights each declared pair equally, including explicitly paired repeats.
 
+## Using the plan
+
+Set `format` to `pacd-development-comparison-plan-v2`. On the two enrolled attempt rows, set `coordination_pair.pair_id` to the same named pair and `coordination_pair.coordinated_config_sha256` to the coordinated attempt's existing `expected.config_sha256`. Keep each arm's own full digest in its `expected` record. Use a new invocation ID for every attempt. Hash the canonical plan and supply that pin to the existing diagnostic launch for each member.
+
+Read the pair results with `pacd-sim metrics --plan PATH --plan-sha256 DIGEST`. The `paired_coordination.pairs` rows identify the two attempt IDs, statuses, checked trace digests, arm values and signed differences. Each `mean_independent_minus_coordinated` entry contains the signed sum, number of measured pairs, mean and unit. The ordinary attempt rows retain the exact expected and observed identities and per-episode metrics.
+
 ## Acceptance
 
 - Reject malformed, reused or missing pair membership, role or scenario substitution, mismatched seed, revision, exogenous script, registry, plan pin or normalized configuration. Verify that enrollment and paired calculation use the established verifier, receipt and failure paths.

@@ -27,7 +27,12 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from pacd_sim.actions.models import DefensiveAction, RequestedAuthority
 from pacd_sim.audit.writer import AuditWriter, EventType
-from pacd_sim.comparison import ComparisonInputs, ComparisonPlan, PlannedAttempt
+from pacd_sim.comparison import (
+    ComparisonInputs,
+    ComparisonPlan,
+    PlannedAttempt,
+    coordinated_config_sha256,
+)
 from pacd_sim.configuration import DiagnosticInputs, ScenarioConfig, SensingReviewConfig
 from pacd_sim.constants import (
     DEFAULT_BASELINE_FILE,
@@ -2321,6 +2326,12 @@ def _check_planned_inputs(
     observed = ComparisonInputs.from_inputs(canonical_config, seed_registry, commit)
     if attempt.seed != seed or attempt.expected != observed:
         raise ValueError("Governed inputs, code revision or seed differ from planned attempt")
+    pair = attempt.coordination_pair
+    if (
+        pair is not None
+        and coordinated_config_sha256(canonical_config) != pair.coordinated_config_sha256
+    ):
+        raise ValueError("Governed configuration differs from the pinned coordination pair")
 
 
 def _prepare_invocation(

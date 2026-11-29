@@ -20,6 +20,7 @@ from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
+from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
@@ -152,6 +153,7 @@ class VerifiedSummary:
     comparison_inputs: ComparisonInputs | None = None
     guarded_review: dict[str, object] | None = None
     evidence_readings: tuple[EvidenceReading, ...] = ()
+    coordination_evidence: CoordinationEvidence | None = None
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -391,6 +393,7 @@ def _verify_run_impl(
     include_event_sequence: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
+    include_coordination_evidence: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
@@ -1069,6 +1072,14 @@ def _verify_run_impl(
             if include_evidence_readings
             else (),
             guarded_review=guarded_review,
+            coordination_evidence=CoordinationEvidence.from_verified(
+                canonical_config, raw_rows, guarded_review
+            )
+            if include_coordination_evidence
+            and guarded_review is not None
+            and isinstance(baseline_definition, Mapping)
+            and baseline_definition.get("name") in MATCHED_REVIEW_NAMES
+            else None,
             comparison_inputs=ComparisonInputs.from_inputs(
                 canonical_config, seed_registry, cast(str, manifest["code_commit"])
             )
@@ -1086,6 +1097,7 @@ def verify_run_with_summary(
     include_event_sequence: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
+    include_coordination_evidence: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
@@ -1113,6 +1125,7 @@ def verify_run_with_summary(
             include_event_sequence=include_event_sequence,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
+            include_coordination_evidence=include_coordination_evidence,
             include_evidence_readings=include_evidence_readings,
             include_switching_frequency=include_switching_frequency,
             include_switching_cost=include_switching_cost,
