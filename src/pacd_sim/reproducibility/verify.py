@@ -393,6 +393,7 @@ def _verify_run_impl(
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
+    include_switching_cost: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
@@ -512,7 +513,7 @@ def _verify_run_impl(
         artifacts,
         workspace,
         repo_root=repo_root,
-        include_mission_collateral=include_mission_collateral,
+        include_mission_collateral=include_mission_collateral or include_switching_cost,
         include_user_service_friction=include_user_service_friction,
         include_mission_impact=include_mission_impact,
         include_function_availability=include_function_availability,
@@ -986,11 +987,20 @@ def _verify_run_impl(
                 governed.sensing_operator,
                 include_switching_frequency=include_switching_frequency,
             )
-            if include_polymorphism_class_coverage or include_action_diversity:
+            if (
+                include_polymorphism_class_coverage
+                or include_action_diversity
+                or include_switching_cost
+            ):
                 guarded_review.update(
                     polymorphism_action_metrics(
                         raw_rows,
                         include_class_coverage=include_polymorphism_class_coverage,
+                        include_switching_cost=include_switching_cost,
+                        sensing_metrics=cast(
+                            dict[str, object] | None, guarded_review.get("sensing_operator")
+                        ),
+                        mission_collateral=retained_validation.mission_collateral,
                         include_action_diversity=include_action_diversity,
                     )
                 )
@@ -1061,6 +1071,7 @@ def verify_run_with_summary(
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
+    include_switching_cost: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
@@ -1085,6 +1096,7 @@ def verify_run_with_summary(
             include_comparison_inputs=include_comparison_inputs,
             include_evidence_readings=include_evidence_readings,
             include_switching_frequency=include_switching_frequency,
+            include_switching_cost=include_switching_cost,
             include_action_diversity=include_action_diversity,
             include_polymorphism_class_coverage=include_polymorphism_class_coverage,
             include_sensing_freshness=include_sensing_freshness,
