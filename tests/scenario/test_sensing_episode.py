@@ -44,9 +44,24 @@ def run_episode(
     assert "polymorphism_class_coverage" not in default["guarded_review"]
     assert cli.main(["metrics", str(run), "--polymorphism-class-coverage"]) == 0, outputs[-1:]
     prior = outputs[-1]["metrics"]["guarded_review"]
+    assert "switching_frequency" not in prior
     assert "action_diversity" not in prior
     assert (
         cli.main(["metrics", str(run), "--polymorphism-class-coverage", "--action-diversity"]) == 0
+    )
+    previous = outputs[-1]["metrics"]["guarded_review"]
+    assert "switching_frequency" not in previous
+    assert (
+        cli.main(
+            [
+                "metrics",
+                str(run),
+                "--polymorphism-class-coverage",
+                "--action-diversity",
+                "--switching-frequency",
+            ]
+        )
+        == 0
     )
     report = outputs[-1]
     assert report["execution_identity_assured"] and report["metrics_sha256"] == canonical_sha256(
@@ -56,7 +71,8 @@ def run_episode(
     for row in rows:
         row["payload"] = json.loads(row["payload_json"])
     guarded = report["metrics"]["guarded_review"]
-    assert {k: v for k, v in guarded.items() if k != "action_diversity"} == prior
+    assert {k: v for k, v in guarded.items() if k != "switching_frequency"} == previous
+    assert {k: v for k, v in previous.items() if k != "action_diversity"} == prior
     view = guarded["polymorphism_class_coverage"]
     assert {k: v for k, v in prior.items() if k != "polymorphism_class_coverage"} == default[
         "guarded_review"
@@ -92,6 +108,28 @@ def run_episode(
         repeat_executions_by_type=max(0, n - 1),
         verified_restorations=restored,
         state_transitions=n + restored,
+    )
+    frequency = guarded["switching_frequency"]
+    assert frequency["metric_id"] == "POL-003"
+    assert frequency["format"] == "pacd-switching-frequency-v1"
+    expected_changes = []
+    for action in expected:
+        identity = {k: action[k] for k in ("request_digest", "action_id", "execution_id")}
+        expected_changes.append(
+            dict(tick=4, prior_profile="default", next_profile="alternate", **identity)
+        )
+        if restored:
+            expected_changes.append(
+                dict(tick=4, prior_profile="alternate", next_profile="default", **identity)
+            )
+    assert frequency["transitions"] == expected_changes
+    changes = len(expected_changes)
+    assert frequency["changes_per_tick"] == dict(
+        numerator=changes, denominator=8, value=changes / 8, unit="profile_changes_per_tick"
+    )
+    assert frequency["mission_unavailability"] == guarded["mission_availability"]
+    assert frequency["operational_cost"] == dict(
+        value=guarded["sensing_operator"]["switch_cost_spent"], unit="normalized_switch_cost"
     )
     return rows, report["metrics"]["guarded_review"]
 

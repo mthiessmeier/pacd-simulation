@@ -392,6 +392,7 @@ def _verify_run_impl(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
+    include_switching_frequency: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
@@ -980,7 +981,11 @@ def _verify_run_impl(
         guarded_review = None
         if isinstance(scenario, Mapping) and "guarded_review" in scenario:
             governed = ScenarioConfig.model_validate(scenario)
-            guarded_review = guarded_review_metrics(raw_rows, governed.sensing_operator)
+            guarded_review = guarded_review_metrics(
+                raw_rows,
+                governed.sensing_operator,
+                include_switching_frequency=include_switching_frequency,
+            )
             if include_polymorphism_class_coverage or include_action_diversity:
                 guarded_review.update(
                     polymorphism_action_metrics(
@@ -1055,6 +1060,7 @@ def verify_run_with_summary(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
+    include_switching_frequency: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
@@ -1078,6 +1084,7 @@ def verify_run_with_summary(
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_evidence_readings=include_evidence_readings,
+            include_switching_frequency=include_switching_frequency,
             include_action_diversity=include_action_diversity,
             include_polymorphism_class_coverage=include_polymorphism_class_coverage,
             include_sensing_freshness=include_sensing_freshness,

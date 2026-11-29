@@ -36,7 +36,10 @@ def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
 
 
 def guarded_review_metrics(
-    rows: Iterable[Mapping[str, object]], sensing: SensingOperatorConfig | None = None
+    rows: Iterable[Mapping[str, object]],
+    sensing: SensingOperatorConfig | None = None,
+    *,
+    include_switching_frequency: bool = False,
 ) -> dict[str, object]:
     """Account for adjudicated review events from a single fully verified episode."""
     counts: Counter[str] = Counter()
@@ -46,6 +49,7 @@ def guarded_review_metrics(
     mission_count: int | None = None
     initial_unavailable = unavailable = mission_ticks = previous_tick = 0
     switch_tick = restoration_tick = None
+    transitions: list[dict[str, object]] = []
     selection: str | None = None
     for row in rows:
         event_type = row["event_type"]
@@ -72,6 +76,22 @@ def guarded_review_metrics(
                 switch_tick = tick
             elif outcome == "rolled_back":
                 restoration_tick = tick
+            if include_switching_frequency and outcome in ("verified", "rolled_back"):
+                # Sensing episodes use the verified default-to-alternate contract. A successful
+                # rollback restores the exact dispatch pre-state, including at the same tick.
+                applied = outcome == "verified"
+                payload = json.loads(str(row["payload_json"]))
+                record = payload["verification" if applied else "rollback"]
+                transitions.append(
+                    {
+                        "tick": tick,
+                        "prior_profile": "default" if applied else "alternate",
+                        "next_profile": "alternate" if applied else "default",
+                        "request_digest": payload["request_digest"],
+                        "action_id": record["action_id"],
+                        "execution_id": record["execution_id"],
+                    }
+                )
         if outcome == "mission_effect" and mission_count is not None:
             after = json.loads(str(row["payload_json"]))["availability_after"]
             mission_ticks += unavailable * (tick - previous_tick)
@@ -114,7 +134,9 @@ def guarded_review_metrics(
             "fraction_of_attempted_rollbacks",
         ),
     }
+    switch_charge = None
     if sensing is not None:
+        switch_charge = sensing.switch_cost * counts["verified"]
         # A single admission is possible. Half-open duration ends at exact restoration
         # or at the retained horizon when the alternate profile is still active.
         stop = horizon if restoration_tick is None else restoration_tick
@@ -125,7 +147,7 @@ def guarded_review_metrics(
             "opportunity_count": int(selection is not None),
             "selection_outcome": selection,
             "verified_switch_count": counts["verified"],
-            "switch_cost_spent": sensing.switch_cost * counts["verified"],
+            "switch_cost_spent": switch_charge,
             "budget": sensing.budget,
             "cost_unit": "normalized_switch_cost",
             "switch_tick": switch_tick,
@@ -135,6 +157,19 @@ def guarded_review_metrics(
             "detectability": sensing.detectability,
             "expected_known_profile_ticks": expected_known_ticks,
             "expected_known_profile_fraction": expected_known_ticks / horizon if horizon else None,
+        }
+    if include_switching_frequency:
+        result["switching_frequency"] = {
+            "format": "pacd-switching-frequency-v1",
+            "metric_id": "POL-003",
+            "transitions": transitions,
+            "changes_per_tick": fraction(len(transitions), horizon, "profile_changes_per_tick"),
+            "operational_cost": (
+                {"value": switch_charge, "unit": "normalized_switch_cost"}
+                if switch_charge is not None
+                else None
+            ),
+            "mission_unavailability": mission,
         }
     return result
 
