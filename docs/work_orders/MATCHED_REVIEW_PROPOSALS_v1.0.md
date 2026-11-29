@@ -1,0 +1,13 @@
+# WP09 · Matched specialist review proposals
+
+R-TM-047 (TM layer 7) retains conflict resolution and sequencing evidence. R-MD-030 / POL-007 requires matched coordinated and uncoordinated cells, both statuses and documented asymmetries. The broader draft includes contested actions and deadlock, across six operator classes. The owner authorized this development increment after PR #40. This slice integrates duplicate human-review proposals on the existing guarded benign/adverse scenarios. [Reconciliation](../../status/REMAINING_SCOPE_RECONCILIATION.csv) · [Remaining plan](../REMAINING_IMPLEMENTATION_PLAN.md)
+
+Both diagnostic arms receive the same synthetic sensor projection and run the existing static threshold and same-subject corroboration roles prospectively. Each role proposes only a referral for the observed subject. Use the third delivery as the common opportunity to submit proposals. Earlier readings build corroboration history. Keep the episode, capacity, price schedule, safety policy, authorization, horizon and development seed common. Use the existing coordinator's cost and stable order for duplicate arbitration. The independent arm forwards both proposals in stable order. Every forwarded proposal goes through the shared episode gate. Only an admitted referral can enter the existing governor and guarded human-review queue.
+
+Record each role's proposal or abstention, the opportunity, the order of forwarded proposals, which duplicates arbitration withheld, which offers the episode gate suppressed, and the admitted candidate. Reconstruct the decision at verification and derive counts from the authenticated raw rows. A complete episode with no eligible offers measures zero. An unverified episode or a missing comparison partner retains its existing status and null metrics.
+
+## Acceptance
+
+- Exercise dual, single and empty proposal sets, matched governance outcomes, tied readings, aged history, foreign subjects, and coordinator input reordering. Preserve the identities of both specialist proposals. Reject unoffered or modified actions before governance.
+- Exercise the public episode, pinned plan and pinned register readers, including a repeat at the same seed, an unenacted partner and retained evidence tampering. Check that historical readers and receipts still resolve earlier governed files.
+- Preserve the frozen environment, run the full suites and obtain separate review on the public head. This slice exercises duplicate referrals and counts processing volume. Elapsed specialist processing time, incompatible action classes, multi-stage sequencing, deadlock, a general POL-007 paired estimator, and the separate reportable fairness freeze retain their original scope. Classification `NON_REPORTABLE_DIAGNOSTIC`.
