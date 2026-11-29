@@ -161,6 +161,11 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
+        "--action-diversity",
+        action="store_true",
+        help="include diversity of verified polymorphic action types and observed churn",
+    )
+    metrics.add_argument(
         "--polymorphism-class-coverage",
         action="store_true",
         help="measure verified use of the six polymorphism classes in guarded episodes",
@@ -324,6 +329,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     repository,
                     arguments.plan_sha256,
                     planned=True,
+                    include_action_diversity=arguments.action_diversity,
                     include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                     include_sensing_freshness=arguments.sensing_freshness,
                     include_function_availability=arguments.function_availability,
@@ -343,6 +349,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 workspace,
                 repository,
                 arguments.register_sha256,
+                include_action_diversity=arguments.action_diversity,
                 include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                 include_sensing_freshness=arguments.sensing_freshness,
                 include_function_availability=arguments.function_availability,
@@ -364,6 +371,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         repo_root=repository,
         include_observations=arguments.command in ("baseline", "defender-trace"),
         include_evidence_readings=arguments.command == "evidence-trace",
+        include_action_diversity=arguments.command == "metrics" and arguments.action_diversity,
         include_polymorphism_class_coverage=arguments.command == "metrics"
         and arguments.polymorphism_class_coverage,
         include_sensing_freshness=arguments.command == "metrics" and arguments.sensing_freshness,

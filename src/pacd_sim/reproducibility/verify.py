@@ -19,7 +19,7 @@ from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
-from pacd_sim.metrics.class_coverage import polymorphism_class_coverage
+from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
@@ -392,6 +392,7 @@ def _verify_run_impl(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
+    include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
@@ -980,9 +981,13 @@ def _verify_run_impl(
         if isinstance(scenario, Mapping) and "guarded_review" in scenario:
             governed = ScenarioConfig.model_validate(scenario)
             guarded_review = guarded_review_metrics(raw_rows, governed.sensing_operator)
-            if include_polymorphism_class_coverage:
-                guarded_review["polymorphism_class_coverage"] = polymorphism_class_coverage(
-                    raw_rows
+            if include_polymorphism_class_coverage or include_action_diversity:
+                guarded_review.update(
+                    polymorphism_action_metrics(
+                        raw_rows,
+                        include_class_coverage=include_polymorphism_class_coverage,
+                        include_action_diversity=include_action_diversity,
+                    )
                 )
             if (
                 include_function_availability
@@ -1050,6 +1055,7 @@ def verify_run_with_summary(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_evidence_readings: bool = False,
+    include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
@@ -1072,6 +1078,7 @@ def verify_run_with_summary(
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_evidence_readings=include_evidence_readings,
+            include_action_diversity=include_action_diversity,
             include_polymorphism_class_coverage=include_polymorphism_class_coverage,
             include_sensing_freshness=include_sensing_freshness,
             include_function_availability=include_function_availability,

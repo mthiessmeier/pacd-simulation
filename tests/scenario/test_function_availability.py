@@ -143,6 +143,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--mission-collateral",
         "--user-service-friction",
         "--polymorphism-class-coverage",
+        "--action-diversity",
         code=1,
     )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
@@ -164,6 +165,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--mission-collateral",
         "--user-service-friction",
         "--polymorphism-class-coverage",
+        "--action-diversity",
     )
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
@@ -172,6 +174,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
     coverage = direct["metrics"]["guarded_review"]["polymorphism_class_coverage"]
     assert coverage["coverage"]["numerator"] == 0 and coverage["coverage"]["denominator"] == 6
     assert coverage["verified_actions"] == []
+    assert direct["metrics"]["guarded_review"]["action_diversity"]["gini_simpson"]["value"] is None
     for inlet in (plan_args, reg_args):
         report = command(
             "metrics",
@@ -180,6 +183,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
             "--mission-collateral",
             "--user-service-friction",
             "--polymorphism-class-coverage",
+            "--action-diversity",
         )
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
@@ -208,5 +212,6 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
             "--mission-collateral",
             "--user-service-friction",
             "--polymorphism-class-coverage",
+            "--action-diversity",
         )
     ) == (canonical_json_bytes(previous))
