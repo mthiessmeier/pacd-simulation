@@ -46,7 +46,7 @@ from pacd_sim.constants import (
 )
 from pacd_sim.defenders.base import DefenderContext
 from pacd_sim.defenders.baselines.static import STATIC_REVIEW_VERSION
-from pacd_sim.defenders.observations import ReviewProposal
+from pacd_sim.defenders.observations import BaselineObservation, ReviewProposal
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.defenders.pacd.diagnostic import DiagnosticPACDDefender
 from pacd_sim.engine.scheduler import DeterministicScheduler, ScheduledEvent
@@ -66,7 +66,11 @@ from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
 from pacd_sim.execution.broker import SimulatedExecutionBroker
 from pacd_sim.execution.verification import verify_execution
 from pacd_sim.governance.governor import GovernanceContext, SafetyGovernor, SafetyPolicy
-from pacd_sim.harness.matched_review import MatchedReviewTeam, admit_matched_referrals
+from pacd_sim.harness.matched_review import (
+    SUBMISSION_ORDINAL,
+    MatchedReviewTeam,
+    admit_matched_referrals,
+)
 from pacd_sim.harness.static_review import (
     SELECTION_OPPORTUNITY,
     ReviewEpisodeGate,
@@ -1565,6 +1569,7 @@ def _run_diagnostic_worker(
             if condition in MATCHED_REVIEW_NAMES
             else None
         )
+        matched_prefix: list[BaselineObservation] = []
         episode_gate = ReviewEpisodeGate() if queue is not None and sensing is None else None
         defender = DiagnosticPACDDefender(compromise_threshold=0.5)
         evidence_items: list[EvidenceItem] = []
@@ -1740,8 +1745,17 @@ def _run_diagnostic_worker(
                     reading = sensor_reading(observation)
                     offers, specialist = team.propose(reading, ordinal, protocol_version)
                     candidate, gate_suppressed = admit_matched_referrals(
-                        episode_gate, reading, offers, ordinal, protocol_version
+                        episode_gate,
+                        reading,
+                        offers,
+                        ordinal,
+                        protocol_version,
+                        prefix=matched_prefix,
+                        ballot=specialist,
+                        coordinated=condition == "review_coordinated_v1",
                     )
+                    if ordinal < SUBMISSION_ORDINAL:
+                        matched_prefix.append(reading)
                     specialist["episode_suppressed_ids"] = gate_suppressed
                     detail["specialist_review"] = specialist
                     outcome = (
