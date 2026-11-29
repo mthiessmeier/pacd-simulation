@@ -1,10 +1,11 @@
-"""Class coverage and action diversity for authenticated guarded episodes."""
+"""Coverage, diversity and switching costs for authenticated guarded episodes."""
 
 import json
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final, cast, get_args
+from fractions import Fraction
+from typing import Final, TypedDict, cast, get_args
 
 from pacd_sim.metrics.dispositions import fraction
 from pacd_sim.schema import OperatorCategory
@@ -20,6 +21,7 @@ class _VerifiedAction:
     action_id: str
     execution_id: str
     tick: int
+    bound_price: float | None
     restored: bool = False
 
 
@@ -27,7 +29,7 @@ def _verified_actions(
     rows: Iterable[Mapping[str, object]], *, include_restorations: bool
 ) -> Collection[_VerifiedAction]:
     """Match retained bindings and outcomes after the caller has verified the complete stream."""
-    pending: dict[tuple[str, str], str] = {}
+    pending: dict[tuple[str, str], tuple[str, float | None]] = {}
     verified: dict[tuple[str, str, str], _VerifiedAction] = {}
     outcomes = (
         ("pending", "verified", "rolled_back") if include_restorations else ("pending", "verified")
@@ -41,15 +43,21 @@ def _verified_actions(
         if outcome == "pending":
             action = payload["binding"]["action"]
             if action["action_type"] in _ACTION_CLASSES:
-                pending[digest, action["id"]] = action["action_type"]
+                pending[digest, action["id"]] = (action["action_type"], action.get("mission_cost"))
         elif outcome == "verified":
             verification = payload["verification"]
             action_id = verification["action_id"]
-            action_type = pending.pop((digest, action_id), None)
-            if action_type is not None:
+            binding = pending.pop((digest, action_id), None)
+            if binding is not None:
+                action_type, price = binding
                 execution_id = verification["execution_id"]
                 verified[digest, action_id, execution_id] = _VerifiedAction(
-                    action_type, digest, action_id, execution_id, int(cast(float, row["tick"]))
+                    action_type,
+                    digest,
+                    action_id,
+                    execution_id,
+                    int(cast(float, row["tick"])),
+                    price,
                 )
         else:
             rollback = payload["rollback"]
@@ -109,11 +117,89 @@ def _action_diversity(actions: Collection[_VerifiedAction]) -> dict[str, object]
     }
 
 
+class _SwitchCharge(TypedDict):
+    request_digest: str
+    action_id: str
+    execution_id: str
+    tick: int
+    operational_cost: float | None
+    mission_cost: float | None
+
+
+def _cost_total(values: Iterable[float | None]) -> float | None:
+    total = Fraction()
+    for value in values:
+        if value is None:
+            return None
+        total += Fraction(str(value))
+    return float(total)
+
+
+def _switching_cost(
+    actions: Collection[_VerifiedAction],
+    sensing: Mapping[str, object] | None,
+    collateral: Mapping[str, object] | None,
+) -> dict[str, object]:
+    # MIS-005 already assigns each outage to the verified execution that opened it.
+    mission_costs = {}
+    if collateral is not None:
+        for row in cast(list[Mapping[str, object]], collateral["per_action"]):
+            key = (row["request_digest"], row["action_id"], row["execution_id"])
+            mission_costs[key] = cast(float, row["weighted_cost"])
+
+    charges: list[_SwitchCharge] = []
+    for action in actions:
+        if action.action_type == "switch_sensing_profile":
+            key = (action.request_digest, action.action_id, action.execution_id)
+            charges.append(
+                _SwitchCharge(
+                    request_digest=action.request_digest,
+                    action_id=action.action_id,
+                    execution_id=action.execution_id,
+                    tick=action.tick,
+                    operational_cost=action.bound_price if sensing is not None else None,
+                    mission_cost=mission_costs.get(key),
+                )
+            )
+    return {
+        "format": "pacd-switching-cost-v1",
+        "metric_id": "POL-004",
+        "charges": charges,
+        "operational_cost": {
+            "unit": "normalized_switch_cost",
+            "value": _cost_total(c["operational_cost"] for c in charges)
+            if sensing is not None
+            else None,
+        },
+        "mission_cost": {
+            "unit": "criticality_weighted_mission_ticks",
+            "value": _cost_total(c["mission_cost"] for c in charges)
+            if collateral is not None
+            else None,
+        },
+        "sensing_exposure": (
+            {
+                k: sensing[k]
+                for k in (
+                    "alternate_profile_ticks",
+                    "horizon_ticks",
+                    "expected_known_profile_ticks",
+                )
+            }
+            if sensing is not None
+            else None
+        ),
+    }
+
+
 def polymorphism_action_metrics(
     rows: Iterable[Mapping[str, object]],
     *,
     include_class_coverage: bool,
     include_action_diversity: bool,
+    include_switching_cost: bool = False,
+    sensing_metrics: Mapping[str, object] | None = None,
+    mission_collateral: Mapping[str, object] | None = None,
 ) -> dict[str, dict[str, object]]:
     actions = _verified_actions(rows, include_restorations=include_action_diversity)
     result = {}
@@ -121,6 +207,8 @@ def polymorphism_action_metrics(
         result["polymorphism_class_coverage"] = _class_coverage(actions)
     if include_action_diversity:
         result["action_diversity"] = _action_diversity(actions)
+    if include_switching_cost:
+        result["switching_cost"] = _switching_cost(actions, sensing_metrics, mission_collateral)
     return result
 
 

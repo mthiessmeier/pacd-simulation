@@ -10,7 +10,7 @@ from conftest import IsolatedWorkspace
 
 from pacd_sim import cli
 from pacd_sim.harness import run as harness
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 
 
 def run_episode(
@@ -42,6 +42,15 @@ def run_episode(
     assert cli.main(["metrics", str(run)]) == 0, outputs[-1:]
     default = outputs[-1]["metrics"]
     assert "polymorphism_class_coverage" not in default["guarded_review"]
+    assert "switching_cost" not in default["guarded_review"]
+    assert cli.main(["metrics", str(run), "--switching-cost"]) == 0, outputs[-1:]
+    cost_only = outputs[-1]["metrics"]
+    assert outputs[-1]["metrics_sha256"] == canonical_sha256(cost_only)
+    cost = cost_only["guarded_review"]["switching_cost"]
+    legacy = {k: v for k, v in cost_only["guarded_review"].items() if k != "switching_cost"}
+    assert canonical_json_bytes(dict(cost_only, guarded_review=legacy)) == canonical_json_bytes(
+        default
+    )
     assert cli.main(["metrics", str(run), "--polymorphism-class-coverage"]) == 0, outputs[-1:]
     prior = outputs[-1]["metrics"]["guarded_review"]
     assert "switching_frequency" not in prior
@@ -59,6 +68,7 @@ def run_episode(
                 "--polymorphism-class-coverage",
                 "--action-diversity",
                 "--switching-frequency",
+                "--switching-cost",
             ]
         )
         == 0
@@ -71,7 +81,10 @@ def run_episode(
     for row in rows:
         row["payload"] = json.loads(row["payload_json"])
     guarded = report["metrics"]["guarded_review"]
-    assert {k: v for k, v in guarded.items() if k != "switching_frequency"} == previous
+    assert guarded["switching_cost"] == cost
+    assert {
+        k: v for k, v in guarded.items() if k not in {"switching_cost", "switching_frequency"}
+    } == previous
     assert {k: v for k, v in previous.items() if k != "action_diversity"} == prior
     view = guarded["polymorphism_class_coverage"]
     assert {k: v for k, v in prior.items() if k != "polymorphism_class_coverage"} == default[
@@ -131,6 +144,30 @@ def run_episode(
     assert frequency["operational_cost"] == dict(
         value=guarded["sensing_operator"]["switch_cost_spent"], unit="normalized_switch_cost"
     )
+    # The synthetic sensing profile has no mission outage even at its highest dispatch price.
+    prices = {
+        event["payload"]["request_digest"]: event["payload"]["binding"]["action"]["mission_cost"]
+        for event in rows
+        if event["event_type"] == "guarded_review" and event["outcome"] == "pending"
+    }
+    charges = [
+        {
+            **{k: v for k, v in action.items() if k != "class"},
+            "operational_cost": prices[action["request_digest"]],
+            "mission_cost": 0.0,
+        }
+        for action in expected
+    ]
+    assert cost["charges"] == charges
+    assert cost["operational_cost"] == {
+        "unit": "normalized_switch_cost",
+        "value": sum(charge["operational_cost"] for charge in charges),
+    }
+    assert cost["mission_cost"] == {"unit": "criticality_weighted_mission_ticks", "value": 0.0}
+    assert cost["sensing_exposure"] == {
+        key: guarded["sensing_operator"][key]
+        for key in ("alternate_profile_ticks", "horizon_ticks", "expected_known_profile_ticks")
+    }
     return rows, report["metrics"]["guarded_review"]
 
 

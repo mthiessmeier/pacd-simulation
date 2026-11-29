@@ -161,6 +161,11 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
+        "--switching-cost",
+        action="store_true",
+        help="include operational and attributable mission costs of verified sensing switches",
+    )
+    metrics.add_argument(
         "--switching-frequency",
         action="store_true",
         help="include verified profile changes per simulated tick with mission and switch costs",
@@ -335,6 +340,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     arguments.plan_sha256,
                     planned=True,
                     include_switching_frequency=arguments.switching_frequency,
+                    include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,
                     include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                     include_sensing_freshness=arguments.sensing_freshness,
@@ -356,6 +362,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 repository,
                 arguments.register_sha256,
                 include_switching_frequency=arguments.switching_frequency,
+                include_switching_cost=arguments.switching_cost,
                 include_action_diversity=arguments.action_diversity,
                 include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                 include_sensing_freshness=arguments.sensing_freshness,
@@ -380,6 +387,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_evidence_readings=arguments.command == "evidence-trace",
         include_switching_frequency=arguments.command == "metrics"
         and arguments.switching_frequency,
+        include_switching_cost=arguments.command == "metrics" and arguments.switching_cost,
         include_action_diversity=arguments.command == "metrics" and arguments.action_diversity,
         include_polymorphism_class_coverage=arguments.command == "metrics"
         and arguments.polymorphism_class_coverage,

@@ -212,6 +212,8 @@ def test_planned_and_registered_reads_match_episode_and_leave_unlaunched_null(
         "--polymorphism-class-coverage",
         "--action-diversity",
         "--switching-frequency",
+        "--switching-cost",
+        "--mission-collateral",
     )
     episode = _read(reports, "metrics", run["run_dir"], *options)
     view = episode["metrics"]["guarded_review"]["polymorphism_class_coverage"]
@@ -221,6 +223,13 @@ def test_planned_and_registered_reads_match_episode_and_leave_unlaunched_null(
         episode["metrics"]["guarded_review"]["switching_frequency"]["changes_per_tick"]["value"]
         == 1 / 8
     )
+    guarded = episode["metrics"]["guarded_review"]
+    (charge,) = guarded["switching_cost"]["charges"]
+    (collateral,) = guarded["mission_collateral"]["per_action"]
+    assert all(charge[k] == collateral[k] for k in ("request_digest", "action_id", "execution_id"))
+    assert charge["operational_cost"] == 0.25
+    assert charge["mission_cost"] == collateral["weighted_cost"] == 0.0
+    assert guarded["switching_cost"]["sensing_exposure"]["alternate_profile_ticks"] == 3
     for args in (
         binding,
         ["--register", str(register_path), "--register-sha256", canonical_sha256(register)],
@@ -260,7 +269,9 @@ def test_receipted_false_reference_time_withholds_freshness(
         manifest=json.loads((run_dir / "manifest.json").read_bytes()),
     )
     assert receipt.identity_assured
-    rejected = _read(reports, "metrics", run["run_dir"], "--sensing-freshness", code=1)
+    rejected = _read(
+        reports, "metrics", run["run_dir"], "--sensing-freshness", "--switching-cost", code=1
+    )
     assert rejected["status"] == "INVALID" and not rejected["semantic_content_valid"]
     assert "metrics" not in rejected
     register = {
@@ -275,7 +286,9 @@ def test_receipted_false_reference_time_withholds_freshness(
     }
     path = ws.root / "register.json"
     path.write_bytes(canonical_json_bytes(register))
-    report = _read(reports, "metrics", "--register", str(path), "--sensing-freshness")
+    report = _read(
+        reports, "metrics", "--register", str(path), "--sensing-freshness", "--switching-cost"
+    )
     (attempt,) = report["attempts"]
     assert (
         attempt["status"] == "INVALID" and attempt["metrics"] is attempt["metrics_sha256"] is None

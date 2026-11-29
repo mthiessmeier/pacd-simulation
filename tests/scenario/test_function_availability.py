@@ -145,6 +145,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--polymorphism-class-coverage",
         "--action-diversity",
         "--switching-frequency",
+        "--switching-cost",
         code=1,
     )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
@@ -168,6 +169,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--polymorphism-class-coverage",
         "--action-diversity",
         "--switching-frequency",
+        "--switching-cost",
     )
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
@@ -183,6 +185,11 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
     assert frequency["changes_per_tick"]["value"] == 0.0
     assert frequency["mission_unavailability"] == guarded["mission_availability"]
     assert frequency["mission_unavailability"]["unavailable_mission_ticks"] > 0
+    assert guarded["mission_collateral"]["weighted_cost"] > 0
+    assert guarded["switching_cost"]["charges"] == []
+    assert guarded["switching_cost"]["mission_cost"]["value"] == 0.0
+    assert guarded["switching_cost"]["operational_cost"]["value"] is None
+    assert guarded["switching_cost"]["sensing_exposure"] is None
     for inlet in (plan_args, reg_args):
         report = command(
             "metrics",
@@ -193,6 +200,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
             "--polymorphism-class-coverage",
             "--action-diversity",
             "--switching-frequency",
+            "--switching-cost",
         )
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
@@ -223,5 +231,6 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
             "--polymorphism-class-coverage",
             "--action-diversity",
             "--switching-frequency",
+            "--switching-cost",
         )
     ) == (canonical_json_bytes(previous))
