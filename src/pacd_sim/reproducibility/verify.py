@@ -399,6 +399,7 @@ def _verify_run_impl(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_profile_decay: bool = False,
     include_profile_reliability: bool = False,
     include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
@@ -514,8 +515,10 @@ def _verify_run_impl(
         artifacts,
         workspace,
         repo_root=repo_root,
-        include_mission_collateral=include_mission_collateral or include_switching_cost,
-        include_profile_reliability=include_profile_reliability,
+        include_mission_collateral=include_mission_collateral
+        or include_switching_cost
+        or include_profile_decay,
+        include_profile_reliability=include_profile_reliability or include_profile_decay,
         include_user_service_friction=include_user_service_friction,
         include_mission_impact=include_mission_impact,
         include_function_availability=include_function_availability,
@@ -989,14 +992,22 @@ def _verify_run_impl(
                 governed.sensing_operator,
                 include_switching_frequency=include_switching_frequency,
             )
+            decay_pair = (
+                governed.profile_beliefs.decay_pair
+                if include_profile_decay and governed.profile_beliefs is not None
+                else None
+            )
             if (
-                include_polymorphism_class_coverage
+                decay_pair is not None
+                or include_polymorphism_class_coverage
                 or include_action_diversity
                 or include_switching_cost
             ):
                 guarded_review.update(
                     polymorphism_action_metrics(
                         raw_rows,
+                        decay_pair=decay_pair,
+                        reliability=retained_validation.profile_reliability,
                         include_class_coverage=include_polymorphism_class_coverage,
                         include_switching_cost=include_switching_cost,
                         sensing_metrics=cast(
@@ -1081,6 +1092,7 @@ def verify_run_with_summary(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_profile_decay: bool = False,
     include_profile_reliability: bool = False,
     include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
@@ -1107,6 +1119,7 @@ def verify_run_with_summary(
             include_sensing_freshness=include_sensing_freshness,
             include_function_availability=include_function_availability,
             include_mission_collateral=include_mission_collateral,
+            include_profile_decay=include_profile_decay,
             include_profile_reliability=include_profile_reliability,
             include_user_service_friction=include_user_service_friction,
             include_mission_impact=include_mission_impact,

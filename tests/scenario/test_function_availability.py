@@ -147,6 +147,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--switching-frequency",
         "--switching-cost",
         "--profile-reliability",
+        "--profile-decay",
         code=1,
     )
     assert rejected["status"] == "INVALID" and "metrics" not in rejected
@@ -172,6 +173,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
         "--switching-frequency",
         "--switching-cost",
         "--profile-reliability",
+        "--profile-decay",
     )
     assert (
         direct["metrics"]["guarded_review"]["function_availability"]["available_function_ticks"]
@@ -204,6 +206,7 @@ def test_pinned_availability_withholds_mistimed_and_missing_measurements(
             "--switching-frequency",
             "--switching-cost",
             "--profile-reliability",
+            "--profile-decay",
         )
         rows = report["attempts"]
         assert [row["status"] for row in rows] == [
@@ -236,5 +239,6 @@ def test_unguarded_option_preserves_default_report_bytes(command: Command) -> No
             "--switching-frequency",
             "--switching-cost",
             "--profile-reliability",
+            "--profile-decay",
         )
     ) == (canonical_json_bytes(previous))

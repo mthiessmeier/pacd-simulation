@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, TypedDict, cast, get_args
 
+from pacd_sim.configuration import ProfileProbePair
 from pacd_sim.metrics.dispositions import fraction
 from pacd_sim.schema import OperatorCategory
 
@@ -22,14 +23,15 @@ class _VerifiedAction:
     execution_id: str
     tick: int
     bound_price: float | None
-    restored: bool = False
+    target_id: str | None
+    restored_tick: int | None = None
 
 
 def _verified_actions(
     rows: Iterable[Mapping[str, object]], *, include_restorations: bool
 ) -> Collection[_VerifiedAction]:
     """Match retained bindings and outcomes after the caller has verified the complete stream."""
-    pending: dict[tuple[str, str], tuple[str, float | None]] = {}
+    pending: dict[tuple[str, str], tuple[str, float | None, str | None]] = {}
     verified: dict[tuple[str, str, str], _VerifiedAction] = {}
     outcomes = (
         ("pending", "verified", "rolled_back") if include_restorations else ("pending", "verified")
@@ -43,13 +45,17 @@ def _verified_actions(
         if outcome == "pending":
             action = payload["binding"]["action"]
             if action["action_type"] in _ACTION_CLASSES:
-                pending[digest, action["id"]] = (action["action_type"], action.get("mission_cost"))
+                pending[digest, action["id"]] = (
+                    action["action_type"],
+                    action.get("mission_cost"),
+                    action.get("target_id"),
+                )
         elif outcome == "verified":
             verification = payload["verification"]
             action_id = verification["action_id"]
             binding = pending.pop((digest, action_id), None)
             if binding is not None:
-                action_type, price = binding
+                action_type, price, target_id = binding
                 execution_id = verification["execution_id"]
                 verified[digest, action_id, execution_id] = _VerifiedAction(
                     action_type,
@@ -58,12 +64,13 @@ def _verified_actions(
                     execution_id,
                     int(cast(float, row["tick"])),
                     price,
+                    target_id,
                 )
         else:
             rollback = payload["rollback"]
             use = verified.get((digest, rollback["action_id"], rollback["execution_id"]))
             if use is not None:
-                use.restored = True
+                use.restored_tick = int(cast(float, row["tick"]))
     return verified.values()
 
 
@@ -100,7 +107,7 @@ def _action_diversity(actions: Collection[_VerifiedAction]) -> dict[str, object]
     executions = len(actions)
     pairs = executions**2
     different_type_pairs = pairs - sum(count**2 for count in counts.values())
-    restorations = sum(action.restored for action in actions)
+    restorations = sum(action.restored_tick is not None for action in actions)
     return {
         "format": "pacd-action-diversity-v1",
         "metric_id": "POL-002",
@@ -192,17 +199,81 @@ def _switching_cost(
     }
 
 
+def _profile_decay(
+    pair: ProfileProbePair,
+    reliability: Mapping[str, object],
+    actions: Collection[_VerifiedAction],
+    sensing: Mapping[str, object] | None,
+    collateral: Mapping[str, object] | None,
+) -> dict[str, object]:
+    samples = {row["tick"]: row for row in cast(list[Mapping[str, object]], reliability["samples"])}
+    before, after = samples[pair.before_tick], samples[pair.after_tick]
+    prior, later = before["correct"], after["correct"]
+    comparable = isinstance(prior, bool) and isinstance(later, bool)
+    applications = []
+    events = []
+    for action in actions:
+        if (
+            action.action_type != "switch_sensing_profile"
+            or action.target_id != reliability["session_id"]
+        ):
+            continue
+        applied = pair.before_tick < action.tick <= pair.after_tick
+        restored = (
+            action.restored_tick is not None
+            and pair.before_tick < action.restored_tick <= pair.after_tick
+        )
+        if applied:
+            applications.append(action)
+        if applied or restored:
+            events.append(
+                {
+                    "request_digest": action.request_digest,
+                    "action_id": action.action_id,
+                    "execution_id": action.execution_id,
+                    "applied_tick": action.tick if applied else None,
+                    "restored_tick": action.restored_tick if restored else None,
+                }
+            )
+    cost = _switching_cost(applications, sensing, collateral)
+    return {
+        "format": "pacd-profile-decay-v1",
+        "metric_id": "POL-006",
+        "observer_model": reliability["observer_model"],
+        "session_id": reliability["session_id"],
+        "max_age_ticks": reliability["max_age_ticks"],
+        "before": before,
+        "after": after,
+        "agreement_loss": fraction(
+            int(prior is True) - int(later is True) if comparable else 0,
+            int(comparable),
+            "prior_minus_later_agreement",
+        ),
+        "observed_variation": bool(events),
+        "transitions_by_execution": events,
+        "switch_cost": {key: cost[key] for key in ("charges", "operational_cost", "mission_cost")},
+    }
+
+
 def polymorphism_action_metrics(
     rows: Iterable[Mapping[str, object]],
     *,
     include_class_coverage: bool,
     include_action_diversity: bool,
     include_switching_cost: bool = False,
+    decay_pair: ProfileProbePair | None = None,
+    reliability: Mapping[str, object] | None = None,
     sensing_metrics: Mapping[str, object] | None = None,
     mission_collateral: Mapping[str, object] | None = None,
 ) -> dict[str, dict[str, object]]:
-    actions = _verified_actions(rows, include_restorations=include_action_diversity)
+    actions = _verified_actions(
+        rows, include_restorations=include_action_diversity or decay_pair is not None
+    )
     result = {}
+    if decay_pair is not None and reliability is not None:
+        result["profile_decay"] = _profile_decay(
+            decay_pair, reliability, actions, sensing_metrics, mission_collateral
+        )
     if include_class_coverage:
         result["polymorphism_class_coverage"] = _class_coverage(actions)
     if include_action_diversity:

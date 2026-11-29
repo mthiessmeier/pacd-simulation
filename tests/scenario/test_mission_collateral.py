@@ -11,6 +11,7 @@ from pacd_sim.constants import (
     COLLATERAL_DENIED_FILE,
     DIAGNOSTIC_SCENARIO_FILES,
     PROFILE_BELIEFS_FILE,
+    PROFILE_DECAY_FILE,
     SERVICE_TOPOLOGY_FILES,
 )
 from pacd_sim.harness.run import load_yaml_config
@@ -142,8 +143,12 @@ def test_verified_cost_and_dispatch_binding(
 @pytest.mark.parametrize(
     ("absent", "target"),
     [
-        ((COLLATERAL_DENIED_FILE, PROFILE_BELIEFS_FILE), SERVICE_TOPOLOGY_FILES[-1]),
-        ((PROFILE_BELIEFS_FILE,), COLLATERAL_DENIED_FILE),
+        (
+            (COLLATERAL_DENIED_FILE, PROFILE_BELIEFS_FILE, PROFILE_DECAY_FILE),
+            SERVICE_TOPOLOGY_FILES[-1],
+        ),
+        ((PROFILE_BELIEFS_FILE, PROFILE_DECAY_FILE), COLLATERAL_DENIED_FILE),
+        ((PROFILE_DECAY_FILE,), PROFILE_BELIEFS_FILE),
     ],
 )
 def test_previous_producer_can_resolve_its_last_governed_scenario(
