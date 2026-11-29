@@ -30,11 +30,14 @@ SENSING_SCENARIO_FILES: Final = (
     PROFILE_BELIEFS_FILE,
     PROFILE_DECAY_FILE,
 )
+MATCHED_REVIEW_FILES: Final = ("review_coordinated.yaml", "review_independent.yaml")
+MATCHED_REVIEW_NAMES: Final = ("review_coordinated_v1", "review_independent_v1")
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
     "static_review.yaml",
     "pacd_corroborated_review.yaml",
     *SENSING_BASELINE_FILES,
+    *MATCHED_REVIEW_FILES,
 )
 GUARDED_SCENARIO_FILES: Final = (
     "diagnostic_guarded_benign.yaml",
@@ -108,6 +111,8 @@ def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
         return False
     if (scenario_file in SENSING_SCENARIO_FILES) != (defender_file in SENSING_BASELINE_FILES):
         return False
+    if defender_file in MATCHED_REVIEW_FILES:
+        return scenario_file in GUARDED_SCENARIO_FILES
     if scenario_file == "diagnostic_sensing_delayed.yaml":
         return defender_file in SELECTION_BASELINE_FILES
     if defender_file == DEFAULT_BASELINE_FILE:

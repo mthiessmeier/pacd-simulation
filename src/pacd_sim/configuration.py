@@ -352,6 +352,8 @@ class BaselineConfig(DiagnosticRecord):
     @classmethod
     def _reserve_review_policy_names(cls, value: str) -> str:
         if value in {
+            "review_coordinated_v1",
+            "review_independent_v1",
             "static_signal_review_v1",
             "pacd_corroborated_review_v1",
             "sensing_fixed_v1",
@@ -376,6 +378,12 @@ class CorroboratedReviewConfig(DiagnosticRecord):
     actions: Literal["require_human_review"]
 
 
+class MatchedReviewConfig(DiagnosticRecord):
+    name: Literal["review_coordinated_v1", "review_independent_v1"]
+    observations: Literal["synthetic_only"]
+    actions: Literal["require_human_review"]
+
+
 class SensingReviewConfig(DiagnosticRecord):
     name: Literal[
         "sensing_fixed_v1",
@@ -389,7 +397,10 @@ class SensingReviewConfig(DiagnosticRecord):
 
 
 type ReviewConfig = Annotated[
-    StaticReviewBaselineConfig | CorroboratedReviewConfig | SensingReviewConfig,
+    StaticReviewBaselineConfig
+    | CorroboratedReviewConfig
+    | SensingReviewConfig
+    | MatchedReviewConfig,
     Field(discriminator="name"),
 ]
 

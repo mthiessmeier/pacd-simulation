@@ -15,7 +15,7 @@ from typing import cast
 
 from pacd_sim.comparison import ComparisonInputs
 from pacd_sim.configuration import EventConfig, ScenarioConfig
-from pacd_sim.constants import EVIDENCE_LABEL
+from pacd_sim.constants import EVIDENCE_LABEL, MATCHED_REVIEW_NAMES
 from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
@@ -990,6 +990,8 @@ def _verify_run_impl(
             guarded_review = guarded_review_metrics(
                 raw_rows,
                 governed.sensing_operator,
+                include_matched_review=isinstance(baseline_definition, Mapping)
+                and baseline_definition.get("name") in MATCHED_REVIEW_NAMES,
                 include_switching_frequency=include_switching_frequency,
             )
             decay_pair = (

@@ -27,6 +27,7 @@ from pacd_sim.constants import (
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
+    MATCHED_REVIEW_NAMES,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -82,6 +83,7 @@ from pacd_sim.reproducibility.manifest import (
     validate_retained_json_text_depth,
     validate_retained_value_depth,
 )
+from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 from pacd_sim.schema import MAX_AUDIT_PAYLOAD_BYTES, PolicyDisposition
@@ -711,6 +713,8 @@ def _expected_event_rows(
             }
         )
 
+    condition = cast(str, baseline_definition["name"])
+    team = ExpectedMatchedReview() if condition in MATCHED_REVIEW_NAMES else None
     initial_availability = evaluate_availability(environment) if guarded is not None else None
     if mission_timeline is not None and initial_availability is not None:
         mission_timeline.append(guarded_state_point(environment, initial_availability))
@@ -899,6 +903,19 @@ def _expected_event_rows(
                 }
                 if selection is not None:
                     decision_payload["selection"] = selection
+            elif team is not None:
+                if queue is None:
+                    raise ValueError("Matched review requires guarded replay")
+                projected = sensor_reading(observation)
+                candidate, decision_payload, outcome = team.decision(
+                    queue,
+                    projected,
+                    ordinal,
+                    protocol_version,
+                    coordinated=condition == "review_coordinated_v1",
+                )
+                defender_id = condition
+                decision_event = "baseline_decision"
             elif planner is None:
                 defender_id = STATIC_REVIEW_VERSION
                 projected, candidate = static_review_candidate(
@@ -917,7 +934,7 @@ def _expected_event_rows(
                 decision_event = "defender_decision"
                 outcome = step.outcome
                 decision_payload = {"previous_elevated_tick": step.previous_elevated_tick}
-            if queue is not None and sensing is None:
+            if queue is not None and sensing is None and team is None:
                 suppressed = queue.suppresses(projected, candidate is not None)
                 decision_payload.update(
                     raw_candidate_action_id=candidate.id if candidate is not None else None,

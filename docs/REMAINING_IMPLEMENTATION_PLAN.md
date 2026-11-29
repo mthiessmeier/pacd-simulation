@@ -188,6 +188,8 @@ A proposal coordinator seam exists; its presence does not establish tested integ
 - No specialist can modify policies, metrics, evaluation state or another role’s authority.
 - Arbitration and fallback decisions are reproducible and auditable, including negative outcomes.
 
+The [matched review work order](work_orders/MATCHED_REVIEW_PROPOSALS_v1.0.md) integrates two observation-only specialists and measures duplicate proposals before and after independent episode admission.
+
 ## WP10 · Implement the complete defender and reference-condition suite
 
 Start dependencies: WP00, WP01. Workstreams: SC-13, SC-14, SC-17. Sources: WO 6.3, EC 6, FM 2,6.
