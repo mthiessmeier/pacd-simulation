@@ -399,6 +399,7 @@ def _verify_run_impl(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_profile_reliability: bool = False,
     include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
@@ -514,6 +515,7 @@ def _verify_run_impl(
         workspace,
         repo_root=repo_root,
         include_mission_collateral=include_mission_collateral or include_switching_cost,
+        include_profile_reliability=include_profile_reliability,
         include_user_service_friction=include_user_service_friction,
         include_mission_impact=include_mission_impact,
         include_function_availability=include_function_availability,
@@ -1009,6 +1011,8 @@ def _verify_run_impl(
                 and retained_validation.function_availability is not None
             ):
                 guarded_review["function_availability"] = retained_validation.function_availability
+            if include_profile_reliability and retained_validation.profile_reliability is not None:
+                guarded_review["profile_reliability"] = retained_validation.profile_reliability
             if (
                 include_user_service_friction
                 and retained_validation.user_service_friction is not None
@@ -1077,6 +1081,7 @@ def verify_run_with_summary(
     include_sensing_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
+    include_profile_reliability: bool = False,
     include_user_service_friction: bool = False,
     include_mission_impact: bool = False,
     include_mission_recovery: bool = False,
@@ -1102,6 +1107,7 @@ def verify_run_with_summary(
             include_sensing_freshness=include_sensing_freshness,
             include_function_availability=include_function_availability,
             include_mission_collateral=include_mission_collateral,
+            include_profile_reliability=include_profile_reliability,
             include_user_service_friction=include_user_service_friction,
             include_mission_impact=include_mission_impact,
             include_mission_recovery=include_mission_recovery,

@@ -161,6 +161,11 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
+        "--profile-reliability",
+        action="store_true",
+        help="score dated passive observer estimates against replayed sensing profiles",
+    )
+    metrics.add_argument(
         "--switching-cost",
         action="store_true",
         help="include operational and attributable mission costs of verified sensing switches",
@@ -346,6 +351,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_sensing_freshness=arguments.sensing_freshness,
                     include_function_availability=arguments.function_availability,
                     include_mission_collateral=arguments.mission_collateral,
+                    include_profile_reliability=arguments.profile_reliability,
                     include_user_service_friction=arguments.user_service_friction,
                     include_mission_impact=arguments.mission_impact,
                     include_mission_recovery=arguments.mission_recovery,
@@ -368,6 +374,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 include_sensing_freshness=arguments.sensing_freshness,
                 include_function_availability=arguments.function_availability,
                 include_mission_collateral=arguments.mission_collateral,
+                include_profile_reliability=arguments.profile_reliability,
                 include_user_service_friction=arguments.user_service_friction,
                 include_mission_impact=arguments.mission_impact,
                 include_mission_recovery=arguments.mission_recovery,
@@ -393,6 +400,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         and arguments.polymorphism_class_coverage,
         include_sensing_freshness=arguments.command == "metrics" and arguments.sensing_freshness,
         include_mission_collateral=arguments.command == "metrics" and arguments.mission_collateral,
+        include_profile_reliability=arguments.command == "metrics"
+        and arguments.profile_reliability,
         include_user_service_friction=arguments.command == "metrics"
         and arguments.user_service_friction,
         include_mission_impact=arguments.command == "metrics" and arguments.mission_impact,
