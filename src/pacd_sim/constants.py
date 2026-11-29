@@ -23,10 +23,12 @@ SENSING_V1_SCENARIO_FILES: Final = (
 REVIEW_BRIEF_SENSING_FILE: Final = "diagnostic_review_brief_sensing.yaml"
 REVIEW_BRIEF_ISOLATION_FILE: Final = "diagnostic_review_brief_isolation.yaml"
 PROFILE_BELIEFS_FILE: Final = "diagnostic_sensing_beliefs.yaml"
+PROFILE_DECAY_FILE: Final = "diagnostic_sensing_decay.yaml"
 SENSING_SCENARIO_FILES: Final = (
     *SENSING_V1_SCENARIO_FILES,
     REVIEW_BRIEF_SENSING_FILE,
     PROFILE_BELIEFS_FILE,
+    PROFILE_DECAY_FILE,
 )
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
@@ -88,6 +90,7 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     *SERVICE_TOPOLOGY_FILES,
     COLLATERAL_DENIED_FILE,
     PROFILE_BELIEFS_FILE,
+    PROFILE_DECAY_FILE,
 )
 
 

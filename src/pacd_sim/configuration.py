@@ -200,17 +200,39 @@ class ProfileProbe(StrictFrozenModel):
         return self
 
 
+class ProfileProbePair(StrictFrozenModel):
+    before_tick: ProfileTick
+    after_tick: ProfileTick
+
+
 class PassiveProfileBeliefs(StrictFrozenModel):
     model: Literal["scripted_passive_observer_v1"]
     session_id: StableId
     max_age_ticks: ProfileTick
     probes: BoundedArray[ProfileProbe]
+    decay_pair: ProfileProbePair | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("decay_pair", mode="before")
+    @classmethod
+    def _reject_null_pair(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("decay_pair must identify two probes")
+        return value
 
     @model_validator(mode="after")
     def _ordered_probes(self) -> Self:
         ticks = [probe.tick for probe in self.probes]
         if ticks != sorted(set(ticks)):
             raise ValueError("profile probes must have strictly increasing ticks")
+        pair = self.decay_pair
+        if pair is not None and (
+            pair.before_tick >= pair.after_tick
+            or pair.before_tick not in ticks
+            or pair.after_tick not in ticks
+        ):
+            raise ValueError("decay_pair requires two existing probes in increasing order")
         return self
 
 
