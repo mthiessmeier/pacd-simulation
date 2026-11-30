@@ -21,6 +21,11 @@ from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
+from pacd_sim.metrics.registered_controls import (
+    control_denominators,
+    declared_scripts,
+    slot_controls,
+)
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
     direct_stat,
@@ -69,6 +74,7 @@ class Outcome:
     coordination_evidence: CoordinationEvidence | None = None
     retry_parent: dict[str, object] | None = None
     attempt_safety: dict[str, object] | None = None
+    negative_controls: dict[str, object] | None = None
 
 
 def _final_outcome(
@@ -95,6 +101,7 @@ def _final_outcome(
     include_review_routing: bool,
     include_approval_burden: bool,
     include_attempt_safety: bool,
+    include_negative_controls: bool,
 ) -> Outcome:
     if receipt:
         verified, summary = verify_run_with_summary(
@@ -120,6 +127,7 @@ def _final_outcome(
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
             include_attempt_safety=include_attempt_safety,
+            include_negative_controls=include_negative_controls,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
             return Outcome(
@@ -134,6 +142,7 @@ def _final_outcome(
                 observed=summary.comparison_inputs,
                 coordination_evidence=summary.coordination_evidence,
                 attempt_safety=summary.attempt_safety,
+                negative_controls=summary.negative_controls,
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
@@ -187,6 +196,7 @@ def _observe(
     include_review_routing: bool,
     include_approval_burden: bool,
     include_attempt_safety: bool,
+    include_negative_controls: bool,
 ) -> Outcome:
     key = attempt.invocation_id
     marker_path = assert_exact_control_path(
@@ -247,6 +257,7 @@ def _observe(
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
                 include_attempt_safety=include_attempt_safety,
+                include_negative_controls=include_negative_controls,
             )
         elif receipt or final:
             outcome = Outcome("INVALID", "conflicting_run_locations", run.run_id)
@@ -385,11 +396,14 @@ def registered_metrics(
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
     include_paired_resources: bool = False,
+    include_negative_controls: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
     if include_attempt_safety and (not planned or expected_digest is None):
         raise ValueError("Attempt safety requires a pinned comparison plan")
+    if include_negative_controls and (not planned or expected_digest is None):
+        raise ValueError("Registered negative controls require a pinned comparison plan")
     if planned:
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
@@ -408,6 +422,12 @@ def registered_metrics(
     if paired and expected_digest is None:
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
+    scripts = (
+        declared_scripts(repo, (a.expected for a in register.attempts))
+        if include_negative_controls and isinstance(register, ComparisonPlan)
+        else {}
+    )
+    control_slots: list[dict[str, object]] = []
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
@@ -419,6 +439,7 @@ def registered_metrics(
                 repo,
                 digest if planned else None,
                 plan=register if isinstance(register, ComparisonPlan) else None,
+                include_negative_controls=include_negative_controls,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,
@@ -453,6 +474,15 @@ def registered_metrics(
                 "observed_plan_sha256": outcome.observed_plan_sha256,
                 "retained_status": outcome.retained_status,
             }
+            if include_negative_controls:
+                expected = attempt.expected
+                slot = slot_controls(
+                    scripts.get((expected.code_commit, expected.scenario, expected.events_sha256)),
+                    outcome.negative_controls if outcome.status == "COMPLETED" else None,
+                    outcome.reason,
+                )
+                binding["negative_controls"] = slot
+                control_slots.append(slot)
         if lineage:
             binding.update(
                 exclusion_stage=_exclusion_stage(outcome),
@@ -501,6 +531,8 @@ def registered_metrics(
         )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
+    if include_negative_controls:
+        report["negative_controls"] = control_denominators(control_slots)
     if include_attempt_safety:
         report["attempt_safety"] = safety_denominators(
             rows,

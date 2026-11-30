@@ -177,7 +177,7 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument(
         "--negative-controls",
         action="store_true",
-        help="Reconstruct benign administrative controls from verified episode evidence.",
+        help="Reconcile benign administrative controls for a verified run or pinned plan.",
     )
     metrics.add_argument(
         "--paired-resources",
@@ -372,8 +372,14 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     if arguments.command == "metrics":
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--attempt-safety requires --plan and --plan-sha256")
-        if arguments.negative_controls and arguments.run_dir is None:
-            raise ValueError("--negative-controls requires a retained run")
+        if (
+            arguments.negative_controls
+            and arguments.run_dir is None
+            and (arguments.plan is None or arguments.plan_sha256 is None)
+        ):
+            raise ValueError(
+                "--negative-controls requires a retained run or --plan and --plan-sha256"
+            )
         if arguments.paired_resources and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--paired-resources requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
@@ -390,6 +396,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     planned=True,
                     include_attempt_safety=arguments.attempt_safety,
                     include_paired_resources=arguments.paired_resources,
+                    include_negative_controls=arguments.negative_controls,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,
