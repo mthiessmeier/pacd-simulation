@@ -152,6 +152,7 @@ def test_optional_fields_preserve_scenario_wire_hash_and_schema() -> None:
         "credentials",
         "dependencies",
         "availability_model",
+        "service_schedule",
         "guarded_review",
         "sensing_operator",
         "critical_mission_ids",

@@ -189,6 +189,17 @@ class EnvironmentState(ConsequentialRecord):
         sessions = tuple(replacement if item.id == session_id else item for item in self.sessions)
         return self._revalidated(sessions=sessions)
 
+    def set_service_availability(self, service_id: str, available: bool) -> Self:
+        """Apply a scripted intrinsic service change, preserving all other state."""
+        service = next((item for item in self.services if item.id == service_id), None)
+        if service is None:
+            raise KeyError(f"unknown synthetic service: {service_id}")
+        if type(available) is not bool or service.available == available:
+            raise ValueError("expected a change of intrinsic service availability")
+        changed = service.model_copy(update={"available": available})
+        services = tuple(changed if item.id == service_id else item for item in self.services)
+        return self._revalidated(services=services)
+
     def restore_session(self, session: Session) -> Self:
         """Return a new state with a prior version of an existing session restored."""
 
@@ -227,6 +238,7 @@ class EnvironmentState(ConsequentialRecord):
         self,
         *,
         sessions: tuple[Session, ...] | None = None,
+        services: tuple[Service, ...] | None = None,
         tick: int | None = None,
     ) -> Self:
         """Rebuild through Pydantic so relationship and provenance invariants rerun."""
@@ -241,7 +253,7 @@ class EnvironmentState(ConsequentialRecord):
             identities=self.identities,
             sessions=self.sessions if sessions is None else sessions,
             credentials=self.credentials,
-            services=self.services,
+            services=self.services if services is None else services,
             mission_functions=self.mission_functions,
             dependencies=self.dependencies,
         )

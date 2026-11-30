@@ -76,9 +76,17 @@ def guarded_review_metrics(
                 initial_unavailable = unavailable = mission_count - int(
                     initial["operational_mission_count"]
                 )
+        outcome = str(row["outcome"])
+        if mission_count is not None and (
+            event_type == "external_service_change"
+            or (event_type == "guarded_review" and outcome == "mission_effect")
+        ):
+            after = json.loads(str(row["payload_json"]))["availability_after"]
+            mission_ticks += unavailable * (tick - previous_tick)
+            unavailable = mission_count - int(after["operational_mission_count"])
+            previous_tick = tick
         if event_type != "guarded_review":
             continue
-        outcome = str(row["outcome"])
         referral = str(row["action_id"])
         counts[outcome] += 1
         if sensing is not None:
@@ -102,11 +110,6 @@ def guarded_review_metrics(
                         "execution_id": record["execution_id"],
                     }
                 )
-        if outcome == "mission_effect" and mission_count is not None:
-            after = json.loads(str(row["payload_json"]))["availability_after"]
-            mission_ticks += unavailable * (tick - previous_tick)
-            unavailable = mission_count - int(after["operational_mission_count"])
-            previous_tick = tick
         if outcome == "pending":
             open_requests[referral] = tick
         elif outcome in {"approved", "denied", "expired"}:

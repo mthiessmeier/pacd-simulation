@@ -40,6 +40,7 @@ EventType = Literal[
     "simulated_execution",
     "verification",
     "mission_effect",
+    "external_service_change",
     "audit",
     "manifest",
 ]

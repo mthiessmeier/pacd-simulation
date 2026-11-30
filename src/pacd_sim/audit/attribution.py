@@ -20,6 +20,7 @@ type SourceModule = Literal[
     "execution.broker",
     "execution.verification",
     "environment.availability",
+    "environment.model",
 ]
 
 EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
@@ -42,6 +43,7 @@ EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
         "simulated_execution": ("execution.broker",),
         "verification": ("execution.verification", "harness.run"),
         "mission_effect": ("environment.availability",),
+        "external_service_change": ("environment.model",),
         "audit": ("harness.run",),
         "manifest": ("harness.run",),
     }

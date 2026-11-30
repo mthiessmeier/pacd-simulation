@@ -46,6 +46,7 @@ from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.defenders.pacd.diagnostic import DiagnosticPACDDefender
 from pacd_sim.engine.scheduler import DeterministicScheduler
 from pacd_sim.environment.availability import continuity_transition, evaluate_availability
+from pacd_sim.environment.model import EnvironmentState
 from pacd_sim.evidence.context import MAX_AGE_TICKS, EvidenceReading, evidence_trace_with_readings
 from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
 from pacd_sim.execution.verification import expected_isolation
@@ -766,9 +767,52 @@ def _expected_event_rows(
         else None
     )
     defender = DiagnosticPACDDefender(compromise_threshold=0.5)
+    changes = iter(scenario_config.service_schedule or ())
+    upcoming = next(changes, None)
+
+    def advance(
+        target: int, start: EnvironmentState, reviews: ExpectedReviewQueue
+    ) -> EnvironmentState:
+        nonlocal upcoming
+        while upcoming is not None and upcoming.tick <= target:
+            change = upcoming
+            prior = reviews.advance(change.tick, start)
+            services = {item.id: item for item in prior.services}
+            original = services[change.service_id]
+            if original.available == change.available:
+                raise ValueError("service schedule did not change intrinsic availability")
+            services[change.service_id] = type(original).model_validate(
+                original.model_dump() | {"available": change.available}
+            )
+            start = EnvironmentState.model_validate(
+                prior.model_dump() | {"services": tuple(services.values())}
+            )
+            availability = evaluate_availability(start)
+            emit(
+                "external_service_change",
+                tick=change.tick,
+                entity_id=original.id,
+                outcome="restored" if change.available else "interrupted",
+                payload={
+                    "event_id": change.id,
+                    "intrinsic_before": original.available,
+                    "intrinsic_after": change.available,
+                    "state_before_sha256": canonical_sha256(prior),
+                    "state_after_sha256": canonical_sha256(start),
+                    "availability_before": expected_availability(evaluate_availability(prior)),
+                    "availability_after": expected_availability(availability),
+                },
+            )
+            if mission_timeline is not None:
+                mission_timeline.append(
+                    guarded_state_point(start, availability, external_event_id=change.id)
+                )
+            upcoming = next(changes, None)
+        return reviews.advance(target, start)
+
     for ordinal, observation in enumerate(observations, start=1):
         if queue is not None:
-            state = queue.advance(observation.tick, state)
+            state = advance(observation.tick, state, queue)
         sensing_fields: dict[str, object] = {}
         if sensing is not None:
             subject = observation.identity_id or observation.target_id
@@ -1174,7 +1218,7 @@ def _expected_event_rows(
     final_tick = float(max((observation.tick for observation in observations), default=0))
     if guarded is not None and queue is not None:
         final_tick = float(guarded.end_tick)
-        queue.advance(guarded.end_tick, state)
+        advance(guarded.end_tick, state, queue)
     emit(
         "manifest",
         tick=final_tick,
@@ -2024,7 +2068,12 @@ def validate_retained_evidence(
                         horizon,
                     )
                 if include_mission_recovery:
-                    recovery = mission_recovery(mission_ids, snapshots, horizon)
+                    recovery = mission_recovery(
+                        mission_ids,
+                        snapshots,
+                        horizon,
+                        includes_external_changes=scenario.service_schedule is not None,
+                    )
                 if include_critical_outage and scenario.critical_mission_ids is not None:
                     outage = critical_outage(
                         mission_ids,

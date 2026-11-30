@@ -90,6 +90,15 @@ class ServiceConfig(StrictFrozenModel):
     mission_id: StableId
 
 
+class ServiceChange(StrictFrozenModel):
+    """One evaluator-scheduled transition of a synthetic service's intrinsic availability."""
+
+    id: AuditId
+    service_id: AuditId
+    tick: Annotated[int, Field(ge=1, le=20_000)]
+    available: bool
+
+
 class MissionConfig(StrictFrozenModel):
     id: StableId
     criticality: Probability
@@ -255,6 +264,9 @@ class ScenarioConfig(DiagnosticRecord):
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
     services: NonemptyArray[ServiceConfig]
+    service_schedule: BoundedArray[ServiceChange] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     missions: NonemptyArray[MissionConfig]
     critical_mission_ids: NonemptyArray[StableId] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
@@ -284,6 +296,34 @@ class ScenarioConfig(DiagnosticRecord):
     def _unique_event_ids(self) -> Self:
         if len({event.id for event in self.events}) != len(self.events):
             raise ValueError("diagnostic event IDs must be unique")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_service_schedule(self) -> Self:
+        if self.service_schedule is None:
+            return self
+        if self.guarded_review is None or self.availability_model is None:
+            raise ValueError("service schedule requires a guarded availability horizon")
+        available = dict.fromkeys((service.id for service in self.services), True)
+        event_ids = {event.id for event in self.events}
+        seen: set[tuple[int, str]] = set()
+        previous_tick = 0
+        for change in self.service_schedule:
+            if not previous_tick <= change.tick <= self.guarded_review.end_tick:
+                raise ValueError("service schedule must be ordered within the guarded horizon")
+            if change.id in event_ids or (change.tick, change.service_id) in seen:
+                raise ValueError("duplicate service schedule event or simultaneous service change")
+            if (
+                change.service_id not in available
+                or change.available == available[change.service_id]
+            ):
+                raise ValueError(
+                    "service schedule requires an intrinsic transition of a known service"
+                )
+            available[change.service_id] = change.available
+            event_ids.add(change.id)
+            seen.add((change.tick, change.service_id))
+            previous_tick = change.tick
         return self
 
     @model_validator(mode="after")
@@ -331,6 +371,7 @@ class ScenarioConfig(DiagnosticRecord):
         "sensing_operator",
         "profile_beliefs",
         "critical_mission_ids",
+        "service_schedule",
         mode="before",
     )
     @classmethod

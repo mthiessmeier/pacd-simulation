@@ -11,6 +11,7 @@ import platform
 import re
 import secrets
 import time
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -39,6 +40,7 @@ from pacd_sim.configuration import (
     MetricConfig,
     ScenarioConfig,
     SensingReviewConfig,
+    ServiceChange,
 )
 from pacd_sim.constants import (
     DEFAULT_BASELINE_FILE,
@@ -56,6 +58,8 @@ from pacd_sim.constants import (
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
     SENSING_SCENARIO_FILES,
+    SERVICE_INTERRUPTION_FILE,
+    STALE_SERVICE_REVIEW_FILE,
     diagnostic_pair_supported,
     policy_file_for_scenario,
 )
@@ -99,7 +103,7 @@ from pacd_sim.harness.static_review import (
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.summarize import summarize_raw_events
-from pacd_sim.oversight.guarded import ReviewEvent, ReviewStep
+from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -408,6 +412,30 @@ def _validate_sensing_sources(
     baseline: Mapping[str, object],
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
+    service_files = (SERVICE_INTERRUPTION_FILE, STALE_SERVICE_REVIEW_FILE)
+    if (
+        "service_schedule" in scenario
+        or scenario_file.name in service_files
+        or scenario.get("name") in {Path(name).stem for name in service_files}
+    ):
+        configs = repository / "configs"
+        conditions = {
+            "static_review.yaml": STATIC_REVIEW_VERSION,
+            "pacd_corroborated_review.yaml": corroboration.POLICY,
+        }
+        if (
+            scenario_file.name not in service_files
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or "service_schedule" not in scenario
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name") != conditions.get(baseline_file.name)
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(
+                "Service schedule requires its governed scenario, policy and condition"
+            )
     limitation_files = (LIMITATIONS_IDENTITY_FILE, LIMITATIONS_MISSION_FILE)
     if (
         "limitations_profile" in scenario
@@ -1418,6 +1446,38 @@ def _checked_review_state(step: ReviewStep) -> EnvironmentState:
     return step.state
 
 
+def _advance_guarded_episode(
+    tick: int,
+    state: EnvironmentState,
+    queue: GuardedReviewQueue,
+    schedule: deque[ServiceChange],
+    broker: SimulatedExecutionBroker,
+    audit: AuditWriter,
+) -> EnvironmentState:
+    """Resolve due reviews before service changes and observation delivery at the same tick."""
+    while schedule and schedule[0].tick <= tick:
+        change = schedule.popleft()
+        prior = _checked_review_state(queue.advance(change.tick, state, broker))
+        state = prior.set_service_availability(change.service_id, change.available)
+        audit.emit(
+            "external_service_change",
+            source_module="environment.model",
+            tick=change.tick,
+            entity_id=change.service_id,
+            outcome="restored" if change.available else "interrupted",
+            payload={
+                "event_id": change.id,
+                "intrinsic_before": not change.available,
+                "intrinsic_after": change.available,
+                "state_before_sha256": canonical_sha256(prior),
+                "state_after_sha256": canonical_sha256(state),
+                "availability_before": evaluate_availability(prior).audit_summary(),
+                "availability_after": evaluate_availability(state).audit_summary(),
+            },
+        )
+    return _checked_review_state(queue.advance(tick, state, broker))
+
+
 def _run_diagnostic_worker(
     scenario_path: Path | str,
     policy_path: Path | str,
@@ -1519,6 +1579,7 @@ def _run_diagnostic_worker(
     environment = _build_environment(scenario, protocol_version)
     scenario_settings = ScenarioConfig.model_validate(scenario)
     guarded = scenario_settings.guarded_review
+    service_changes = deque(scenario_settings.service_schedule or ())
     sensing = scenario_settings.sensing_operator
     scheduled_events = _build_events(scenario, protocol_version)
     safety_policy = _build_policy(policy_config)
@@ -1643,7 +1704,9 @@ def _run_diagnostic_worker(
                     "Full-coverage diagnostic telemetry unexpectedly omitted an event"
                 )
             if queue is not None:
-                state = _checked_review_state(queue.advance(observation.tick, state, broker))
+                state = _advance_guarded_episode(
+                    observation.tick, state, queue, service_changes, broker, audit
+                )
             sensing_fields: dict[str, object] = {}
             if sensing is not None:
                 observation, sensing_fields = project_sensing_observation(observation, state)
@@ -2095,7 +2158,9 @@ def _run_diagnostic_worker(
         if not prospective and not actions_processed:
             raise RuntimeError("Diagnostic adversary event did not exercise candidate actions")
         if queue is not None and guarded is not None:
-            state = _checked_review_state(queue.advance(guarded.end_tick, state, broker))
+            state = _advance_guarded_episode(
+                guarded.end_tick, state, queue, service_changes, broker, audit
+            )
         final_tick = float(state.tick)
         audit.emit(
             "manifest",
