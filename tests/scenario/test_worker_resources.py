@@ -14,7 +14,12 @@ from pydantic import ValidationError
 from pacd_sim.constants import MATCHED_REVIEW_FILES, RESOURCE_METRIC_FILE
 from pacd_sim.harness import resources as resource_sampler
 from pacd_sim.harness.resources import process_peak
-from pacd_sim.harness.run import ConfigurationError, _validate_metric_source, load_yaml_config
+from pacd_sim.harness.run import (
+    ConfigurationError,
+    _validate_metric_source,
+    load_yaml_config,
+    validate_diagnostic_configuration_files,
+)
 from pacd_sim.metrics.worker_resources import WorkerResources, verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 
@@ -66,6 +71,13 @@ def test_worker_resource_measurements_bind_exact_verified_decisions(
         record["observed_submission_opportunities"] == sum(b["opportunity"] for b in ballots) == 1
     )
     assert record["run_id"] == run.name and record["config_sha256"] == result["config_hash"]
+    enrollment = validate_diagnostic_configuration_files(
+        isolated_workspace.repo_root,
+        scenario_file="diagnostic_guarded_benign.yaml",
+        defender_file=condition,
+        metric_file=RESOURCE_METRIC_FILE,
+    )
+    assert enrollment["config_hash"] == result["config_hash"]
     assert canonical_sha256(report["metrics"]) == report["metrics_sha256"]
     assert command("metrics", str(run)) == report
     manifest = json.loads((run / "manifest.json").read_bytes())

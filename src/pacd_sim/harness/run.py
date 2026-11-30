@@ -849,9 +849,17 @@ def validate_diagnostic_configuration_files(
     )
     policies = {policy_file_for_scenario(scenario_file): policy_config}
     scenarios = {scenario_file: scenario}
+    ordinary_metrics = (
+        _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
+        if metric_file == RESOURCE_METRIC_FILE
+        else metric_definition
+    )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
         defender_path = repository / "configs" / "defenders" / other_defender
         definition = load_yaml_config(_assert_controlled_config(defender_path, repository))
+        applicable_metrics = (
+            metric_definition if other_defender in MATCHED_REVIEW_FILES else ordinary_metrics
+        )
         for other_scenario in DIAGNOSTIC_SCENARIO_FILES:
             if (other_scenario, other_defender) == (scenario_file, defender_file):
                 continue  # Already validated above for the returned hashes.
@@ -882,7 +890,7 @@ def validate_diagnostic_configuration_files(
                 policies[policy_file],
                 seed_registry,
                 definition,
-                metric_definition,
+                applicable_metrics,
             )
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition
