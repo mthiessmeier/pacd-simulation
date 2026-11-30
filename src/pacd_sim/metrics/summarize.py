@@ -28,6 +28,7 @@ from pacd_sim.audit.writer import (
     MISSION_EVENT_SCHEMA,
     PROCESS_EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
+    SENSING_EVIDENCE_EVENT_SCHEMA,
     AttributedAuditEvent,
     DefinitionAuditEvent,
     ProvenanceAuditEvent,
@@ -38,6 +39,7 @@ from pacd_sim.constants import (
     MISSION_FIELD_BYTES,
     PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
+    SENSING_EVIDENCE_FIELD_BYTES,
 )
 from pacd_sim.metrics.calibration import CalibrationEpisode
 from pacd_sim.metrics.control_responses import (
@@ -48,6 +50,7 @@ from pacd_sim.metrics.control_responses import (
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.metrics.native_mission import NativeMission
 from pacd_sim.metrics.operational_burden import NativeBurden, SampledBurden, native_burden_fields
+from pacd_sim.metrics.sensing_episode import SensingEpisode
 from pacd_sim.metrics.terminal import terminal_marker_observed
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
@@ -192,6 +195,21 @@ class ProcessEpisodeRecord(ControlCounts):
         return self
 
 
+class SensingEpisodeRecord(PolicyEpisodeRecord):
+    summary_format: Literal["episode_sensing_evidence_v1"]
+    sensing_evidence_json: str
+
+    @model_validator(mode="after")
+    def _validate_sensing(self) -> Self:
+        field = self.sensing_evidence_json
+        if (
+            len(field.encode("utf-8")) > SENSING_EVIDENCE_FIELD_BYTES
+            or canonical_json(SensingEpisode.model_validate_json(field)) != field
+        ):
+            raise ValueError("Invalid or noncanonical sensing evidence record")
+        return self
+
+
 class CalibrationEpisodeRecord(PolicyEpisodeRecord):
     summary_format: Literal["episode_calibration_v1"]
     calibration_json: str
@@ -225,6 +243,8 @@ class MissionEpisodeRecord(PolicyEpisodeRecord):
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
     if row.get("summary_format") == "episode_process_v1":
         return ProcessEpisodeRecord.model_validate(row)
+    if row.get("summary_format") == "episode_sensing_evidence_v1":
+        return SensingEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_calibration_v1":
         return CalibrationEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_mission_v1":
@@ -347,6 +367,12 @@ PROCESS_SUMMARY_SCHEMA: Final[pa.Schema] = BURDEN_SUMMARY_SCHEMA.with_metadata(
 )
 
 
+SENSING_EVIDENCE_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [*ACCOUNTING_SUMMARY_SCHEMA, pa.field("sensing_evidence_json", pa.string(), nullable=False)],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_sensing_evidence_v1"},
+)
+
+
 CALIBRATION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
     [*ACCOUNTING_SUMMARY_SCHEMA, pa.field("calibration_json", pa.string(), nullable=False)],
     metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_calibration_v1"},
@@ -374,10 +400,12 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     burden = process or table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
     controls = burden or table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
     execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
+    sensing_evidence = table.schema.equals(SENSING_EVIDENCE_EVENT_SCHEMA, check_metadata=True)
     calibration = table.schema.equals(CALIBRATION_EVENT_SCHEMA, check_metadata=True)
     mission = table.schema.equals(MISSION_EVENT_SCHEMA, check_metadata=True)
     accounting = (
-        calibration
+        sensing_evidence
+        or calibration
         or mission
         or execution
         or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
@@ -530,6 +558,15 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 review_expired_count=observed.review_dispositions.get("expired", 0),
                 pending_at_horizon_count=len(observed.pending_requests_at_horizon),
             )
+        if sensing_evidence:
+            from pacd_sim.reproducibility.evidence_validation import sensing_measurements_from_raw
+
+            summary.update(
+                summary_format="episode_sensing_evidence_v1",
+                sensing_evidence_json=canonical_json(
+                    sensing_measurements_from_raw(rows, table.schema)
+                ),
+            )
         if calibration:
             from pacd_sim.reproducibility.evidence_validation import (
                 calibration_measurements_from_raw,
@@ -611,7 +648,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, CalibrationEpisodeRecord):
+    if isinstance(episode, SensingEpisodeRecord):
+        SensingEpisodeRecord.model_validate(episode)
+        schema = SENSING_EVIDENCE_SUMMARY_SCHEMA
+    elif isinstance(episode, CalibrationEpisodeRecord):
         CalibrationEpisodeRecord.model_validate(episode)
         schema = CALIBRATION_SUMMARY_SCHEMA
     elif isinstance(episode, ProcessEpisodeRecord):

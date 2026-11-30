@@ -42,6 +42,7 @@ from pacd_sim.constants import (
     MISSION_FIELD_BYTES,
     PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
+    SENSING_EVIDENCE_FIELD_BYTES,
     diagnostic_pair_supported,
     policy_file_for_scenario,
 )
@@ -89,6 +90,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.native_mission import NativeMission, native_mission
 from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.profile_reliability import profile_reliability
+from pacd_sim.metrics.sensing_episode import SensingEpisode, native_sensing
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
     BURDEN_SUMMARY_SCHEMA,
@@ -98,6 +100,7 @@ from pacd_sim.metrics.summarize import (
     IDENTIFIED_SUMMARY_SCHEMA,
     MISSION_SUMMARY_SCHEMA,
     PROCESS_SUMMARY_SCHEMA,
+    SENSING_EVIDENCE_SUMMARY_SCHEMA,
     SUMMARY_SCHEMA,
 )
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
@@ -1334,7 +1337,7 @@ def _expected_event_rows(
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
                     "raw_event_format"
                 )
-                in ("episode_mission_v1", "episode_calibration_v1")
+                in ("episode_mission_v1", "episode_calibration_v1", "episode_sensing_evidence_v1")
                 else {}
             ),
             **(
@@ -1681,6 +1684,7 @@ def _ingest_bounded_parquet(
         b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
         b"episode_mission_v1": MISSION_SUMMARY_SCHEMA,
         b"episode_calibration_v1": CALIBRATION_SUMMARY_SCHEMA,
+        b"episode_sensing_evidence_v1": SENSING_EVIDENCE_SUMMARY_SCHEMA,
         b"episode_process_v1": PROCESS_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
@@ -1821,6 +1825,7 @@ def _ingest_bounded_parquet(
                             BURDEN_SUMMARY_SCHEMA,
                             MISSION_SUMMARY_SCHEMA,
                             CALIBRATION_SUMMARY_SCHEMA,
+                            SENSING_EVIDENCE_SUMMARY_SCHEMA,
                             PROCESS_SUMMARY_SCHEMA,
                         )
                         else {}
@@ -1832,6 +1837,11 @@ def _ingest_bounded_parquet(
                         }
                         if summary_schema
                         in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA, PROCESS_SUMMARY_SCHEMA)
+                        else {}
+                    ),
+                    **(
+                        {"sensing_evidence_json": SENSING_EVIDENCE_FIELD_BYTES}
+                        if summary_schema is SENSING_EVIDENCE_SUMMARY_SCHEMA
                         else {}
                     ),
                     **(
@@ -2174,6 +2184,16 @@ def _replay_native_declaration(
     if issues:
         raise ValueError(issues[0])
     return config
+
+
+def sensing_measurements_from_raw(
+    rows: list[dict[str, object]], schema: pa.Schema
+) -> SensingEpisode:
+    config = _replay_native_declaration(rows, schema)
+    baseline = cast(dict[str, object], config["baseline_definition"])
+    return native_sensing(
+        tuple(rows), ScenarioConfig.model_validate(config["scenario"]), str(baseline["name"])
+    )
 
 
 def calibration_measurements_from_raw(

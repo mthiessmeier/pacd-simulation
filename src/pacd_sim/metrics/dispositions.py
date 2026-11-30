@@ -13,6 +13,7 @@ from pacd_sim.metrics.summarize import (
     EpisodeRecord,
     MissionEpisodeRecord,
     ProcessEpisodeRecord,
+    SensingEpisodeRecord,
 )
 
 
@@ -24,6 +25,7 @@ class EpisodeDispositions(TypedDict):
     counts: dict[str, int]
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
+    sensing_evidence: NotRequired[dict[str, object]]
     calibration: NotRequired[dict[str, object]]
     sampled_burden: NotRequired[dict[str, object]]
     mission_model_sensitivity: NotRequired[dict[str, object]]
@@ -231,6 +233,8 @@ def episode_dispositions(
         result["guarded_review"] = guarded_review
     if mission_model_sensitivity is not None:
         result["mission_model_sensitivity"] = mission_model_sensitivity
+    if isinstance(episode, SensingEpisodeRecord):
+        result["sensing_evidence"] = json.loads(episode.sensing_evidence_json)
     if isinstance(episode, CalibrationEpisodeRecord):
         result["calibration"] = json.loads(episode.calibration_json)
     if isinstance(episode, ProcessEpisodeRecord):

@@ -23,6 +23,7 @@ from pacd_sim.constants import (
     MISSION_FIELD_BYTES,
     PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
+    SENSING_EVIDENCE_FIELD_BYTES,
 )
 from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.worker_resources import WorkerResources
@@ -532,6 +533,11 @@ def _bounded_csv_fields(columns: list[str], values: list[str]) -> bool:
             "episode_mission_v1",
         ):
             limit = MISSION_FIELD_BYTES
+        elif (name, cells.get("summary_format")) == (
+            "sensing_evidence_json",
+            "episode_sensing_evidence_v1",
+        ):
+            limit = SENSING_EVIDENCE_FIELD_BYTES
         elif (name, cells.get("summary_format")) == ("calibration_json", "episode_calibration_v1"):
             limit = CALIBRATION_FIELD_BYTES
         elif (name, cells.get("summary_format")) == (
@@ -699,6 +705,7 @@ def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
         "episode_mission_v1",
         "episode_process_v1",
         "episode_calibration_v1",
+        "episode_sensing_evidence_v1",
     ):
         run_id = fields.pop("run_id", None)
         if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
@@ -726,6 +733,7 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
             "episode_mission_v1",
             "episode_process_v1",
             "episode_calibration_v1",
+            "episode_sensing_evidence_v1",
         )
         for row in rows
     ):
