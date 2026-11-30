@@ -360,7 +360,13 @@ def _select_controlled_yaml(
         raise ValueError(f"Manifest configuration_hashes lacks a valid {component} digest")
     # The manifest selects by content. Only checkout-owned filenames may reach the loader.
     for filename in filenames:
-        fixture = load_yaml_config(directory / filename)
+        path = directory / filename
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            # Later readers know additional fixture names absent from an older producer.
+            continue
+        fixture = load_yaml_config(path)
         if canonical_sha256(fixture) == digest:
             return filename, fixture
     raise ValueError(

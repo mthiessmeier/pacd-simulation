@@ -10,17 +10,36 @@ import pytest
 from conftest import IsolatedWorkspace
 from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
 
-from pacd_sim.constants import ACCOUNTING_METRIC_FILE, SERVICE_INTERRUPTION_FILE
+from pacd_sim.constants import (
+    ACCOUNTING_METRIC_FILE,
+    MODE_METRIC_FILE,
+    REGISTRY_METRIC_FILE,
+    SERVICE_INTERRUPTION_FILE,
+)
+from pacd_sim.harness.run import load_yaml_config
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
     summary_from_raw_table,
     write_episode_summary,
 )
+from pacd_sim.reproducibility.evidence_validation import _select_controlled_yaml
 from pacd_sim.reproducibility.manifest import semantic_summary_hash
 from pacd_sim.reproducibility.verify import verify_run_with_summary
 
 from .test_approval_burden import Command
 from .test_identified_summary import _digest
+
+
+@pytest.mark.parametrize("filename", [REGISTRY_METRIC_FILE, MODE_METRIC_FILE])
+def test_older_producer_can_resolve_native_metric_without_newer_fixture(
+    isolated_workspace: IsolatedWorkspace, filename: str
+) -> None:
+    folder = isolated_workspace.config_root / "metrics"
+    (folder / ACCOUNTING_METRIC_FILE).rename(folder / "later-reader-only.yaml")
+    original = load_yaml_config(folder / filename)
+    assert _select_controlled_yaml(
+        folder, (ACCOUNTING_METRIC_FILE, filename), _digest(original), "metric_definition"
+    ) == (filename, original)
 
 
 @pytest.mark.reproducibility
