@@ -263,9 +263,18 @@ def execution_outcomes(
                 )
             ):
                 raise ValueError("Verification requires explicit checks and their disposition")
+            effect = record.get("expected_effect_observed") is True
+            hashes = record.get("state_hashes_valid") is True
+            if not exception_only and (
+                (effect and not hashes)
+                or (reviewing and record["disposition"] != ("VERIFIED" if effect else "FAILED"))
+            ):
+                raise ValueError(
+                    "Inner verification disposition contradicts the executed action's checks"
+                )
             verified = (
-                record.get("state_hashes_valid") is True
-                and record.get("expected_effect_observed") is True
+                hashes
+                and effect
                 and (
                     not reviewing
                     or (

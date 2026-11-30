@@ -122,6 +122,31 @@ def test_derived_execution_peers_and_stage_joins(
             with pytest.raises(ValueError):
                 summary_from_raw_table(pa.Table.from_pylist(events, schema=raw.schema))
     if restored:
+        for disposition, hashes_valid, observed_effect, prestate, eligible in (
+            ("VERIFIED", True, False, True, False),
+            ("FAILED", True, True, True, False),
+            ("NOT_APPLICABLE", True, False, True, False),
+            ("FAILED", False, True, True, False),
+            ("FAILED", True, False, True, True),
+            ("VERIFIED", True, True, False, True),
+        ):
+            altered = raw.to_pylist()
+            verified = next(r for r in altered if r["outcome"] == "verified")
+            payload = json.loads(verified["payload_json"])
+            payload["verification"].update(
+                disposition=disposition,
+                state_hashes_valid=hashes_valid,
+                expected_effect_observed=observed_effect,
+            )
+            payload["dispatch_prestate_matches"] = prestate
+            verified["outcome"] = "verification_failed"
+            verified["payload_json"] = canonical_json_bytes(payload).decode()
+            table = pa.Table.from_pylist(altered, schema=raw.schema)
+            if eligible:
+                assert summary_from_raw_table(table)["verification_failed_count"] == 1
+            else:
+                with pytest.raises(ValueError):
+                    summary_from_raw_table(table)
         for stage, change in (
             ("verified", {"dispatch_prestate_matches": False}),
             ("verified", {"verification": {"action_id": "foreign"}}),
