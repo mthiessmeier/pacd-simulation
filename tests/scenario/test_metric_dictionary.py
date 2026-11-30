@@ -53,10 +53,7 @@ def test_verified_dictionary_binds_original_source_and_actual_rules(
         == canonical_sha256(config)
     )
     package = REPO_ROOT / "src/pacd_sim"
-    paths = [*package.glob("metrics/*.py"), *package.glob("reproducibility/*.py")]
-    paths.extend(
-        package / n for n in ("comparison.py", "configuration.py", "constants.py", "schema.py")
-    )
+    paths = list(package.rglob("*.py"))
     sources = {
         p.relative_to(package).as_posix(): hashlib.sha256(
             p.read_text(encoding="utf-8").encode()
@@ -92,6 +89,20 @@ def test_verified_dictionary_binds_original_source_and_actual_rules(
         assert metric_definition.calculation_rules_sha256() != identity["calculation_sha256"]
         denied = command("metrics", str(run), code=1)
         assert "metrics" not in denied and "metric_dictionary" not in denied
+        calculator.write_text(raw, encoding="utf-8")
+        assert metric_definition.calculation_rules_sha256() == identity["calculation_sha256"]
+        domain = changed / "environment/availability.py"
+        content = domain.read_text(encoding="utf-8")
+        assert '"operational_mission_count": len(self.operational_mission_ids)' in content
+        domain.write_text(
+            content.replace(
+                '"operational_mission_count": len(self.operational_mission_ids)',
+                '"operational_mission_count": len(self.mission_ids)',
+            ),
+            encoding="utf-8",
+        )
+        assert metric_definition.calculation_rules_sha256() != identity["calculation_sha256"]
+        assert command("verify", str(run), code=1)["valid"] is False
     for field in ("source_sha256", "calculation_sha256", "metric_input_sha256"):
         manifest_path.write_bytes(
             canonical_json_bytes(manifest | {"metric_dictionary": identity | {field: "1" * 64}})

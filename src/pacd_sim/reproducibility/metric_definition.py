@@ -31,27 +31,25 @@ class MetricDefinitionIdentity(DraftMetricDictionary):
 
 
 def calculation_rules_sha256() -> str:
-    """Bind downstream reducers, verified-input projections and comparison/schema contracts."""
-    package = files("pacd_sim")
-    resources = {
-        name: package.joinpath(name)
-        for name in ("comparison.py", "configuration.py", "constants.py", "schema.py")
-    }
-    for directory in ("metrics", "reproducibility"):
-        for resource in package.joinpath(directory).iterdir():
-            if resource.is_file() and resource.name.endswith(".py"):
-                resources[f"{directory}/{resource.name}"] = resource
+    """Include transitive calculations, including domain helpers outside the reducer modules."""
+    resources = {}
+    pending = [("", files("pacd_sim"))]
+    while pending:
+        prefix, directory = pending.pop()
+        for child in directory.iterdir():
+            name = prefix + child.name
+            if child.is_dir() and child.joinpath("__init__.py").is_file():
+                pending.append((name + "/", child))
+            elif child.is_file() and child.name.endswith(".py"):
+                resources[name] = hashlib.sha256(
+                    child.read_text(encoding="utf-8").encode("utf-8")
+                ).hexdigest()
     if (
         not {"metrics/summarize.py", "metrics/dispositions.py", "reproducibility/verify.py"}
         <= resources.keys()
     ):
         raise ValueError("Incomplete diagnostic calculation source set")
-    return canonical_sha256(
-        {
-            name: hashlib.sha256(resource.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
-            for name, resource in resources.items()
-        }
-    )
+    return canonical_sha256(resources)
 
 
 def enrollment_definition(metric_input: Mapping[str, object]) -> dict[str, str]:
