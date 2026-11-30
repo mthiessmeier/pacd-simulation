@@ -161,7 +161,11 @@ class RunManifest(DiagnosticRecord):
                 raise ValueError("Manifest charter must be a typed reference when present")
             DraftExperimentalCharter.model_validate(self.experimental_charter)
         if "worker_resources" in self.model_fields_set:
+            if not isinstance(self.worker_resources, WorkerResources):
+                raise ValueError("Manifest worker resources must be a typed record when present")
             resources = WorkerResources.model_validate(self.worker_resources)
+            if resources != self.worker_resources:
+                raise ValueError("Manifest worker decisions must retain their validated types")
             if resources.run_id != self.run_id or resources.config_sha256 != self.config_hash_start:
                 raise ValueError(
                     "Worker resource measurements must bind the same run and configuration"

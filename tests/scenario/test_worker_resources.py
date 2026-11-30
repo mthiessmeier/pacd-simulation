@@ -22,6 +22,7 @@ from pacd_sim.harness.run import (
 )
 from pacd_sim.metrics.worker_resources import WorkerResources, verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.manifest import RunManifest
 
 from .test_approval_burden import Command
 
@@ -83,6 +84,16 @@ def test_worker_resource_measurements_bind_exact_verified_decisions(
     manifest = json.loads((run / "manifest.json").read_bytes())
     sample = manifest["worker_resources"]
     assert sample["condition"] == record["condition"]
+    parent = RunManifest.model_validate(manifest)
+    resource = parent.worker_resources
+    assert resource is not None and RunManifest.model_validate(parent) == parent
+    for unchecked in (
+        sample,
+        resource.model_copy(update={"decisions": list(resource.decisions)}),
+        resource.model_copy(update={"decisions": tuple(dict(d) for d in resource.decisions)}),
+    ):
+        with pytest.raises(ValidationError, match="typed record|validated types"):
+            RunManifest.model_validate(parent.model_copy(update={"worker_resources": unchecked}))
     for changed in (
         sample | {"run_id": "unknown"},
         sample | {"config_sha256": "1" * 64},

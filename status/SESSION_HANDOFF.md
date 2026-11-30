@@ -2,6 +2,8 @@
 
 ## November 30 local development campaign
 
+Both consolidated reviewers challenged worker-resource revalidation on `0738d14a`. The compatibility probe reproduced a mutable dictionary surviving in a validated manifest. The correction rejects untyped resource records and decision collections while preserving the verified wire format. At the campaign boundary, the local delivery packet records the exact correction SHA, full regression, prospective pair evidence and both reviewer dispositions. If interrupted, resume from its checkpoint.
+
 The registry compatibility reviewer reproduced a positional-constructor break on `89a27c8c`. `37d627458e97705ae5da735a8e838f6604d5414a` appends the opt-in field after all prior fields. The regression constructs the older positional result and serializes its sensor evidence successfully. A detached interim validation checkout also showed that doctor requires a named Git branch. Run the integrated gate from the clean named campaign branch. At the boundary the private packet identifies the tested tree, independently reviewed head, retained full-suite and artifact hashes and final local bundle. The clock remains limited to 09:25:55 UTC.
 
 
