@@ -21,3 +21,9 @@ pacd-sim verify <run_dir>
 ```
 
 For a verified completed run the manifest and verification result both contain `limitations`. Read its run_id and config_hash together. The identity fixture models scripted synthetic state and supplies no mission-availability timeline. The guarded fixture models binary dependency availability over a finite simulated horizon. Observations beyond that horizon and real-world magnitude of harm are unavailable. Both use local cooperative content, path and receipt binding. A failed or incomplete attempt cannot supply a verified completed-run limitation record. Legacy inputs omit the profile and keep their wire form.
+
+## Coverage across governed diagnostic fixtures
+
+The subsequent autonomous campaign added `configs/metrics/diagnostic_fixture_scope.yaml` for use with any supported diagnostic scenario and condition. Select this file with `--metrics` alongside the usual `--scenario`, `--baseline` and governed `--policy`. Ordinary verification and metrics recover `fixture_scope` from the governed inputs and replayed episode. Registered results retain the field only for a verified completion.
+
+The manifest names and hashes the actual scenario and condition, the run, its configuration and the semantic raw trace. The terminal tick and number of delivered observation rows are observed. The record distinguishes a declared binary dependency model from a fixture with no availability series, simulated guarded review from its absence, and the presence of a sensing-profile or passive-belief model. It records whether the source fixture uses explicit synthetic observation opportunities. An observed zero is an event count. It supplies no estimate of physical harm, empirical calibration, events beyond the terminal tick, or the completeness of real-world observation. Local cooperative verification binds the retained output. The original diagnostic_v1 pilot remains available with its original fixture-specific terms.

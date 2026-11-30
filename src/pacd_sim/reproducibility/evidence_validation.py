@@ -497,6 +497,8 @@ def _validate_document_shapes(
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "scope_profile" in governed_metrics:
+        manifest_keys = manifest_keys | {"fixture_scope"}
     if "comparison_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"mode_binding"}
         try:

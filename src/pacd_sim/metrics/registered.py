@@ -37,6 +37,7 @@ from pacd_sim.reproducibility.attempt_evidence import (
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
 from pacd_sim.reproducibility.failed_audit import FailedAuditUnavailable, reconstruct_failed_audit
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.paths import (
     assert_direct_workspace_path,
     assert_exact_control_path,
@@ -81,6 +82,7 @@ class Outcome:
     seed_identity: RunSeedIdentity | None = None
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
+    fixture_scope: FixtureScope | None = None
 
 
 def _final_outcome(
@@ -150,6 +152,7 @@ def _final_outcome(
                 seed_identity=verified.seed_identity,
                 mode_binding=verified.mode_binding,
                 unit_validation=verified.unit_validation,
+                fixture_scope=verified.fixture_scope,
                 metric_dictionary_sha256=(
                     canonical_sha256(verified.metric_dictionary)
                     if verified.metric_dictionary is not None
@@ -564,6 +567,8 @@ def registered_metrics(
             binding["mode_binding"] = outcome.mode_binding.model_dump()
         if metric is not None and outcome.unit_validation is not None:
             binding["unit_validation"] = outcome.unit_validation
+        if metric is not None and outcome.fixture_scope is not None:
+            binding["fixture_scope"] = outcome.fixture_scope.model_dump()
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety

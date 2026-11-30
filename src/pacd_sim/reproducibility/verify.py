@@ -39,6 +39,7 @@ from pacd_sim.reproducibility.evidence_validation import (
     strict_json_loads,
     validate_retained_evidence,
 )
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
     read_episode_csv,
@@ -142,6 +143,7 @@ class VerificationResult:
     seed_identity: RunSeedIdentity | None = None
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
+    fixture_scope: FixtureScope | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -158,6 +160,7 @@ class VerificationResult:
                 "seed_identity",
                 "mode_binding",
                 "unit_validation",
+                "fixture_scope",
                 "policy_trace",
                 "sensor_coverage",
             }
@@ -170,6 +173,8 @@ class VerificationResult:
             value["seed_identity"] = self.seed_identity.model_dump()
         if self.valid and self.unit_validation is not None:
             value["unit_validation"] = self.unit_validation
+        if self.valid and self.fixture_scope is not None:
+            value["fixture_scope"] = self.fixture_scope.model_dump()
         if self.valid and self.mode_binding is not None:
             value["mode_binding"] = self.mode_binding.model_dump()
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -1021,6 +1026,24 @@ def _verify_run_impl(
     errors.extend(_revalidate_artifact_snapshots(artifact_snapshots))
     if expected_summary is None and not errors:
         errors.append("Verified raw-derived summary is unavailable")
+    fixture_scope = None
+    if (
+        "fixture_scope" in manifest
+        and not errors
+        and expected_summary is not None
+        and raw_hash is not None
+    ):
+        fixture_scope = FixtureScope.from_episode(
+            root.name,
+            canonical_config,
+            raw_hash,
+            int(cast(float, raw_rows[-1]["tick"])),
+            cast(int, expected_summary["observation_count"]),
+        )
+        if manifest.get("fixture_scope") != fixture_scope.model_dump():
+            errors.append(
+                "Manifest fixture limitations differ from the verified inputs or raw episode"
+            )
     semantic_content_valid = not errors
     errors.extend(receipt.errors)
     result = VerificationResult(
@@ -1040,6 +1063,8 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if fixture_scope is not None:
+            result = replace(result, fixture_scope=fixture_scope)
         enrolled_validation = None
         if "unit_validation_link" in manifest:
             enrolled_validation = EnrolledUnitValidation.model_validate(

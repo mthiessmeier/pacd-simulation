@@ -67,6 +67,7 @@ from pacd_sim.constants import (
     REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
+    SCOPE_METRIC_FILE,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
     SENSING_SCENARIO_FILES,
@@ -123,6 +124,7 @@ from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_d
 from pacd_sim.reproducibility.attempt_evidence import retained_object, retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
     build_manifest,
@@ -436,6 +438,8 @@ def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("scope_profile" in metrics) != (source.name == SCOPE_METRIC_FILE):
+        raise ConfigurationError("Episode scope requires its governed metrics fixture")
     if ("comparison_profile" in metrics) != (source.name == MODE_METRIC_FILE):
         raise ConfigurationError("A comparison contract requires the governed mode fixture")
     if ("registry_profile" in metrics) != (source.name == REGISTRY_METRIC_FILE):
@@ -2406,7 +2410,7 @@ def _run_diagnostic_worker(
         audit.close()
         _log(log_handle, "raw JSONL and fixed-schema Parquet retained")
 
-        summarize_raw_events(
+        summary_row = summarize_raw_events(
             audit.parquet_path,
             run_dir / "derived",
             workspace_root=workspace,
@@ -2478,6 +2482,17 @@ def _run_diagnostic_worker(
             completion_status="COMPLETED",
             code_commit=_producer.commit,
             dirty_state=_producer.dirty,
+            fixture_scope=(
+                FixtureScope.from_episode(
+                    run_id,
+                    canonical_config,
+                    raw_semantic_hash,
+                    int(final_tick),
+                    cast(int, summary_row["observation_count"]),
+                )
+                if metric_contract.scope_profile is not None
+                else None
+            ),
             producer_commit=_producer.commit if _producer.sensing else None,
             limitations=(
                 RunLimitations.for_run(run_id, config_hash_start, guarded=guarded is not None)

@@ -21,6 +21,7 @@ from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
@@ -116,6 +117,9 @@ class RunManifest(DiagnosticRecord):
     unit_validation_link: EnrolledUnitValidation | SkipJsonSchema[None] = Field(
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
+    fixture_scope: FixtureScope | SkipJsonSchema[None] = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
     mode_binding: RunModeBinding | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -178,6 +182,24 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "fixture_scope" in self.model_fields_set:
+            if not isinstance(self.fixture_scope, FixtureScope):
+                raise ValueError("Manifest scope requires its typed episode limitations")
+            scope = FixtureScope.model_validate(self.fixture_scope)
+            if (
+                scope.run_id,
+                scope.config_sha256,
+                scope.raw_semantic_sha256,
+                scope.scenario_sha256,
+                scope.condition_sha256,
+            ) != (
+                self.run_id,
+                self.config_hash_start,
+                self.raw_semantic_hash,
+                self.configuration_hashes.scenario,
+                self.baseline_definition_hash,
+            ):
+                raise ValueError("Manifest scope differs from its observed source identities")
         if "unit_validation_link" in self.model_fields_set:
             if not isinstance(self.unit_validation_link, EnrolledUnitValidation):
                 raise ValueError("Manifest unit validation requires its typed prospective link")
@@ -682,6 +704,7 @@ def build_manifest(
     registry_identity: ManifestRegistryIdentity | None = None,
     mode_binding: RunModeBinding | None = None,
     unit_validation_link: EnrolledUnitValidation | None = None,
+    fixture_scope: FixtureScope | None = None,
     seed_identity: RunSeedIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
@@ -702,6 +725,7 @@ def build_manifest(
             **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
             **({"registry_identity": registry_identity} if registry_identity is not None else {}),
             **({"mode_binding": mode_binding} if mode_binding is not None else {}),
+            **({"fixture_scope": fixture_scope} if fixture_scope is not None else {}),
             **(
                 {"unit_validation_link": unit_validation_link}
                 if unit_validation_link is not None
