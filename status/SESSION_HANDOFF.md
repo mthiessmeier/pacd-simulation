@@ -4,6 +4,8 @@ The owner approved the local phase harness and bounded R-MD-109 pilot, including
 
 ## Prior handoff for paired coordination outcomes
 
+Pilot checkpoint before delivery review. Harness `dcd2a07`, typed contract `82a76d1`, integrated pilot `eb47ea83e6b7b5ae3bf760c960742e1673a5a467`. Contract checks passed 25 tests and integration checks passed 11. The initial mypy failure in a new test was fixed, then strict mypy passed. R-MD-109 is partial in the local ledger. Final validation, any corrections and review dispositions are recorded against the actual candidate SHA in the private checkpoint and delivery report. The following paragraphs preserve the earlier PR #42 record.
+
 [Public draft PR #42](https://github.com/mthiessmeier/pacd-simulation/pull/42) tracks branch `codex/wp12-paired-coordination-outcomes`. Its description records the exact published review head and the verification results as they become available.
 
 The owner approved [PR #41](https://github.com/mthiessmeier/pacd-simulation/pull/41) at `df67411f78cb439ef109af1536fe5212f8d79795`. Both independent reports matched the published evidence index, SHA-256 `ef8de0362da6ddc819d907898aa9d26acd23e68c9c834710b03a302db3dbc7e8`. GitHub merged the approved head into `07df16f5179869988c87f4f932b48e99c3e7915d` as `f1f289dbf92f95fd2cbceacf47c0e32248fa0f7d`. Remote main and two fresh checkouts matched that merge. Its tree `cb2e2e4fdc9cd3ca88b17cc0770edf8d3acc969d` matches the approved head. [Previous handoff](https://github.com/mthiessmeier/pacd-simulation/blob/f1f289dbf92f95fd2cbceacf47c0e32248fa0f7d/status/SESSION_HANDOFF.md)
