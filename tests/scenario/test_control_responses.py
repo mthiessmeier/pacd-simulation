@@ -10,6 +10,7 @@ from conftest import IsolatedWorkspace
 from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.constants import ATTRIBUTED_METRIC_FILE
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.verify import VerifiedSummary, verify_run_with_summary
 
 from .test_approval_burden import Command
 from .test_paired_coordination import launch, paired_plan
@@ -31,6 +32,25 @@ def test_benign_control_remains_a_case_after_an_observed_adverse_response(
         ]
     )
     previous = command("metrics", str(root), "--negative-controls")
+    valid, source = verify_run_with_summary(
+        root, ws.root, repo_root=ws.repo_root, include_negative_controls=True
+    )
+    assert valid.valid and source is not None and source.negative_controls is not None
+    historical = VerifiedSummary(
+        source.episode,
+        source.csv_sha256,
+        source.parquet_sha256,
+        source.observations,
+        source.comparison_inputs,
+        source.guarded_review,
+        source.evidence_readings,
+        source.coordination_evidence,
+        source.attempt_safety,
+        source.worker_resources,
+        source.negative_controls,
+    )
+    assert historical.negative_controls == source.negative_controls
+    assert historical.operational_burden is historical.control_responses is None
     combined = command("metrics", str(root), "--negative-controls", "--control-responses")
     assert combined["metrics_sha256"] == canonical_sha256(combined["metrics"])
     view = combined["metrics"].pop("control_responses")

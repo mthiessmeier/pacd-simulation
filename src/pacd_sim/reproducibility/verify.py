@@ -218,9 +218,9 @@ class VerifiedSummary:
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
+    negative_controls: dict[str, object] | None = None
     operational_burden: dict[str, object] | None = None
     control_responses: dict[str, object] | None = None
-    negative_controls: dict[str, object] | None = None
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
