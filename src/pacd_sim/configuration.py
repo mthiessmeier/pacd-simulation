@@ -412,6 +412,16 @@ type ReviewConfig = Annotated[
 class MetricConfig(DiagnosticRecord):
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
+    raw_event_format: Literal["provenance_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("raw_event_format")
+    @classmethod
+    def _require_format_when_present(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Omit raw_event_format for legacy raw evidence")
+        return value
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:

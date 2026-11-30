@@ -108,6 +108,9 @@ def test_provenance_wire_rejects_invalid_fields(key: str, bad: object) -> None:
     )
     with pytest.raises(ValidationError):
         ProvenanceAuditEvent.model_validate(row | {key: bad})
+    typed_copy = ProvenanceAuditEvent.model_validate(row).model_copy(update={key: bad})
+    with pytest.raises(ValidationError):
+        ProvenanceAuditEvent.model_validate(typed_copy)
 
 
 def test_wire_models_match_v1_artifacts(

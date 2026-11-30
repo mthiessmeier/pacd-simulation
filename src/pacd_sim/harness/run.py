@@ -33,9 +33,15 @@ from pacd_sim.comparison import (
     PlannedAttempt,
     coordinated_config_sha256,
 )
-from pacd_sim.configuration import DiagnosticInputs, ScenarioConfig, SensingReviewConfig
+from pacd_sim.configuration import (
+    DiagnosticInputs,
+    MetricConfig,
+    ScenarioConfig,
+    SensingReviewConfig,
+)
 from pacd_sim.constants import (
     DEFAULT_BASELINE_FILE,
+    DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_SCENARIO_FILES,
@@ -44,6 +50,7 @@ from pacd_sim.constants import (
     LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
+    PROVENANCE_METRIC_FILE,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
@@ -364,6 +371,24 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
             "Configuration input is outside the controlled configs tree"
         ) from error
     return resolved
+
+
+def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if "raw_event_format" in metrics or source.name == PROVENANCE_METRIC_FILE:
+        if (
+            source != repository / "configs" / "metrics" / PROVENANCE_METRIC_FILE
+            or metrics.get("raw_event_format") != "provenance_v1"
+        ):
+            raise ConfigurationError("Raw event provenance requires the governed metrics fixture")
+
+
+def _load_metric_input(repository: Path, path: Path | str | None) -> dict[str, object]:
+    source = _assert_controlled_config(
+        path or repository / "configs" / "metrics" / DEFAULT_METRIC_FILE, repository
+    )
+    metrics = load_yaml_config(source)
+    _validate_metric_source(repository, source, metrics)
+    return metrics
 
 
 def _expect_mapping(value: object, name: str) -> dict[str, object]:
@@ -717,14 +742,18 @@ def validate_diagnostic_configuration_files(
     *,
     scenario_file: str = DEFAULT_SCENARIO_FILE,
     defender_file: str = DEFAULT_BASELINE_FILE,
+    metric_file: str = DEFAULT_METRIC_FILE,
 ) -> dict[str, str]:
     """Validate the shipped pairs and return canonical hashes for the selected pair."""
     repository = Path(repo_root).resolve(strict=True)
     if (
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
+        or metric_file not in (DEFAULT_METRIC_FILE, PROVENANCE_METRIC_FILE)
     ):
-        raise ConfigurationError("Select a governed diagnostic scenario and defender filename")
+        raise ConfigurationError(
+            "Select governed diagnostic scenario, defender and metrics filenames"
+        )
     configs = repository / "configs"
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository,
@@ -738,12 +767,7 @@ def validate_diagnostic_configuration_files(
             repository,
         )
     )
-    metric_definition = load_yaml_config(
-        _assert_controlled_config(
-            repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metric_definition = _load_metric_input(repository, configs / "metrics" / metric_file)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,
@@ -1435,14 +1459,10 @@ def _run_diagnostic_worker(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_file = _assert_controlled_config(seed_registry_path, repository)
-    metric_file = _assert_controlled_config(
-        metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-        repository,
-    )
 
     evaluate_missions = "availability_model" in scenario
     seed_registry = _load_json_config(seed_file)
-    metric_definition = load_yaml_config(metric_file)
+    metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,
@@ -1564,6 +1584,7 @@ def _run_diagnostic_worker(
             config_hash,
             selected_seed,
             workspace_root=workspace,
+            raw_event_format=MetricConfig.model_validate(metric_definition).raw_event_format,
         )
         start_payload: dict[str, object] = {
             "scheduler": "simpy",
@@ -2382,12 +2403,7 @@ def _prepare_invocation(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
-    metrics = load_yaml_config(
-        _assert_controlled_config(
-            metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metrics = _load_metric_input(repository, metric_path)
     protocol_version, registered = _validate_loaded_configuration_bundle(
         scenario,
         policy,
@@ -2430,12 +2446,7 @@ def _deny_reportable_without_invocation(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
-    metric_definition = load_yaml_config(
-        _assert_controlled_config(
-            metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,

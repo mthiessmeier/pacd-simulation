@@ -585,6 +585,8 @@ def _refresh_integrity_closure(run_dir: Path, changed_artifacts: tuple[str, ...]
 def _rewrite_raw_events_with_refreshed_closure(
     run_dir: Path,
     rows: list[dict[str, object]],
+    *,
+    schema: pa.Schema = EVENT_SCHEMA,
 ) -> None:
     parquet_path = run_dir / "raw" / "events.parquet"
     jsonl_path = run_dir / "raw" / "events.jsonl"
@@ -596,7 +598,7 @@ def _rewrite_raw_events_with_refreshed_closure(
         encoding="utf-8",
     )
     pq.write_table(
-        pa.Table.from_pylist(rows, schema=EVENT_SCHEMA),
+        pa.Table.from_pylist(rows, schema=schema),
         parquet_path,
         compression="NONE",
         data_page_version="1.0",

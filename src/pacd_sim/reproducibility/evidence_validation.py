@@ -21,13 +21,20 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from pacd_sim.actions.models import DefensiveAction
-from pacd_sim.audit.writer import EVENT_SCHEMA, EVENT_TYPES
+from pacd_sim.audit.writer import (
+    EVENT_SCHEMA,
+    EVENT_TYPES,
+    PROVENANCE_EVENT_SCHEMA,
+    parse_event_created_at,
+)
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import (
+    DEFAULT_METRIC_FILE,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
     MATCHED_REVIEW_NAMES,
+    PROVENANCE_METRIC_FILE,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -52,6 +59,7 @@ from pacd_sim.harness.run import (
     _load_json_config,
     _proposal_matches_candidate,
     _validate_loaded_configuration_bundle,
+    _validate_metric_source,
     _validate_sensing_sources,
     load_yaml_config,
 )
@@ -107,7 +115,6 @@ _MAX_PARQUET_THRIFT_CONTAINER_ITEMS = 8192
 _MAX_RAW_LINE_BYTES = 128 * 1024
 _MAX_RAW_IDENTIFIER_BYTES = 500
 _MAX_SUMMARY_STRING_BYTES = 1024
-_RAW_KEYS = frozenset(field.name for field in EVENT_SCHEMA)
 _ACTION_EVENT_TYPES = frozenset(
     {
         "candidate_action",
@@ -355,7 +362,7 @@ def _resolve_repository(workspace: Path, repo_root: Path | str | None) -> Path:
         repository / ".git",
         repository / "uv.lock",
         repository / "configs" / "seeds" / "diagnostic_seeds.json",
-        repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
+        repository / "configs" / "metrics" / DEFAULT_METRIC_FILE,
     )
     for path in controlled_paths:
         if not path.exists() or path_has_symlink_or_reparse(path):
@@ -410,7 +417,14 @@ def _load_controlled_bundle(
         scenario,
         baseline,
     )
-    metrics = load_yaml_config(repository / "configs" / "metrics" / "diagnostic_metrics.yaml")
+    metric_dir = repository / "configs" / "metrics"
+    metric_file, metrics = _select_controlled_yaml(
+        metric_dir,
+        (DEFAULT_METRIC_FILE, PROVENANCE_METRIC_FILE),
+        hashes.get("metric_definition"),
+        "metric_definition",
+    )
+    _validate_metric_source(repository, metric_dir / metric_file, metrics)
     protocol_version, seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy,
@@ -1442,6 +1456,7 @@ def _ingest_bounded_parquet(
     artifacts: Mapping[str, Path],
     *,
     expected_raw_row_count: int,
+    raw_schema: pa.Schema,
 ) -> _BoundedParquetIngestion:
     """Preflight both retained Parquet files, then materialize each at most once."""
     errors: list[str] = []
@@ -1472,7 +1487,7 @@ def _ingest_bounded_parquet(
             raw_file, raw_decoded_size = _preflight_parquet_file(
                 raw_handle,
                 artifact_name="Raw Parquet",
-                expected_schema=EVENT_SCHEMA,
+                expected_schema=raw_schema,
                 expected_row_count=expected_raw_row_count,
                 decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
                 errors=errors,
@@ -1509,7 +1524,7 @@ def _ingest_bounded_parquet(
             _validate_materialized_table(
                 raw_table,
                 artifact_name="Raw Parquet",
-                expected_schema=EVENT_SCHEMA,
+                expected_schema=raw_schema,
                 expected_row_count=expected_raw_row_count,
                 decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
                 errors=errors,
@@ -1530,6 +1545,15 @@ def _ingest_bounded_parquet(
                     "outcome": _MAX_RAW_IDENTIFIER_BYTES,
                     "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
                     "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
+                    **(
+                        {
+                            "raw_event_format": len("provenance_v1"),
+                            "configuration_hash": 64,
+                            "created_at": 32,
+                        }
+                        if "raw_event_format" in raw_schema.names
+                        else {}
+                    ),
                 },
                 errors=errors,
             )
@@ -1627,6 +1651,7 @@ def _validate_raw_events(
     canonical_config: Mapping[str, object],
     parquet_rows: tuple[dict[str, object], ...],
     expected_rows: list[dict[str, object]],
+    raw_schema: pa.Schema,
     errors: list[str],
 ) -> None:
     jsonl_path = artifacts["raw/events.jsonl"]
@@ -1687,9 +1712,15 @@ def _validate_raw_events(
 
     run_id = manifest.get("run_id")
     config_hash = canonical_sha256(canonical_config)
+    raw_keys = frozenset(raw_schema.names)
+    provenance = "created_at" in raw_keys
+    if provenance:
+        # The manifest interval was validated before Parquet preflight.
+        started = datetime.fromisoformat(cast(str, manifest["started_at"]))
+        ended = datetime.fromisoformat(cast(str, manifest["ended_at"]))
     previous_tick = -1.0
     for index, row in enumerate(parquet_rows, start=1):
-        if frozenset(row) != _RAW_KEYS:
+        if frozenset(row) != raw_keys:
             errors.append(f"Raw row {index} keys are not exact")
         if row.get("sequence") != index:
             errors.append("Raw event sequences must be unique and exactly contiguous from 1")
@@ -1712,6 +1743,14 @@ def _validate_raw_events(
             "seed": seed,
             "config_hash": config_hash,
         }
+        if provenance:
+            expected_base.update(raw_event_format="provenance_v1", configuration_hash=config_hash)
+            try:
+                created = parse_event_created_at(cast(str, row["created_at"]))
+                if not started <= created <= ended:
+                    errors.append(f"Raw row {index} created_at is outside the manifest interval")
+            except ValueError as error:
+                errors.append(f"Raw row {index} has invalid created_at: {error}")
         for key, expected in expected_base.items():
             if row.get(key) != expected:
                 errors.append(f"Raw row {index} identity mismatch: {key}")
@@ -1878,9 +1917,14 @@ def validate_retained_evidence(
             )
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
+        metric_definition = cast(dict[str, object], expected_config["metric_definition"])
+        raw_schema = (
+            PROVENANCE_EVENT_SCHEMA if "raw_event_format" in metric_definition else EVENT_SCHEMA
+        )
         ingestion = _ingest_bounded_parquet(
             artifacts,
             expected_raw_row_count=len(expected_rows),
+            raw_schema=raw_schema,
         )
         errors.extend(ingestion.errors)
         if ingestion.errors:
@@ -1907,6 +1951,7 @@ def validate_retained_evidence(
                 expected_config,
                 raw_rows,
                 expected_rows,
+                raw_schema,
                 errors,
             )
         if errors:

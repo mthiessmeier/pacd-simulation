@@ -10,7 +10,7 @@ from typing import Annotated, Final, Literal, Self, TextIO, get_args
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
@@ -91,6 +91,7 @@ def parse_event_created_at(value: str) -> datetime:
 class ProvenanceAuditEvent(AuditEvent):
     """Opted-in raw format within the diagnostic 1.0 envelope."""
 
+    model_config = ConfigDict(revalidate_instances="always")
     raw_event_format: Literal["provenance_v1"]
     configuration_hash: Sha256Digest
     created_at: Annotated[str, Field(min_length=32, max_length=32)]
