@@ -29,7 +29,7 @@ from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
     EmbeddedRegistryDigests,
     EpisodeProvenance,
@@ -1040,7 +1040,9 @@ def _verify_run_impl(
             int(cast(float, raw_rows[-1]["tick"])),
             cast(int, expected_summary["observation_count"]),
         )
-        if manifest.get("fixture_scope") != fixture_scope.model_dump():
+        if canonical_json_bytes(manifest.get("fixture_scope")) != canonical_json_bytes(
+            fixture_scope
+        ):
             errors.append(
                 "Manifest fixture limitations differ from the verified inputs or raw episode"
             )

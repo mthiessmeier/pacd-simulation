@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pyarrow.parquet as pq
@@ -22,6 +23,67 @@ from pacd_sim.reproducibility.manifest import RunManifest
 
 from .test_approval_burden import Command
 from .test_comparison_plan import example
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "wrong_count",
+        "float_count",
+        "boolean_model",
+        "missing_scope",
+        "missing_raw",
+        "missing_config",
+    ],
+)
+def test_parent_denies_scope_before_receipt(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    ws = isolated_workspace
+    worker = harness._run_diagnostic_worker
+    invocation = "3" * 32
+
+    def damaged(*args: Any, **kwargs: Any) -> harness.RunResult:
+        result = worker(*args, **kwargs)
+        root = result.run_dir
+        if fault in ("missing_raw", "missing_config"):
+            path = root / (
+                "raw/events.parquet" if fault == "missing_raw" else "canonical_config.json"
+            )
+            path.rename(path.with_suffix(".interrupted"))
+        else:
+            path = root / "manifest.json"
+            manifest = json.loads(path.read_bytes())
+            if fault == "missing_scope":
+                del manifest["fixture_scope"]
+            elif fault == "boolean_model":
+                manifest["fixture_scope"]["sensing_profile_model"] = 0
+            elif fault == "float_count":
+                manifest["fixture_scope"]["observed_readings"] = float(
+                    manifest["fixture_scope"]["observed_readings"]
+                )
+            else:
+                manifest["fixture_scope"]["observed_readings"] += 1
+            path.write_bytes(canonical_json_bytes(manifest))
+            _refresh_integrity_closure(root, ())
+        return result
+
+    monkeypatch.setattr(harness, "_run_diagnostic_worker", damaged)
+    command(
+        "diagnostic",
+        "--metrics",
+        str(ws.config_root / "metrics" / SCOPE_METRIC_FILE),
+        "--invocation-id",
+        invocation,
+        code=1,
+    )
+    assert not (ws.root / "var/receipts" / (invocation + ".json")).exists()
+    (retained,) = ws.output_root.iterdir()
+    assert "fixture_scope" not in command("verify", str(retained), code=1)
 
 
 def test_interrupted_and_unused_slots_cannot_supply_completed_fixture_limits(

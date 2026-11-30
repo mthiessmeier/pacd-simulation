@@ -1016,6 +1016,7 @@ class _ProducerRevision:
     commit: str
     dirty: bool
     sensing: bool
+    scope_config_sha256: str | None = None
 
     @classmethod
     def capture(cls, repository: Path, *, sensing: bool) -> _ProducerRevision:
@@ -1034,7 +1035,9 @@ class _ProducerRevision:
         return cls(executing, commit, dirty, sensing)
 
     def recheck(self, repository: Path) -> None:
-        if self != self.capture(repository, sensing=self.sensing):
+        if replace(self, scope_config_sha256=None) != self.capture(
+            repository, sensing=self.sensing
+        ):
             raise RuntimeError("Diagnostic producer checkout, revision or dirty state changed")
 
 
@@ -2674,6 +2677,20 @@ def _finalize_owned_result(
     if finalized != ownership.final_run_dir:
         raise RuntimeError("Parent finalization did not preserve exact directory identity")
     manifest = _read_parent_manifest(finalized)
+    if ("fixture_scope" in manifest) != (producer.scope_config_sha256 is not None):
+        raise RuntimeError("Final manifest scope differs from parent selection")
+    if producer.scope_config_sha256 is not None:
+        # The worker has stopped and the receipt has not been issued. Reuse the verifier's
+        # independent governed replay and stable snapshots for this field's actual counts.
+        from pacd_sim.reproducibility.verify import verify_run
+
+        if (
+            manifest.get("config_hash_start") != producer.scope_config_sha256
+            or not verify_run(
+                finalized, workspace_root, repo_root=producer.repository
+            ).semantic_content_valid
+        ):
+            raise RuntimeError("Retained scope evidence failed parent verification before receipt")
     planned_mode = (
         ownership.planned_attempt.native_mode(ownership.plan_sha256)
         if ownership.planned_attempt is not None and ownership.plan_sha256 is not None
@@ -2858,13 +2875,18 @@ def _prepare_invocation(
         raise ConfigurationError(
             "The comparison contract requires a prospectively enrolled v3 plan"
         )
-    if producer.dirty and (producer.sensing or planned_attempt is not None):
+    if producer.dirty and (
+        producer.sensing or planned_attempt is not None or "scope_profile" in metrics
+    ):
         raise ConfigurationError(
             "Planned and sensing diagnostics require a clean producer checkout"
         )
-    if planned_attempt is not None:
+    if planned_attempt is not None or "scope_profile" in metrics:
         config = _canonical_bundle(protocol_version, scenario, policy, baseline, metrics)
-        _check_planned_inputs(planned_attempt, producer.commit, selected, config, seed_registry)
+        if planned_attempt is not None:
+            _check_planned_inputs(planned_attempt, producer.commit, selected, config, seed_registry)
+        if "scope_profile" in metrics:
+            producer = replace(producer, scope_config_sha256=canonical_sha256(config))
     return selected, producer
 
 
