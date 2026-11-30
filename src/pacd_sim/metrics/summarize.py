@@ -376,11 +376,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 or verification.get("verified", 0) != summary["verified_execution_count"]
             ):
                 raise ValueError("Episode execution counts do not reconcile to their source events")
-            # A refused dispatch can also have an observed rollback result. Count that attempt
-            # without attributing a successful execution to the refused action.
-            refused = Counter(row["outcome"] for row in joined["non_dispatch"])
-            restored = rollback.get("restored", 0) + refused["rolled_back"]
-            failed = rollback.get("failed", 0) + refused["rollback_failed"]
+            restored = rollback.get("restored", 0)
+            failed = rollback.get("failed", 0)
             summary.update(
                 summary_format="episode_execution_v1",
                 verification_failed_count=verification.get("failed", 0),

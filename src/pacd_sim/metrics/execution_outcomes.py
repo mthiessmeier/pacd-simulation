@@ -6,7 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypedDict, cast
 
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.schema import RollbackRecord, VerificationRecord
 
 
 class ObservedOutcomes(TypedDict):
@@ -48,6 +49,7 @@ class Dispatch:
     tick: float
     row_sha256: str
     prestate_sha256: str
+    policy_version: str | None
     verification: dict[str, object] | None = None
     rollback: dict[str, object] | None = None
 
@@ -69,10 +71,15 @@ def execution_outcomes(
 ) -> ObservedOutcomes:
     executions: dict[tuple[str | None, str], Dispatch] = {}
     non_dispatch: list[dict[str, object]] = []
-    refused: dict[tuple[str | None, str], str] = {}
+    initial: dict[tuple[str, str], tuple[object, object]] = {}
     requests: dict[str, str] = {}
+    resolved: dict[str, object] = {}
+    terminated: set[str] = set()
     for row in rows:
         kind, outcome = row["event_type"], row["outcome"]
+        subject = str(row["action_id"]), str(row["entity_id"])
+        if kind == "safety_decision":
+            initial[subject] = row["disposition"], row["tick"]
         if kind not in {"simulated_execution", "verification", "guarded_review"}:
             continue
         data = json.loads(str(row["payload_json"]))
@@ -83,6 +90,23 @@ def execution_outcomes(
                 raise ValueError("Missing or duplicate admitted request in reconstructed evidence")
             requests[request] = data["binding"]["action"]["id"]
             continue
+        if kind == "guarded_review" and outcome in {"approved", "denied", "expired"}:
+            if not isinstance(request, str) or request not in requests or request in resolved:
+                raise ValueError("Review resolution has no unique originating request")
+            resolved[request] = outcome
+        if kind == "guarded_review" and outcome in {
+            "executed",
+            "unauthorized",
+            "execution_failed",
+            "authorization_failed",
+        }:
+            if (
+                not isinstance(request, str)
+                or resolved.get(request) != "approved"
+                or request in terminated
+            ):
+                raise ValueError("Dispatch result has no uniquely approved review")
+            terminated.add(request)
         if (
             kind == "verification"
             and outcome == "not_executed"
@@ -91,8 +115,13 @@ def execution_outcomes(
                 and outcome in {"unauthorized", "execution_failed", "authorization_failed"}
             )
         ):
-            if outcome == "execution_failed" and isinstance(data.get("execution_id"), str):
-                refused[(request, data["execution_id"])] = action
+            if kind == "verification" and (
+                row["disposition"] not in {"ESCALATE", "PROHIBIT"}
+                or initial.get(subject) != (row["disposition"], row["tick"])
+                or data.get("reason") != "governor disposition did not permit execution"
+                or "execution_id" in data
+            ):
+                raise ValueError("Non-dispatch evidence requires the original withheld decision")
             non_dispatch.append(
                 _reference(row)
                 | {
@@ -121,6 +150,7 @@ def execution_outcomes(
                 cast(float, row["tick"]),
                 canonical_sha256(row),
                 data["state_before_digest"],
+                data["policy_decision"]["policy_version"] if request is not None else None,
             )
             continue
         reviewing = kind == "guarded_review"
@@ -139,18 +169,6 @@ def execution_outcomes(
             raise ValueError("Execution outcome lacks an execution identifier")
         item = executions.get((request, execution_id))
         if item is None:
-            # A refused broker result can itself be checked. It supplies no successful dispatch.
-            if reviewing and refused.get((request, execution_id)) == action:
-                non_dispatch.append(
-                    _reference(row)
-                    | {
-                        "audit_action_id": action,
-                        "request_sha256": request,
-                        "execution_id": execution_id,
-                        "outcome": outcome,
-                    }
-                )
-                continue
             raise ValueError("Execution outcome lacks an attributable dispatch")
         if (
             item.referral_id != action
@@ -167,7 +185,30 @@ def execution_outcomes(
             "record_id": record.get("id", record.get("verification_id")),
             "error_type": data.get("error_type"),
         }
-        if nested in data or not reviewing:
+        exception_only = reviewing and nested not in data
+        if reviewing and row["disposition"] != "":
+            raise ValueError("Guarded stage has a contradictory outer disposition")
+        if reviewing and not exception_only:
+            measure = "exact_prestate_restored" if is_rollback else "dispatch_prestate_matches"
+            if set(data) != {"request_digest", nested, measure}:
+                raise ValueError("Guarded stage contains missing or contradictory result fields")
+            schema = RollbackRecord if is_rollback else VerificationRecord
+            wire = canonical_json_bytes(record)
+            decoded = schema.model_validate_json(wire)
+            if (
+                canonical_json_bytes(decoded.model_dump(mode="json")) != wire
+                or decoded.schema_version != row["schema_version"]
+                or decoded.configuration_version != item.policy_version
+            ):
+                raise ValueError("Guarded result differs from its complete versioned record")
+        elif not reviewing and set(data) != {
+            "execution_id",
+            "expected_effect_observed",
+            "state_hashes_valid",
+            "verification_id",
+        }:
+            raise ValueError("Direct verification requires its original explicit result fields")
+        if not exception_only:
             if ref["record_id"] != f"{nested}-{item.execution_id}" or (
                 reviewing
                 and (
@@ -175,8 +216,20 @@ def execution_outcomes(
                 )
             ):
                 raise ValueError("Execution outcome does not identify its original result")
-        elif outcome in {"verified", "rolled_back"} or not isinstance(ref["error_type"], str):
-            raise ValueError("Execution outcome lacks its observed result or error")
+        else:
+            error = ref["error_type"]
+            expected_fields = {"request_digest", "execution_id", "error_type"}
+            if is_rollback:
+                expected_fields.add("exact_prestate_restored")
+            if (
+                outcome in {"verified", "rolled_back"}
+                or not isinstance(error, str)
+                or not error.isascii()
+                or not error.isidentifier()
+                or len(error) > 128
+                or set(data) != expected_fields
+            ):
+                raise ValueError("Execution outcome lacks a well-formed worker error")
         if is_rollback:
             if item.rollback is not None or item.verification is None:
                 raise ValueError("Duplicate or out-of-order rollback result")
@@ -194,6 +247,22 @@ def execution_outcomes(
         else:
             if item.verification is not None or item.rollback is not None:
                 raise ValueError("Duplicate execution verification")
+            if not exception_only and (
+                type(record.get("state_hashes_valid")) is not bool
+                or type(record.get("expected_effect_observed")) is not bool
+                or (
+                    reviewing
+                    and (
+                        type(data.get("dispatch_prestate_matches")) is not bool
+                        or record.get("disposition") not in {"VERIFIED", "FAILED", "NOT_APPLICABLE"}
+                    )
+                )
+                or (
+                    not reviewing
+                    and row["disposition"] != ("VERIFIED" if outcome == "verified" else "FAILED")
+                )
+            ):
+                raise ValueError("Verification requires explicit checks and their disposition")
             verified = (
                 record.get("state_hashes_valid") is True
                 and record.get("expected_effect_observed") is True

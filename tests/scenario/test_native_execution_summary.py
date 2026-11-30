@@ -87,6 +87,40 @@ def test_derived_execution_peers_and_stage_joins(
     summarize_raw_events(run / "raw/events.parquet", destination, workspace_root=ws.root)
     for filename in ("episode_summary.csv", "episode_summary.parquet"):
         assert (destination / filename).read_bytes() == (run / "derived" / filename).read_bytes()
+    if executed:
+        for fault in ("contradictory_withheld", "absent_checks", "missing_result"):
+            events = raw.to_pylist()
+            event = next(r for r in events if r["outcome"] == "verified")
+            if fault == "missing_result":
+                events.remove(event)
+                if restored:
+                    events.remove(next(r for r in events if r["outcome"] == "rolled_back"))
+                for sequence, remaining in enumerate(events, 1):
+                    remaining["sequence"] = sequence
+                reduced = summary_from_raw_table(pa.Table.from_pylist(events, schema=raw.schema))
+                assert reduced["verification_unobserved_count"] == 1
+                continue
+            if fault == "contradictory_withheld":
+                if restored:
+                    dispatch = next(
+                        r
+                        for r in events
+                        if r["outcome"] == "executed" and r["event_type"] == "guarded_review"
+                    )
+                    dispatch["outcome"] = "execution_failed"
+                else:
+                    event["outcome"] = "not_executed"
+            else:
+                event["outcome"] = "verification_failed"
+                payload = json.loads(event["payload_json"])
+                if restored:
+                    del payload["dispatch_prestate_matches"]
+                else:
+                    del payload["expected_effect_observed"]
+                    event["disposition"] = "FAILED"
+                event["payload_json"] = canonical_json_bytes(payload).decode()
+            with pytest.raises(ValueError):
+                summary_from_raw_table(pa.Table.from_pylist(events, schema=raw.schema))
     if restored:
         for stage, change in (
             ("verified", {"dispatch_prestate_matches": False}),
@@ -95,12 +129,20 @@ def test_derived_execution_peers_and_stage_joins(
             ("rolled_back", {"exact_prestate_restored": 1}),
             ("rolled_back", {"rollback": {"execution_id": "different"}}),
             ("rolled_back", {"rollback": {"tick": True}}),
+            ("rollback_failed", {"error_type": ""}),
         ):
             altered = raw.to_pylist()
+            outcome = "rolled_back" if stage == "rollback_failed" else stage
             event = next(
-                r for r in altered if r["event_type"] == "guarded_review" and r["outcome"] == stage
+                r
+                for r in altered
+                if r["event_type"] == "guarded_review" and r["outcome"] == outcome
             )
             payload = json.loads(event["payload_json"])
+            if stage == "rollback_failed":
+                payload["execution_id"] = payload.pop("rollback")["execution_id"]
+                payload["exact_prestate_restored"] = False
+                event["outcome"] = stage
             for field, value in change.items():
                 if isinstance(value, dict):
                     payload[field].update(value)

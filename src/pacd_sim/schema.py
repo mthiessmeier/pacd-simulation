@@ -223,3 +223,24 @@ class RollbackDisposition(StrEnum):
 
     ROLLED_BACK = "ROLLED_BACK"
     NOT_ROLLED_BACK = "NOT_ROLLED_BACK"
+
+
+class VerificationRecord(ConsequentialRecord):
+    """Independent check of an observed simulated outcome."""
+
+    execution_id: StableId
+    action_id: StableId
+    disposition: VerificationDisposition
+    state_hashes_valid: bool
+    expected_effect_observed: bool
+    reason: str
+
+
+class RollbackRecord(ConsequentialRecord):
+    """Record of a rollback to the broker-retained prior immutable state."""
+
+    execution_id: StableId
+    action_id: StableId
+    disposition: RollbackDisposition
+    restored_state_digest: str
+    reason: str
