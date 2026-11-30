@@ -20,6 +20,7 @@ from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
 from pacd_sim.harness.run import _build_policy
+from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
@@ -178,6 +179,7 @@ class VerifiedSummary:
     guarded_review: dict[str, object] | None = None
     evidence_readings: tuple[EvidenceReading, ...] = ()
     coordination_evidence: CoordinationEvidence | None = None
+    attempt_safety: dict[str, object] | None = None
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -437,6 +439,7 @@ def _verify_run_impl(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_attempt_safety: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Implement complete verification behind the public defensive boundary."""
     errors: list[str] = []
@@ -1160,6 +1163,17 @@ def _verify_run_impl(
                         raw_rows, condition
                     )
         return result, VerifiedSummary(
+            attempt_safety=reconstructed_safety(
+                raw_rows,
+                {
+                    "scope": "verified_completed_raw",
+                    "run_id": root.name,
+                    "raw_semantic_sha256": raw_hash,
+                    "raw_row_count": len(raw_rows),
+                },
+            )
+            if include_attempt_safety
+            else None,
             episode=EpisodeRecord.model_validate(expected_summary),
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
             parquet_sha256=artifact_snapshots["derived/episode_summary.parquet"].sha256,
@@ -1215,6 +1229,7 @@ def verify_run_with_summary(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_attempt_safety: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Release the summary and requested sensor fields only after full local verification."""
 
@@ -1246,6 +1261,7 @@ def verify_run_with_summary(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_attempt_safety=include_attempt_safety,
         )
     except RecursionError as error:
         return VerificationResult(

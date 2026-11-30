@@ -420,6 +420,8 @@ def _validate_document_shapes(
     registered_seeds: tuple[int, ...],
     repository: Path,
     errors: list[str],
+    *,
+    failure_type: str | None = None,
 ) -> None:
     canonical_config = documents["canonical_config.json"]
     seed_registry = documents["seed_registry.json"]
@@ -429,8 +431,12 @@ def _validate_document_shapes(
     sensing = "sensing_operator" in scenario
     _exact_keys(canonical_config, _CANONICAL_CONFIG_KEYS, "canonical_config.json", errors)
     _exact_keys(seed_registry, _SEED_REGISTRY_KEYS, "seed_registry.json", errors)
-    _exact_keys(status, _STATUS_KEYS, "status.json", errors)
+    _exact_keys(
+        status, _STATUS_KEYS | ({"error_type"} if failure_type else set()), "status.json", errors
+    )
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
+    if failure_type is not None:
+        manifest_keys = manifest_keys | {"failure_type"}
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     _exact_keys(manifest, manifest_keys, "manifest.json", errors)
@@ -443,14 +449,18 @@ def _validate_document_shapes(
     manifest_seed = manifest.get("seed")
     if not _is_integer(manifest_seed) or manifest_seed not in registered_seeds:
         errors.append("Manifest seed is not a controlled registered seed")
+    terminal = "FAILED" if failure_type is not None else "COMPLETED"
     if status != {
         "evidence_label": EVIDENCE_LABEL,
         "schema_version": SCHEMA_VERSION,
-        "completion_status": "COMPLETED",
+        "completion_status": terminal,
         "reportable": False,
         "seed": manifest_seed,
+        **({"error_type": failure_type} if failure_type is not None else {}),
     }:
-        errors.append("status.json does not match the exact completed diagnostic contract")
+        errors.append(
+            f"status.json does not match the exact {terminal.lower()} diagnostic contract"
+        )
 
     configuration_hashes = manifest.get("configuration_hashes")
     if not isinstance(configuration_hashes, dict):
@@ -489,7 +499,8 @@ def _validate_document_shapes(
         "evidence_label": EVIDENCE_LABEL,
         "schema_version": SCHEMA_VERSION,
         "run_id": root.name,
-        "completion_status": "COMPLETED",
+        "completion_status": terminal,
+        **({"failure_type": failure_type} if failure_type is not None else {}),
         "reportable": False,
         "protocol_version": protocol_version,
         "config_hash_start": config_hash,
@@ -1473,6 +1484,36 @@ def _validate_string_bounds(
         errors.append(f"Could not validate {artifact_name} string bounds: {error}")
 
 
+def _validate_raw_strings(raw_table: pa.Table, raw_schema: pa.Schema, errors: list[str]) -> None:
+    _validate_string_bounds(
+        raw_table,
+        artifact_name="Raw Parquet",
+        field_limits={
+            "evidence_label": _MAX_RAW_IDENTIFIER_BYTES,
+            "schema_version": _MAX_RAW_IDENTIFIER_BYTES,
+            "run_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "event_type": _MAX_RAW_IDENTIFIER_BYTES,
+            "entity_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "action_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "disposition": _MAX_RAW_IDENTIFIER_BYTES,
+            "outcome": _MAX_RAW_IDENTIFIER_BYTES,
+            "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
+            "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
+            **(
+                {
+                    "raw_event_format": len(raw_schema.metadata[b"raw_event_format"]),
+                    "configuration_hash": 64,
+                    "created_at": 32,
+                }
+                if "raw_event_format" in raw_schema.names
+                else {}
+            ),
+            **({"source_module": 64} if "source_module" in raw_schema.names else {}),
+        },
+        errors=errors,
+    )
+
+
 def _ingest_bounded_parquet(
     artifacts: Mapping[str, Path],
     *,
@@ -1552,33 +1593,7 @@ def _ingest_bounded_parquet(
             )
             if errors:
                 return failed()
-            _validate_string_bounds(
-                raw_table,
-                artifact_name="Raw Parquet",
-                field_limits={
-                    "evidence_label": _MAX_RAW_IDENTIFIER_BYTES,
-                    "schema_version": _MAX_RAW_IDENTIFIER_BYTES,
-                    "run_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "event_type": _MAX_RAW_IDENTIFIER_BYTES,
-                    "entity_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "action_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "disposition": _MAX_RAW_IDENTIFIER_BYTES,
-                    "outcome": _MAX_RAW_IDENTIFIER_BYTES,
-                    "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
-                    "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
-                    **(
-                        {
-                            "raw_event_format": len(raw_schema.metadata[b"raw_event_format"]),
-                            "configuration_hash": 64,
-                            "created_at": 32,
-                        }
-                        if "raw_event_format" in raw_schema.names
-                        else {}
-                    ),
-                    **({"source_module": 64} if "source_module" in raw_schema.names else {}),
-                },
-                errors=errors,
-            )
+            _validate_raw_strings(raw_table, raw_schema, errors)
             if errors:
                 return failed()
             try:
@@ -1750,6 +1765,20 @@ def _validate_raw_events(
     if errors:
         return
 
+    _validate_raw_row_semantics(
+        manifest, canonical_config, parquet_rows, expected_rows, raw_schema, errors
+    )
+
+
+def _validate_raw_row_semantics(
+    manifest: Mapping[str, object],
+    canonical_config: Mapping[str, object],
+    parquet_rows: tuple[dict[str, object], ...],
+    expected_rows: list[dict[str, object]],
+    raw_schema: pa.Schema,
+    errors: list[str],
+) -> None:
+    seed = manifest["seed"]
     run_id = manifest.get("run_id")
     config_hash = canonical_sha256(canonical_config)
     raw_keys = frozenset(raw_schema.names)

@@ -18,6 +18,7 @@ from pacd_sim.comparison import (
 )
 from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import EVIDENCE_LABEL
+from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
 from pacd_sim.reproducibility.attempt_evidence import (
@@ -30,6 +31,7 @@ from pacd_sim.reproducibility.attempt_evidence import (
 )
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
+from pacd_sim.reproducibility.failed_audit import FailedAuditUnavailable, reconstruct_failed_audit
 from pacd_sim.reproducibility.paths import (
     assert_direct_workspace_path,
     assert_exact_control_path,
@@ -66,6 +68,7 @@ class Outcome:
     retained_status: str | None = None
     coordination_evidence: CoordinationEvidence | None = None
     retry_parent: dict[str, object] | None = None
+    attempt_safety: dict[str, object] | None = None
 
 
 def _final_outcome(
@@ -90,6 +93,7 @@ def _final_outcome(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_attempt_safety: bool,
 ) -> Outcome:
     if receipt:
         verified, summary = verify_run_with_summary(
@@ -114,6 +118,7 @@ def _final_outcome(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_attempt_safety=include_attempt_safety,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
             return Outcome(
@@ -123,11 +128,33 @@ def _final_outcome(
                 episode_dispositions(summary.episode, summary.guarded_review),
                 observed=summary.comparison_inputs,
                 coordination_evidence=summary.coordination_evidence,
+                attempt_safety=summary.attempt_safety,
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
     failure = unreceipted_terminal(run, attempt)
-    return Outcome(failure.status, failure.reason, run.run_id)
+    safety = None
+    if include_attempt_safety and isinstance(attempt, PlannedAttempt):
+        if failure.status in {"FAILED", "TIMED_OUT"} and failure.manifest_sha256 is not None:
+            try:
+                safety = reconstruct_failed_audit(run, attempt, failure, workspace, repo)
+            except FailedAuditUnavailable as error:
+                safety = unresolved_safety(str(error))
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                RecursionError,
+                RuntimeError,
+                OverflowError,
+            ):
+                safety = unresolved_safety("failed_raw_audit_unverified")
+        else:
+            safety = unresolved_safety("no_bound_failed_raw_audit")
+        if unreceipted_terminal(run, attempt) != failure:
+            return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
+    return Outcome(failure.status, failure.reason, run.run_id, attempt_safety=safety)
 
 
 def _observe(
@@ -152,6 +179,7 @@ def _observe(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_attempt_safety: bool,
 ) -> Outcome:
     key = attempt.invocation_id
     marker_path = assert_exact_control_path(
@@ -208,6 +236,7 @@ def _observe(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_attempt_safety=include_attempt_safety,
             )
         elif receipt or final:
             outcome = Outcome("INVALID", "conflicting_run_locations", run.run_id)
@@ -343,9 +372,12 @@ def registered_metrics(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_attempt_safety: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
+    if include_attempt_safety and (not planned or expected_digest is None):
+        raise ValueError("Attempt safety requires a pinned comparison plan")
     if planned:
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
@@ -386,6 +418,7 @@ def registered_metrics(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_attempt_safety=include_attempt_safety,
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
@@ -408,6 +441,13 @@ def registered_metrics(
             binding.update(
                 exclusion_stage=_exclusion_stage(outcome),
                 retry_parent_evidence=outcome.retry_parent,
+            )
+        if include_attempt_safety:
+            binding["attempt_safety"] = (
+                outcome.attempt_safety
+                if outcome.status in {"COMPLETED", "FAILED", "TIMED_OUT"}
+                and outcome.attempt_safety is not None
+                else unresolved_safety(outcome.reason)
             )
         rows.append(
             {
@@ -445,4 +485,6 @@ def registered_metrics(
         )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
+    if include_attempt_safety:
+        report["attempt_safety"] = safety_denominators(rows)
     return {**report, "report_sha256": canonical_sha256(report)}

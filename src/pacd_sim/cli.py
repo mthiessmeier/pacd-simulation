@@ -174,6 +174,11 @@ def _parser() -> argparse.ArgumentParser:
         "--plan", type=Path, help="account for cells in a development comparison plan"
     )
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
+    metrics.add_argument(
+        "--attempt-safety",
+        action="store_true",
+        help="reconstruct safety observations for all attempts in a pinned comparison plan",
+    )
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
         "--profile-decay",
@@ -355,6 +360,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
+        if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--attempt-safety requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
             raise ValueError("--plan-sha256 requires --plan")
         if arguments.plan is not None:
@@ -367,6 +374,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     repository,
                     arguments.plan_sha256,
                     planned=True,
+                    include_attempt_safety=arguments.attempt_safety,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,

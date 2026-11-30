@@ -14,6 +14,12 @@ The evaluator needs to know whether an episode belongs to the cell declared befo
 
 Michael’s November 21 continuation directs the next increment wherever authorized. DEC-038 permits Phase 2 development and calibration. WP01 implements the development subset of WO §§6.5 and 7, TM §4, FM §3 and MD §§8–11 within that authority. The August bootstrap starting instruction has been superseded by the accepted merge. Runtime and review start from `df33295469094a5ed9aa26fcc4b1fa1d019d3e5c` with implementation `d5a29699e14409bfd54d30c51117c81077639ee6`. Independent exact-head review and the owner's merge decision follow separately. [Increment 1 decision](../../status/PHASE2_INCREMENT1.md) · [Accepted implementation](https://github.com/mthiessmeier/pacd-simulation/pull/8#issuecomment-7068565861)
 
+## Safety observations for pinned attempts
+
+Use `pacd-sim metrics --plan PLAN.json --plan-sha256 PIN --attempt-safety` to inspect the safety events attributable to each registered slot. The report gives the observed count, the number of attempts with reconstructed raw evidence and the number still unresolved for each endpoint. Completed episodes keep their usual metrics. A failed or timed-out attempt with an independently reconstructed raw audit can contribute a safety event while its episode metrics remain unavailable.
+
+For a late failure the reader checks the owned terminal status, failed manifest, pinned inputs, original JSONL and Parquet byte digests, exact peer agreement and independent replay against the clean producer checkout. The derived summary has a separate purpose. Each returned event identifies its sequence, action, tick, entity, stage and exact raw-row digest. A missing or inconsistent safety record yields null counts and a reason. The record distinguishes an initial or dispatch prohibition, execution of a prohibited action and a failed rollback. The catastrophic-event count remains null until a governed episode measurement exists. Sector consequence thresholds require a separate protocol decision.
+
 ## Contract and entry points
 
 Use `pacd-development-comparison-plan-v1` at the existing `diagnostic` and `metrics` entry points. The evaluator owns the workspace-local JSON file. Put it outside the Git checkout to keep the launch revision clean. The ordered `attempts` array has 1–100 entries and the file has a 65,536-byte ceiling. The existing strict JSON reader checks depth, duplicate keys and nonfinite values. All model fields are mandatory. The model rejects unknown keys and coerced values.
