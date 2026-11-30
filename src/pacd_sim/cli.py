@@ -288,6 +288,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     metrics.add_argument("--workspace-root", type=Path)
     metrics.add_argument(
+        "--control-responses",
+        action="store_true",
+        help="trace a benign control reading's submitted response and observed mission effects",
+    )
+    metrics.add_argument(
         "--operational-burden",
         action="store_true",
         help="show submitted candidates, simulated review waits and retained worker measurements",
@@ -411,13 +416,12 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--attempt-safety requires --plan and --plan-sha256")
         if (
-            arguments.negative_controls
+            (arguments.negative_controls or arguments.control_responses)
             and arguments.run_dir is None
             and (arguments.plan is None or arguments.plan_sha256 is None)
         ):
-            raise ValueError(
-                "--negative-controls requires a retained run or --plan and --plan-sha256"
-            )
+            flag = "--control-responses" if arguments.control_responses else "--negative-controls"
+            raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
         if arguments.paired_resources and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--paired-resources requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
@@ -437,6 +441,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_paired_resources=arguments.paired_resources,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
+                    include_control_responses=arguments.control_responses,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,
@@ -512,6 +517,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_operational_burden=arguments.command == "metrics" and arguments.operational_burden,
         include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
         include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
+        include_control_responses=arguments.command == "metrics" and arguments.control_responses,
     )
     payload = verification.to_dict()
     if not verification.valid or material is None:
@@ -527,6 +533,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
             worker_resources=material.worker_resources,
             negative_controls=material.negative_controls,
             operational_burden=material.operational_burden,
+            control_responses=material.control_responses,
         )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics

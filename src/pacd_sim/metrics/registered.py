@@ -114,6 +114,7 @@ def _final_outcome(
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
     include_negative_controls: bool,
+    include_control_responses: bool,
 ) -> Outcome:
     if receipt:
         verified, summary = verify_run_with_summary(
@@ -142,6 +143,7 @@ def _final_outcome(
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
             include_negative_controls=include_negative_controls,
+            include_control_responses=include_control_responses,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
             return Outcome(
@@ -153,6 +155,7 @@ def _final_outcome(
                     summary.guarded_review,
                     worker_resources=summary.worker_resources,
                     operational_burden=summary.operational_burden,
+                    control_responses=summary.control_responses,
                 ),
                 observed=summary.comparison_inputs,
                 seed_identity=verified.seed_identity,
@@ -239,6 +242,7 @@ def _observe(
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
     include_negative_controls: bool,
+    include_control_responses: bool,
 ) -> Outcome:
     key = attempt.invocation_id
     marker_path = assert_exact_control_path(
@@ -303,6 +307,7 @@ def _observe(
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,
                 include_negative_controls=include_negative_controls,
+                include_control_responses=include_control_responses,
             )
         elif receipt or final:
             outcome = Outcome("INVALID", "conflicting_run_locations", run.run_id)
@@ -477,6 +482,7 @@ def registered_metrics(
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
@@ -486,6 +492,8 @@ def registered_metrics(
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
         raise ValueError("Registered negative controls require a pinned comparison plan")
+    if include_control_responses and (not planned or expected_digest is None):
+        raise ValueError("Registered control responses require a pinned comparison plan")
     if include_fairness_modes and (not planned or expected_digest is None):
         raise ValueError("Fairness modes require a pinned comparison plan")
     if planned:
@@ -525,6 +533,7 @@ def registered_metrics(
                 digest if planned else None,
                 plan=register if isinstance(register, ComparisonPlan) else None,
                 include_negative_controls=include_negative_controls,
+                include_control_responses=include_control_responses,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,

@@ -21,6 +21,7 @@ from pacd_sim.evidence.context import EvidenceReading
 from pacd_sim.harness.run import _build_policy
 from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
+from pacd_sim.metrics.control_responses import control_responses
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.negative_controls import negative_control_status
@@ -218,6 +219,7 @@ class VerifiedSummary:
     attempt_safety: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
     operational_burden: dict[str, object] | None = None
+    control_responses: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
 
 
@@ -481,6 +483,7 @@ def _verify_run_impl(
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Implement complete verification behind the public defensive boundary."""
     errors: list[str] = []
@@ -1289,7 +1292,20 @@ def _verify_run_impl(
                     guarded_review["sensing_freshness"] = sensing_freshness_metrics(
                         raw_rows, condition
                     )
+        controls = (
+            negative_control_status(
+                ScenarioConfig.model_validate(scenario),
+                raw_rows,
+                run_id=root.name,
+                config_sha256=str(manifest["config_hash_start"]),
+            )
+            if include_negative_controls or include_control_responses
+            else None
+        )
         return result, VerifiedSummary(
+            control_responses=control_responses(controls, raw_rows)
+            if include_control_responses and controls is not None
+            else None,
             operational_burden=operational_burden(
                 raw_rows,
                 run_id=root.name,
@@ -1302,14 +1318,7 @@ def _verify_run_impl(
             )
             if include_operational_burden
             else None,
-            negative_controls=negative_control_status(
-                ScenarioConfig.model_validate(scenario),
-                raw_rows,
-                run_id=root.name,
-                config_sha256=str(manifest["config_hash_start"]),
-            )
-            if include_negative_controls
-            else None,
+            negative_controls=controls if include_negative_controls else None,
             worker_resources=retained_validation.worker_resources,
             attempt_safety=reconstructed_safety(
                 raw_rows,
@@ -1395,6 +1404,7 @@ def verify_run_with_summary(
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Release the summary and requested sensor fields only after full local verification."""
 
@@ -1432,6 +1442,7 @@ def verify_run_with_summary(
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
             include_negative_controls=include_negative_controls,
+            include_control_responses=include_control_responses,
         )
     except RecursionError as error:
         return VerificationResult(

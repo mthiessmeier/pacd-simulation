@@ -28,6 +28,7 @@ class EpisodeDispositions(TypedDict):
     negative_controls: NotRequired[dict[str, object]]
     execution_outcomes: NotRequired[dict[str, object]]
     operational_burden: NotRequired[dict[str, object]]
+    control_responses: NotRequired[dict[str, object]]
 
 
 def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
@@ -203,6 +204,7 @@ def episode_dispositions(
     worker_resources: dict[str, object] | None = None,
     negative_controls: dict[str, object] | None = None,
     operational_burden: dict[str, object] | None = None,
+    control_responses: dict[str, object] | None = None,
 ) -> EpisodeDispositions:
     """Summarize one complete episode with one governor disposition per candidate."""
     if episode.completion_status != "EVENT_CHAIN_COMPLETED":
@@ -237,4 +239,6 @@ def episode_dispositions(
         result["negative_controls"] = negative_controls
     if operational_burden is not None:
         result["operational_burden"] = operational_burden
+    if control_responses is not None:
+        result["control_responses"] = control_responses
     return result
