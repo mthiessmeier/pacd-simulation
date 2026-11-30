@@ -2,6 +2,7 @@
 
 import csv
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pyarrow as pa
@@ -171,3 +172,44 @@ def test_native_episode_accounting(
         denied["payload_json"] = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         with pytest.raises(ValueError, match="originating candidate"):
             summary_from_raw_table(pa.Table.from_pylist(rows, schema=raw.schema))
+
+        for fault in (
+            "swapped",
+            "action",
+            "prohibited",
+            "no_initial",
+            "new_candidate",
+            "early_end",
+            "two_terminals",
+        ):
+            rows = raw.to_pylist()
+            admissions = [
+                r for r in rows if r["event_type"] == "guarded_review" and r["outcome"] == "pending"
+            ]
+            initial_row = next(r for r in rows if r["event_type"] == "safety_decision")
+            if fault == "swapped":
+                admissions[0]["payload_json"], admissions[1]["payload_json"] = (
+                    admissions[1]["payload_json"],
+                    admissions[0]["payload_json"],
+                )
+            elif fault == "action":
+                package = json.loads(admissions[0]["payload_json"])
+                package["binding"]["action"]["id"] = "wrong-admitted-action"
+                admissions[0]["payload_json"] = json.dumps(
+                    package, sort_keys=True, separators=(",", ":")
+                )
+            elif fault == "prohibited":
+                initial_row["disposition"] = "PROHIBIT"
+            elif fault == "no_initial":
+                rows.remove(initial_row)
+            elif fault == "new_candidate":
+                candidate = deepcopy(next(r for r in rows if r["event_type"] == "candidate_action"))
+                rows.insert(rows.index(admissions[0]), candidate)
+            elif fault == "early_end":
+                rows.insert(rows.index(admissions[-1]), rows.pop())
+            else:
+                rows.append(dict(rows[-1]))
+            for seq, item in enumerate(rows, 1):
+                item["sequence"] = seq
+            with pytest.raises(ValueError):
+                summary_from_raw_table(pa.Table.from_pylist(rows, schema=raw.schema))

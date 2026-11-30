@@ -71,24 +71,45 @@ class PolicyObservations(StrictFrozenModel):
 
 
 def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservations:
+    if not rows or rows[-1]["event_type"] != "manifest":
+        raise ValueError("A complete policy account requires one final terminal event")
     candidates: dict[tuple[str, str], int] = {}
+    candidate_digests: dict[int, str] = {}
+    decision_digests: dict[int, str] = {}
+    admission_by_candidate: set[int] = set()
     admissions: dict[str, tuple[int, str]] = {}
     evaluations: dict[int, DecisionReference] = {}
     admitted_keys: dict[str, tuple[str, str]] = {}
     pending: dict[str, None] = {}
+    resolutions: dict[str, str] = {}
+    dispatched: set[tuple[int, str | None]] = set()
     initial: Counter[str] = Counter()
     reviews: Counter[str] = Counter()
     facts = []
     horizon = 0
-    for row in rows:
+    previous_tick = 0
+    for position, row in enumerate(rows, 1):
         kind = row["event_type"]
         tick = int(cast(float, row["tick"]))
         sequence = cast(int, row["sequence"])
+        if sequence != position or row["tick"] != tick or tick < previous_tick:
+            raise ValueError(
+                "Policy account requires ordered event identities and simulation ticks"
+            )
+        previous_tick = tick
         if kind == "manifest":
+            if position != len(rows):
+                raise ValueError("Policy account contains an early or duplicate terminal event")
+            if (
+                row["outcome"] != "artifact_generation_started"
+                or json.loads(str(row["payload_json"])).get("event_chain_status") != "COMPLETED"
+            ):
+                raise ValueError("Policy account has no completed raw event chain")
             horizon = tick
         key = (str(row["action_id"]), str(row["entity_id"]))
         if kind == "candidate_action":
             candidates[key] = sequence
+            candidate_digests[sequence] = json.loads(str(row["payload_json"]))["action_digest"]
         if kind not in {"safety_decision", "simulated_execution", "guarded_review"}:
             continue
         outcome = str(row["outcome"])
@@ -127,18 +148,78 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
             )
             if candidate in evaluations:
                 raise ValueError("Duplicate initial disposition for one candidate occurrence")
+            if (
+                decision.action_sha256 != candidate_digests[candidate]
+                or payload["target_id"] != key[1]
+            ):
+                raise ValueError("Initial decision contradicts its candidate")
             evaluations[candidate] = decision
+            initial_record = dict(payload)
+            initial_record.update(
+                id=initial_record.pop("policy_decision_id"),
+                action_id=key[0],
+                disposition=outcome,
+                tick=tick,
+                source="synthetic",
+                schema_version=row["schema_version"],
+            )
+            decision_digests[candidate] = canonical_sha256(initial_record)
             initial[outcome] += 1
         elif kind == "simulated_execution":
             stage = "direct_dispatch"
-            if candidate not in evaluations:
-                raise ValueError("Dispatch has no preceding decision")
+            if candidate not in evaluations or evaluations[candidate].disposition != "APPROVE":
+                raise ValueError("Direct dispatch has no preceding approval")
             decision = evaluations[candidate]
+            if (
+                payload.get("authorized_action_digest") != decision.action_sha256
+                or (candidate, None) in dispatched
+            ):
+                raise ValueError("Direct dispatch contradicts its original candidate authorization")
+            dispatched.add((candidate, None))
         else:
+            if outcome in {"pending", "capacity", "refused"}:
+                evaluation = evaluations.get(candidate)
+                if (
+                    evaluation is None
+                    or evaluation.disposition != "ESCALATE"
+                    or candidate in admission_by_candidate
+                ):
+                    raise ValueError("Review admission requires an original unallocated escalation")
+                admission_by_candidate.add(candidate)
             if outcome == "pending":
                 admission = payload["binding"]
                 if request in admissions or not isinstance(request, str):
                     raise ValueError("Pending referrals require a unique request digest")
+                if (
+                    not isinstance(admission, dict)
+                    or not isinstance(admission.get("action"), dict)
+                    or canonical_sha256(admission) != request
+                    or admission.get("action_digest") != canonical_sha256(admission["action"])
+                    or admission.get("subject_id") != key[1]
+                    or admission.get("referral_digest") != candidate_digests[candidate]
+                    or admission.get("referral_decision_digest") != decision_digests[candidate]
+                    or admission.get("submitted_tick") != tick
+                    or admission.get("policy_digest") != evaluations[candidate].policy_sha256
+                    or admission.get("state_digest") != evaluations[candidate].state_sha256
+                ):
+                    raise ValueError(
+                        "Review package contradicts its originating candidate, decision or request"
+                    )
+                contract = admission.get("contract")
+                if not isinstance(contract, str):
+                    raise ValueError("Missing governed review contract")
+                operator = {
+                    "guarded-review-isolation-v1": "isolation",
+                    "guarded-review-isolation-v2": "isolation",
+                    "guarded-review-sensing-v1": "sensing",
+                    "guarded-review-sensing-v2": "sensing",
+                }.get(contract)
+                if (
+                    operator is None
+                    or admission["action"].get("id")
+                    != f"reviewed-{operator}-{candidate_digests[candidate]}"
+                ):
+                    raise ValueError("Reviewed action identity differs from the admitted referral")
                 admissions[request] = (candidate, admission["action"]["id"])
                 admitted_keys[request] = key
                 pending[request] = None
@@ -150,9 +231,17 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 if request not in pending:
                     raise ValueError("Review resolution has no open referral")
                 pending.pop(request)
+                resolutions[request] = outcome
             if outcome in {"unauthorized", "executed"}:
+                if resolutions.get(request) != "approved":
+                    raise ValueError("Reviewed dispatch requires an approved referral")
+                if (candidate, request) in dispatched:
+                    raise ValueError("Duplicate reviewed dispatch")
+                dispatched.add((candidate, request))
                 stage = "reviewed_dispatch"
                 actual = payload["policy_decision"]
+                if actual.get("action_id") != action_id:
+                    raise ValueError("Dispatch does not identify its admitted reviewed action")
                 if outcome == "unauthorized":
                     refusal = DispatchChecks(
                         timely=payload["timely"],
@@ -187,6 +276,8 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 refusal_checks=refusal,
             )
         )
+    if candidate_digests.keys() != evaluations.keys():
+        raise ValueError("Every completed candidate occurrence requires one initial decision")
     if pending:
         reviews["pending_at_horizon"] = len(pending)
     return PolicyObservations(
