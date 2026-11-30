@@ -4,7 +4,9 @@ import json
 import subprocess
 from collections.abc import Callable
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import pytest
@@ -133,6 +135,46 @@ def test_elapsed_waits_and_visible_censoring(
     assert metric["mean_resolved_wait_ticks"] == (
         sum(resolved) / len(resolved) if resolved else None
     )
+    distribution = command("metrics", run, "--approval-queue-distribution")["metrics"][
+        "guarded_review"
+    ]["approval_queue_distribution"]
+    # Independently enumerate the eight actual ticks, including zero-length transitions.
+    depth = [
+        sum(start <= t < (end if end is not None else 8) for _, start, end, _, _ in expected)
+        for t in range(8)
+    ]
+    assert distribution["occupancy_histogram"] == [
+        {"open_requests": size, "ticks": depth.count(size)} for size in sorted(set(depth))
+    ]
+    assert distribution["observed_request_ticks"] == sum(depth) == metric["observed_request_ticks"]
+    assert distribution["peak_open_over_positive_time"] == max(depth)
+    assert distribution["mean_open_requests_exact"] == str(Fraction(sum(depth), 8))
+    assert distribution["resolved_wait_histogram"] == [
+        {"ticks": wait, "requests": resolved.count(wait)} for wait in sorted(set(resolved))
+    ]
+    assert distribution["mean_resolved_wait_ticks_exact"] == (
+        str(Fraction(sum(resolved), len(resolved))) if resolved else None
+    )
+    assert distribution["median_resolved_wait_ticks_exact"] == (
+        str(Fraction(median(resolved))) if resolved else None
+    )
+    pending = [
+        {"request_digest": r["request_digest"], "lower_bound_ticks": r["observed_wait_ticks"]}
+        for r in metric["requests"]
+        if r["terminal_tick"] is None
+    ]
+    assert distribution["pending_at_horizon"] == pending
+    assert distribution["maximum_wait_exact_ticks"] == (
+        None if pending else max(resolved, default=None)
+    )
+    assert distribution["maximum_wait_lower_bound_ticks"] == max(
+        (w[-1] for w in expected), default=None
+    )
+    assert distribution["longest_resolved_request_digests"] == sorted(
+        r["request_digest"]
+        for r in metric["requests"]
+        if r["terminal_tick"] is not None and r["observed_wait_ticks"] == max(resolved)
+    )
     for outcome in ("approved", "denied", "expired", "pending_at_horizon"):
         waits = [wait for _, _, _, end, wait in expected if end == outcome]
         assert metric["wait_by_outcome"][outcome] == {
@@ -238,7 +280,13 @@ def test_pinned_burden_preserves_each_attempt_and_withholds_false_waits(
     flags = ["--approval-burden", "--review-routing", "--mission-impact", "--sensing-freshness"]
     single = command("metrics", run, *flags)
     assert single["metrics"]["guarded_review"]["approval_burden"]["observed_request_ticks"] == 7
+    distribution = command("metrics", run, "--approval-queue-distribution")
+    assert "approval_burden" not in distribution["metrics"]["guarded_review"]
+    assert "approval_queue_distribution" not in single["metrics"]["guarded_review"]
     for inlet in (plan_args, reg_args):
+        queue = command("metrics", *inlet, "--approval-queue-distribution")["attempts"]
+        assert queue[0]["metrics_sha256"] == distribution["metrics_sha256"]
+        assert all(a["metrics"] is None for a in queue[1:])
         attempts = command("metrics", *inlet, *flags)["attempts"]
         assert [a["status"] for a in attempts] == [
             "COMPLETED",
@@ -256,3 +304,4 @@ def test_pinned_burden_preserves_each_attempt_and_withholds_false_waits(
 def test_unguarded_burden_keeps_default_report(command: Command) -> None:
     run = command("diagnostic", "--seed", "424242")["run_dir"]
     assert command("metrics", run, "--approval-burden") == command("metrics", run)
+    assert command("metrics", run, "--approval-queue-distribution") == command("metrics", run)

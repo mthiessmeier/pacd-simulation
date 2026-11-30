@@ -488,6 +488,7 @@ def _verify_run_impl(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
@@ -1282,11 +1283,17 @@ def _verify_run_impl(
                 guarded_review["mission_recovery"] = retained_validation.mission_recovery
             if include_critical_outage and retained_validation.critical_outage is not None:
                 guarded_review["critical_outage"] = retained_validation.critical_outage
-            if include_review_routing or include_approval_burden or include_operational_burden:
+            if (
+                include_review_routing
+                or include_approval_burden
+                or include_operational_burden
+                or include_approval_queue_distribution
+            ):
                 projections = guarded_review_projections(
                     raw_rows,
                     include_review_routing=include_review_routing,
                     include_approval_burden=include_approval_burden or include_operational_burden,
+                    include_approval_queue_distribution=include_approval_queue_distribution,
                     override_policy=(
                         governed.guarded_review.override_policy
                         if governed.guarded_review is not None
@@ -1419,6 +1426,7 @@ def verify_run_with_summary(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
@@ -1459,6 +1467,7 @@ def verify_run_with_summary(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_approval_queue_distribution=include_approval_queue_distribution,
             include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,

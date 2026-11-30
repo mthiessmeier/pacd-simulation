@@ -120,6 +120,7 @@ def _final_outcome(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_approval_queue_distribution: bool = False,
     include_operational_burden: bool,
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
@@ -150,6 +151,7 @@ def _final_outcome(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_approval_queue_distribution=include_approval_queue_distribution,
             include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
@@ -279,6 +281,7 @@ def _observe(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_approval_queue_distribution: bool = False,
     include_operational_burden: bool,
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
@@ -347,6 +350,7 @@ def _observe(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_approval_queue_distribution=include_approval_queue_distribution,
                 include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,
@@ -521,6 +525,7 @@ def registered_metrics(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
@@ -534,6 +539,8 @@ def registered_metrics(
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
+    if include_approval_queue_distribution and expected_digest is None:
+        raise ValueError("Approval queue distributions require a pinned plan or register")
     if include_recovery_distribution and expected_digest is None:
         raise ValueError("Recovery distributions require a pinned plan or register")
     if include_execution_outcomes and (not planned or expected_digest is None):
@@ -604,6 +611,7 @@ def registered_metrics(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_approval_queue_distribution=include_approval_queue_distribution,
                 include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,

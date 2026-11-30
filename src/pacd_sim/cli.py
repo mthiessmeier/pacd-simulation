@@ -298,6 +298,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include escalation routing and terminal review outcomes for guarded episodes",
     )
     metrics.add_argument(
+        "--approval-queue-distribution",
+        action="store_true",
+        help="measure time at each queue depth, resolved waits and censored pending waits",
+    )
+    metrics.add_argument(
         "--approval-burden",
         action="store_true",
         help="include admitted requests, waiting time, expiry and modeled review vetoes",
@@ -485,6 +490,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_critical_outage=arguments.critical_outage,
                     include_review_routing=arguments.review_routing,
                     include_approval_burden=arguments.approval_burden,
+                    include_approval_queue_distribution=arguments.approval_queue_distribution,
                     include_operational_burden=arguments.operational_burden,
                 )
             )
@@ -510,6 +516,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 include_critical_outage=arguments.critical_outage,
                 include_review_routing=arguments.review_routing,
                 include_approval_burden=arguments.approval_burden,
+                include_approval_queue_distribution=arguments.approval_queue_distribution,
                 include_operational_burden=arguments.operational_burden,
                 include_recovery_distribution=arguments.recovery_distribution,
             )
@@ -543,6 +550,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_critical_outage=arguments.command == "metrics" and arguments.critical_outage,
         include_review_routing=arguments.command == "metrics" and arguments.review_routing,
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
+        include_approval_queue_distribution=arguments.command == "metrics"
+        and arguments.approval_queue_distribution,
         include_operational_burden=arguments.command == "metrics" and arguments.operational_burden,
         include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
         include_terminal_evidence=arguments.command == "metrics" and arguments.terminal_evidence,

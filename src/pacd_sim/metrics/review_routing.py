@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TypedDict, cast
 
 from pacd_sim.configuration import ReviewOverridePolicy
@@ -238,12 +239,81 @@ def _approval_burden(
     }
 
 
+def _approval_queue_distribution(
+    admissions: list[_Escalation], horizon: int | None
+) -> dict[str, object]:
+    """Count elapsed half-open queue intervals and describe resolved and pending waits."""
+    if horizon is None or horizon < 0:
+        raise ValueError("Queue distributions require a verified episode horizon")
+    changes: Counter[int] = Counter({0: 0, horizon: 0})
+    waits: list[tuple[int, str]] = []
+    pending = []
+    bounds: list[int] = []
+    observed_request_ticks = 0
+    for request in admissions:
+        stop = horizon if request.terminal_tick is None else request.terminal_tick
+        if request.request_digest is None or not 0 <= request.tick <= stop <= horizon:
+            raise ValueError("Queue distribution requires a bound request in the episode window")
+        changes[request.tick] += 1
+        changes[stop] -= 1
+        elapsed = stop - request.tick
+        bounds.append(elapsed)
+        observed_request_ticks += elapsed
+        if request.terminal_tick is None:
+            pending.append({"request_digest": request.request_digest, "lower_bound_ticks": elapsed})
+        else:
+            waits.append((elapsed, request.request_digest))
+
+    occupancy: Counter[int] = Counter()
+    active = previous_tick = 0
+    for tick, delta in sorted(changes.items()):
+        if tick > previous_tick:
+            occupancy[active] += tick - previous_tick
+        active += delta
+        previous_tick = tick
+    area = sum(size * ticks for size, ticks in occupancy.items())
+    if active != 0 or occupancy.total() != horizon or area != observed_request_ticks:
+        raise ValueError("Queue occupancy does not reconcile to observed elapsed request time")
+
+    histogram = Counter(duration for duration, _ in waits)
+    durations = sorted(ticks for ticks, _ in waits)
+    count = len(durations)
+    median = Fraction(durations[(count - 1) // 2] + durations[count // 2], 2) if count else None
+    maximum = max(histogram, default=None)
+    return {
+        "format": "pacd-approval-queue-distribution-v1",
+        "clock_unit": "simulation_ticks",
+        "horizon_ticks": horizon,
+        "requests": len(admissions),
+        "occupancy_histogram": [
+            {"open_requests": size, "ticks": ticks} for size, ticks in sorted(occupancy.items())
+        ],
+        "peak_open_over_positive_time": max(occupancy, default=None),
+        "observed_request_ticks": area,
+        "mean_open_requests_exact": str(Fraction(area, horizon)) if horizon else None,
+        "resolved_requests": len(waits),
+        "resolved_wait_histogram": [
+            {"ticks": ticks, "requests": n} for ticks, n in sorted(histogram.items())
+        ],
+        "mean_resolved_wait_ticks_exact": (
+            str(Fraction(sum(ticks for ticks, _ in waits), len(waits))) if waits else None
+        ),
+        "median_resolved_wait_ticks_exact": str(median) if median is not None else None,
+        "maximum_resolved_wait_ticks": maximum,
+        "longest_resolved_request_digests": sorted(d for t, d in waits if t == maximum),
+        "pending_at_horizon": pending,
+        "maximum_wait_lower_bound_ticks": max(bounds, default=None),
+        "maximum_wait_exact_ticks": None if pending else maximum,
+    }
+
+
 def guarded_review_projections(
     raw_rows: Iterable[Mapping[str, object]],
     *,
     include_review_routing: bool,
     include_approval_burden: bool,
     override_policy: ReviewOverridePolicy | None = None,
+    include_approval_queue_distribution: bool = False,
 ) -> dict[str, dict[str, object]]:
     """Compute the requested projections using the same matched review lifecycles."""
     escalations, admissions, horizon = _match_reviews(raw_rows)
@@ -269,6 +339,10 @@ def guarded_review_projections(
                 "downstream_event_counts": {event: events[event] for event in _AFTER_ASSESSMENT},
                 "opportunities": opportunities,
             }
+    if include_approval_queue_distribution:
+        projections["approval_queue_distribution"] = _approval_queue_distribution(
+            admissions, horizon
+        )
     return projections
 
 
