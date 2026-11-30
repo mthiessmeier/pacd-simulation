@@ -31,7 +31,7 @@ class Recorder:
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed or report.skipped:
-            self.collection[report.nodeid] = report.outcome
+            self.collection[report.nodeid or "."] = report.outcome
 
     def pytest_deselected(self, items: list[pytest.Item]) -> None:
         for item in items:

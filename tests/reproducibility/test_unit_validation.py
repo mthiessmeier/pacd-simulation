@@ -164,6 +164,28 @@ def test_unit_case_records_all_three_actual_stages(
 
 
 @pytest.mark.parametrize(
+    "node",
+    [
+        r"tests/unit/..\scenario/test_mode.py::test_mode",
+        "tests/unit//test_x.py::test_x",
+        "tests/unit/./test_x.py::test_x",
+        "tests/unit/nul.py::test_x",
+        "tests/unit/test_x.py:other::test_x",
+        "tests/unit/../scenario/test_x.py::test_x",
+        "tests/unit/test_x.py::",
+        "tests/unit/subdir",
+    ],
+)
+def test_case_scope_uses_canonical_pytest_paths(node: str) -> None:
+    from pacd_sim.reproducibility.unit_validation import unit_node
+
+    assert not unit_node(node, collection=False)
+    assert unit_node("tests/unit/subdir/test_real.py::test_case[../parameter]", collection=False)
+    assert unit_node("tests/unit/subdir", collection=True)
+    assert not unit_node("tests/scenario/test_real.py", collection=True)
+
+
+@pytest.mark.parametrize(
     ("code", "tests", "changes", "verdict"),
     [
         (0, 1, {}, "PASSED"),
@@ -171,7 +193,7 @@ def test_unit_case_records_all_three_actual_stages(
         (0, 0, {}, "INCOMPLETE"),
         (5, 0, {}, "INCOMPLETE"),
         (0, 1, {"tests/unit/test_other.py": "skipped"}, "COMPLETED_WITH_SKIPS"),
-        (0, 1, {"tests/unit/test_other.py": "deselected"}, "INCOMPLETE"),
+        (0, 1, {"tests/unit/test_other.py::test_removed": "deselected"}, "INCOMPLETE"),
         (0, 1, {"tests/unit/test_other.py": "failed"}, "FAILED"),
     ],
 )

@@ -1,6 +1,7 @@
 """Content-pinned results of a local unit-suite invocation, joined to a verified producer."""
 
 import hashlib
+import ntpath
 import re
 from collections import Counter
 from pathlib import Path
@@ -33,6 +34,22 @@ class UnitCase(StrictFrozenModel):
         return "passed" if phases == ("passed", "passed", "passed") else "incomplete"
 
 
+def unit_node(node: str, *, collection: bool) -> bool:
+    path, separator, case = node.partition("::")
+    if collection and not separator and path in {".", "tests", "tests/unit"}:
+        return True
+    parts = path.split("/")
+    if parts[:2] != ["tests", "unit"] or len(parts) < 3:
+        return False
+    if any(not part or part in (".", "..") or ntpath.isreserved(part) for part in parts):
+        return False
+    if "\\" in path or any(ord(ch) < 32 for ch in node):
+        return False
+    if separator:
+        return bool(case) and path.endswith(".py")
+    return collection
+
+
 class UnitValidationRecord(StrictFrozenModel):
     profile: Literal["pytest_tests_unit_v1"]
     evidence_label: Literal["NON_REPORTABLE_DIAGNOSTIC"]
@@ -47,13 +64,13 @@ class UnitValidationRecord(StrictFrozenModel):
 
     @model_validator(mode="after")
     def _unit_scope(self) -> Self:
-        for node in self.cases:
-            if (
-                not node.startswith("tests/unit/")
-                or "::" not in node
-                or ".." in node.split("::")[0].split("/")
-            ):
-                raise ValueError("Validation case outside the declared unit suite")
+        if any(not unit_node(node, collection=False) for node in self.cases):
+            raise ValueError("Validation case outside the declared unit suite")
+        if any(
+            not unit_node(node, collection=kind != "deselected")
+            for node, kind in self.collection_exceptions.items()
+        ):
+            raise ValueError("Validation collection exception outside the unit suite")
         if self.cases.keys() & self.collection_exceptions.keys():
             raise ValueError("A collection exception cannot also be an executed case")
         return self
