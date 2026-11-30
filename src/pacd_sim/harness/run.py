@@ -48,6 +48,7 @@ from pacd_sim.constants import (
     DEFAULT_BASELINE_FILE,
     DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
+    DEFINITION_EVENT_FORMATS,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
@@ -1797,7 +1798,7 @@ def _run_diagnostic_worker(
                     policy_version=safety_policy.policy_version,
                     code_commit=_producer.commit,
                 )
-                if metric_contract.raw_event_format == "definition_ids_v1"
+                if metric_contract.raw_event_format in DEFINITION_EVENT_FORMATS
                 else None
             ),
         )

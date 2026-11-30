@@ -1,0 +1,154 @@
+"""Recompute the two native episode peers and their self-digest from the enrolled raw stream."""
+
+import csv
+import hashlib
+import json
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from conftest import IsolatedWorkspace
+from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
+
+from pacd_sim.constants import EPISODE_SUMMARY_FILE
+from pacd_sim.metrics.summarize import (
+    IDENTIFIED_SUMMARY_SCHEMA,
+    summary_from_raw,
+    write_episode_summary,
+)
+from pacd_sim.reproducibility.canonical import canonical_json_bytes
+from pacd_sim.reproducibility.manifest import semantic_summary_hash
+from pacd_sim.reproducibility.verify import verify_run_with_summary
+
+from .test_approval_burden import Command
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _run(ws: IsolatedWorkspace, command: Command) -> Path:
+    return Path(
+        command("diagnostic", "--metrics", str(ws.config_root / "metrics" / EPISODE_SUMMARY_FILE))[
+            "run_dir"
+        ]
+    )
+
+
+@pytest.mark.reproducibility
+def test_native_summary_reconstructs_both_versioned_peers(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    root = _run(ws, command)
+    raw = root / "raw/events.parquet"
+    table = pq.read_table(root / "derived/episode_summary.parquet")
+    assert table.schema.equals(IDENTIFIED_SUMMARY_SCHEMA, check_metadata=True)
+    (row,) = table.to_pylist()
+    source = json.loads((root / "canonical_config.json").read_bytes())
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    assert row["scenario_id"] == _digest(source["scenario"])
+    assert row["condition_id"] == _digest(source["baseline_definition"])
+    assert row["config_hash"] == _digest(source) and row["code_commit"] == manifest["code_commit"]
+    # Recompute the original declared semantic raw preimage independently of the projector.
+    fields = {
+        "created_at",
+        "run_id",
+        "started_at",
+        "ended_at",
+        "run_dir",
+        "run_directory",
+        "timestamp",
+        "duration_seconds",
+        "wall_time",
+        "path",
+        "artifact_path",
+        "host_path",
+    }
+
+    def stable(value: object) -> object:
+        if isinstance(value, dict):
+            return {
+                k: stable(v)
+                for k, v in value.items()
+                if k not in fields and not k.endswith("_path")
+            }
+        if isinstance(value, list):
+            return [stable(v) for v in value]
+        return value
+
+    normalized = []
+    for item in pq.read_table(raw).to_pylist():
+        raw_row = {k: v for k, v in item.items() if k not in fields}
+        raw_row["payload_json"] = json.loads(raw_row["payload_json"])
+        normalized.append(stable(raw_row))
+    assert row["raw_semantic_hash"] == manifest["raw_semantic_hash"] == _digest(normalized)
+    assert row["summary_semantic_hash"] == _digest(
+        [{k: v for k, v in row.items() if k != "summary_semantic_hash"}]
+    )
+    assert row["summary_semantic_hash"] == manifest["summary_semantic_hash"]
+    assert summary_from_raw(raw) == row
+    csv_file = root / "derived/episode_summary.csv"
+    with csv_file.open(encoding="utf-8", newline="") as handle:
+        (csv_row,) = csv.DictReader(handle)
+    assert csv_row == {k: str(v) for k, v in row.items()}
+    assert semantic_summary_hash(csv_file) == row["summary_semantic_hash"]
+    result, material = verify_run_with_summary(root, ws.root, repo_root=ws.repo_root)
+    assert result.valid and material is not None and material.episode.model_dump() == row
+    rebuilt = ws.root / "var/tmp/identified-peer-replay"
+    write_episode_summary(
+        material.episode,
+        rebuilt,
+        workspace_root=ws.root,
+        expected_hashes={
+            "episode_summary.csv": material.csv_sha256,
+            "episode_summary.parquet": material.parquet_sha256,
+        },
+    )
+    assert all(
+        (rebuilt / f.name).read_bytes() == f.read_bytes()
+        for f in (root / "derived").iterdir()
+        if f.name.startswith("episode_summary.")
+    )
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["false_self_digest", "coherent_foreign_row", "csv_only"])
+def test_native_summary_rejects_refreshed_substitutions(
+    isolated_workspace: IsolatedWorkspace, command: Command, fault: str
+) -> None:
+    root = _run(isolated_workspace, command)
+    parquet = root / "derived/episode_summary.parquet"
+    csv_file = parquet.with_suffix(".csv")
+    table = pq.read_table(parquet)
+    (row,) = table.to_pylist()
+    if fault == "coherent_foreign_row":
+        row["scenario_id"] = "a" * 64
+        row["summary_semantic_hash"] = _digest(
+            [{k: v for k, v in row.items() if k != "summary_semantic_hash"}]
+        )
+    else:
+        row["summary_semantic_hash"] = "f" * 64
+    with csv_file.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=table.schema.names, lineterminator="\n")
+        writer.writeheader()
+        writer.writerow(row)
+    if fault != "csv_only":
+        pq.write_table(pa.Table.from_pylist([row], schema=table.schema), parquet)
+        manifest_path = root / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest_path.write_bytes(
+            canonical_json_bytes(manifest | {"summary_semantic_hash": row["summary_semantic_hash"]})
+        )
+    _refresh_integrity_closure(
+        root, ("derived/episode_summary.csv", "derived/episode_summary.parquet")
+    )
+    result = command("verify", str(root), "--show-episode-provenance", code=1)
+    assert not result["semantic_content_valid"] and "episode_provenance" not in result
+    assert any(
+        "summary" in s.lower() and ("raw events" in s or "semantic hash" in s)
+        for s in result["errors"]
+    ), result["errors"]

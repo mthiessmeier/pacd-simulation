@@ -489,8 +489,18 @@ def semantic_events_hash(events: Path | str | Iterable[Mapping[str, object]]) ->
 
 
 def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) -> str:
-    """Return the normalized derived-summary hash used for replay."""
-    return semantic_records_hash(summary, sort_fields=())
+    """Check a versioned row's self-digest and return the normalized summary identity."""
+    rows = _records_from_path(Path(summary)) if isinstance(summary, (Path, str)) else list(summary)
+    if any(row.get("summary_format") == "episode_identity_v1" for row in rows):
+        if len(rows) != 1:
+            raise ValueError("The identified summary requires exactly one episode")
+        row = dict(rows[0])
+        declared = row.pop("summary_semantic_hash", None)
+        digest = canonical_sha256([row])
+        if declared != digest:
+            raise ValueError("The retained summary semantic hash differs from its row")
+        return digest
+    return semantic_records_hash(rows, sort_fields=())
 
 
 def collect_artifact_hashes(run_dir: Path | str, relative_paths: Iterable[str]) -> dict[str, str]:

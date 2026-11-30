@@ -28,7 +28,7 @@ from pacd_sim.metrics.negative_controls import negative_control_status
 from pacd_sim.metrics.resource_pairs import ResourceRuntime
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
-from pacd_sim.metrics.summarize import EpisodeRecord, summary_from_raw_table
+from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
@@ -854,7 +854,9 @@ def _verify_run_impl(
                 errors.append("CSV and Parquet summary semantics differ")
             if raw_table is not None:
                 expected_summary = summary_from_raw_table(raw_table)
-                if canonical_sha256([expected_summary]) != summary_hash:
+                if semantic_summary_hash([expected_summary]) != summary_hash or summary_rows != (
+                    expected_summary,
+                ):
                     errors.append("Derived summary was not reproduced solely from raw events")
         except (OSError, ValueError, json.JSONDecodeError) as error:
             errors.append(f"Summary semantic verification failed: {error}")
@@ -1226,7 +1228,7 @@ def _verify_run_impl(
             )
             if include_attempt_safety
             else None,
-            episode=EpisodeRecord.model_validate(expected_summary),
+            episode=episode_record(expected_summary),
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
             parquet_sha256=artifact_snapshots["derived/episode_summary.parquet"].sha256,
             observations=observations,

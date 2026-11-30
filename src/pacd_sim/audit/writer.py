@@ -13,7 +13,12 @@ import pyarrow.parquet as pq
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from pacd_sim.audit.attribution import EVENT_SOURCES, SourceModule
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION, RawEventFormat
+from pacd_sim.constants import (
+    DEFINITION_EVENT_FORMATS,
+    EVIDENCE_LABEL,
+    SCHEMA_VERSION,
+    RawEventFormat,
+)
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
 from pacd_sim.reproducibility.manifest import validate_retained_json_text_depth
 from pacd_sim.reproducibility.paths import assert_write_path
@@ -140,7 +145,7 @@ class EventDefinitionBinding(StrictFrozenModel):
 
 
 class DefinitionAuditEvent(_SourcedAuditEvent):
-    raw_event_format: Literal["definition_ids_v1"]
+    raw_event_format: Literal["definition_ids_v1", "episode_ids_v1"]
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
     policy_version: Annotated[str, Field(max_length=256)]
@@ -203,6 +208,11 @@ DEFINITION_EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+EPISODE_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
+    {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_ids_v1"}
+)
+
+
 def event_schema(raw_event_format: object) -> pa.Schema:
     if raw_event_format is None:
         return EVENT_SCHEMA
@@ -212,6 +222,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return ATTRIBUTED_EVENT_SCHEMA
     if raw_event_format == "definition_ids_v1":
         return DEFINITION_EVENT_SCHEMA
+    if raw_event_format == "episode_ids_v1":
+        return EPISODE_EVENT_SCHEMA
     raise ValueError("Unsupported raw_event_format")
 
 
@@ -239,7 +251,7 @@ class AuditWriter:
             raise ValueError("seed must be a nonnegative signed 64-bit integer")
 
         self._schema = event_schema(raw_event_format)
-        if (definition_binding is not None) != (raw_event_format == "definition_ids_v1"):
+        if (definition_binding is not None) != (raw_event_format in DEFINITION_EVENT_FORMATS):
             raise ValueError("The raw definition format requires its governed definition binding")
         self._definitions = (
             EventDefinitionBinding.model_validate(definition_binding)

@@ -79,7 +79,7 @@ from pacd_sim.metrics.mission_impact import (
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
-from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
+from pacd_sim.metrics.summarize import IDENTIFIED_SUMMARY_SCHEMA, SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.metrics.worker_resources import verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -1555,6 +1555,8 @@ def _ingest_bounded_parquet(
     errors: list[str] = []
     raw_path = artifacts["raw/events.parquet"]
     summary_path = artifacts["derived/episode_summary.parquet"]
+    native_summary = (raw_schema.metadata or {}).get(b"raw_event_format") == b"episode_ids_v1"
+    summary_schema = IDENTIFIED_SUMMARY_SCHEMA if native_summary else SUMMARY_SCHEMA
 
     def failed() -> _BoundedParquetIngestion:
         return _BoundedParquetIngestion(errors=tuple(errors))
@@ -1588,7 +1590,7 @@ def _ingest_bounded_parquet(
             summary_file, summary_decoded_size = _preflight_parquet_file(
                 summary_handle,
                 artifact_name="Derived summary Parquet",
-                expected_schema=SUMMARY_SCHEMA,
+                expected_schema=summary_schema,
                 expected_row_count=1,
                 decoded_size_limit=_MAX_SUMMARY_ARTIFACT_BYTES,
                 errors=errors,
@@ -1656,7 +1658,7 @@ def _ingest_bounded_parquet(
             _validate_materialized_table(
                 summary_table,
                 artifact_name="Derived summary Parquet",
-                expected_schema=SUMMARY_SCHEMA,
+                expected_schema=summary_schema,
                 expected_row_count=1,
                 decoded_size_limit=_MAX_SUMMARY_ARTIFACT_BYTES,
                 errors=errors,
@@ -1671,6 +1673,18 @@ def _ingest_bounded_parquet(
                     "schema_version": _MAX_SUMMARY_STRING_BYTES,
                     "config_hash": _MAX_SUMMARY_STRING_BYTES,
                     "completion_status": _MAX_SUMMARY_STRING_BYTES,
+                    **(
+                        {
+                            "summary_format": 19,
+                            "scenario_id": 64,
+                            "condition_id": 64,
+                            "code_commit": 40,
+                            "raw_semantic_hash": 64,
+                            "summary_semantic_hash": 64,
+                        }
+                        if native_summary
+                        else {}
+                    ),
                 },
                 errors=errors,
             )

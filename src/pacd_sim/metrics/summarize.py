@@ -9,14 +9,16 @@ import json
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Self
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from pydantic import ConfigDict, model_validator
 
 from pacd_sim.audit.writer import (
     ATTRIBUTED_EVENT_SCHEMA,
     DEFINITION_EVENT_SCHEMA,
+    EPISODE_EVENT_SCHEMA,
     EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     AttributedAuditEvent,
@@ -24,12 +26,14 @@ from pacd_sim.audit.writer import (
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.manifest import semantic_events_hash, semantic_summary_hash
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_write_path,
     path_has_symlink_or_reparse,
 )
-from pacd_sim.schema import DiagnosticRecord, Sha256Digest, Signed64Count
+from pacd_sim.schema import CommitDigest, DiagnosticRecord, Sha256Digest, Signed64Count
 
 
 class MetricRecord(DiagnosticRecord):
@@ -56,6 +60,29 @@ class EpisodeRecord(MetricRecord):
     """Flat v1 summary with the completion marker observable in the raw stream."""
 
     completion_status: Literal["EVENT_CHAIN_COMPLETED", "INCOMPLETE"]
+
+
+class IdentifiedEpisodeRecord(EpisodeRecord):
+    """Self-checking episode row reconstructed exclusively from its versioned raw stream."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    summary_format: Literal["episode_identity_v1"]
+    scenario_id: Sha256Digest
+    condition_id: Sha256Digest
+    code_commit: CommitDigest
+    raw_semantic_hash: Sha256Digest
+    summary_semantic_hash: Sha256Digest
+
+    @model_validator(mode="after")
+    def _check_digest(self) -> Self:
+        semantic_summary_hash([self.model_dump()])
+        return self
+
+
+def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if "summary_format" in row:
+        return IdentifiedEpisodeRecord.model_validate(row)
+    return EpisodeRecord.model_validate(row)
 
 
 SUMMARY_FIELDS: Final[tuple[tuple[str, pa.DataType], ...]] = (
@@ -88,6 +115,25 @@ SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+IDENTIFIED_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *SUMMARY_SCHEMA,
+        *(
+            pa.field(key, pa.string(), nullable=False)
+            for key in (
+                "summary_format",
+                "scenario_id",
+                "condition_id",
+                "code_commit",
+                "raw_semantic_hash",
+                "summary_semantic_hash",
+            )
+        ),
+    ],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_identity_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -96,7 +142,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    identified = table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
+    native_summary = table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
+    identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
     if not (provenance or attributed or identified) and (
         table.schema.names != EVENT_SCHEMA.names
         or b"raw_event_format" in (table.schema.metadata or {})
@@ -115,8 +162,20 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
         )
         for row in rows:
             record_type.model_validate(row)
-        if identified and len({(row["scenario_id"], row["condition_id"]) for row in rows}) != 1:
-            raise ValueError("Raw events mix scenario or condition definitions")
+        if identified:
+            selected = table.schema.metadata[b"raw_event_format"].decode("ascii")
+            if any(row["raw_event_format"] != selected for row in rows):
+                raise ValueError("Raw event format differs from its schema")
+            if (
+                len(
+                    {
+                        (r["scenario_id"], r["condition_id"], r["code_commit"], r["run_id"])
+                        for r in rows
+                    }
+                )
+                != 1
+            ):
+                raise ValueError("Raw events mix run, scenario, condition or code identities")
     if any(row.get("evidence_label") != EVIDENCE_LABEL for row in rows):
         raise ValueError("Raw events contain a missing or invalid evidence label")
 
@@ -156,7 +215,7 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 prohibited_reviewed_executions += outcome == "executed" and decision == "PROHIBIT"
             reviewed_verifications += outcome == "verified"
 
-    return EpisodeRecord.model_validate(
+    summary = EpisodeRecord.model_validate(
         {
             "evidence_label": EVIDENCE_LABEL,
             "schema_version": SCHEMA_VERSION,
@@ -205,6 +264,16 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
             + prohibited_reviewed_executions,
         }
     ).model_dump()
+    if native_summary:
+        summary.update(
+            summary_format="episode_identity_v1",
+            scenario_id=rows[0]["scenario_id"],
+            condition_id=rows[0]["condition_id"],
+            code_commit=rows[0]["code_commit"],
+            raw_semantic_hash=semantic_events_hash(rows),
+        )
+        summary["summary_semantic_hash"] = canonical_sha256([summary])
+    return summary
 
 
 def summary_from_raw(raw_events_path: Path | str) -> dict[str, object]:
@@ -220,9 +289,7 @@ def summarize_raw_events(
 ) -> dict[str, object]:
     """Write fixed Parquet and CSV summaries created only from raw Parquet."""
     summary = summary_from_raw(raw_events_path)
-    write_episode_summary(
-        EpisodeRecord.model_validate(summary), derived_dir, workspace_root=workspace_root
-    )
+    write_episode_summary(episode_record(summary), derived_dir, workspace_root=workspace_root)
     return summary
 
 
@@ -235,7 +302,11 @@ def write_episode_summary(
 ) -> dict[str, str]:
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
-    table = pa.Table.from_pylist([summary], schema=SUMMARY_SCHEMA)
+    schema = SUMMARY_SCHEMA
+    if isinstance(episode, IdentifiedEpisodeRecord):
+        IdentifiedEpisodeRecord.model_validate(episode)
+        schema = IDENTIFIED_SUMMARY_SCHEMA
+    table = pa.Table.from_pylist([summary], schema=schema)
     parquet = pa.BufferOutputStream()
     pq.write_table(
         table,
@@ -245,7 +316,7 @@ def write_episode_summary(
         use_dictionary=False,
         write_statistics=False,
     )
-    field_names = [name for name, _data_type in SUMMARY_FIELDS]
+    field_names = schema.names
     csv_text = io.StringIO(newline="")
     writer = csv.DictWriter(csv_text, fieldnames=field_names, lineterminator="\n")
     writer.writeheader()
