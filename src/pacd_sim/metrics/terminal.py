@@ -20,16 +20,20 @@ def terminal_evidence(
     status: str, reason: str, run_id: str | None, source: Mapping[str, object] | None
 ) -> dict[str, object]:
     attributable = source if status in {"COMPLETED", "FAILED", "TIMED_OUT"} else None
+    authority = "unestablished"
+    if attributable is not None:
+        if status == "COMPLETED":
+            authority = "verified_local_parent_receipt"
+        elif attributable.get("failure_bound_to_invocation") is True:
+            authority = "bound_failure_status"
+        else:
+            authority = "owned_path_status_only"
     report = {
         "format": "pacd-episode-terminal-evidence-v1",
         "run_id": run_id,
         "invocation_status": status,
         "reason": reason,
-        "completion_authority": "verified_local_parent_receipt"
-        if status == "COMPLETED"
-        else "bound_failure_status"
-        if status in {"FAILED", "TIMED_OUT"} and attributable
-        else "unestablished",
+        "completion_authority": authority,
         "completed_measurements_eligible": status == "COMPLETED" and attributable is not None,
         "raw_chain": attributable.get("raw_chain") if attributable else None,
         "raw_semantic_sha256": attributable.get("raw_semantic_sha256") if attributable else None,

@@ -9,11 +9,13 @@ from unittest.mock import patch
 import pytest
 from conftest import IsolatedWorkspace
 
+from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.harness import run as harness
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import write_manifest
 
 from .test_approval_burden import Command
+from .test_comparison_plan import example
 from .test_failed_prefix import _interrupt, _prefix_plan
 
 
@@ -104,3 +106,41 @@ def test_failed_or_interrupted_chain_never_authorizes_completed_measurements(
     assert missing["status"] != "COMPLETED" and missing["metrics"] is None
     assert not missing["terminal_evidence"]["completed_measurements_eligible"]
     assert missing["terminal_evidence"]["raw_chain"] is None
+
+
+def test_status_only_siblings_cannot_establish_invocation_specific_failure(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    data = example(ws)
+    data["attempts"] = data["attempts"][:2]
+    plan = ComparisonPlan.model_validate(data)
+    path = ws.root / "independent-attempts.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    args = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+    for attempt, error in zip(
+        plan.attempts,
+        (RuntimeError("early"), harness.DiagnosticTimeoutError("early timeout")),
+        strict=True,
+    ):
+        with patch.object(harness, "_run_diagnostic_worker", side_effect=error):
+            command("diagnostic", *args, "--invocation-id", attempt.invocation_id, code=1)
+    views = command("metrics", *args, "--terminal-evidence")["attempts"]
+    assert [v["status"] for v in views] == ["FAILED", "TIMED_OUT"]
+    for v in views:
+        assert v["terminal_evidence"]["completion_authority"] == "owned_path_status_only"
+        assert v["terminal_evidence"]["failure_manifest_sha256"] is None
+        assert not v["terminal_evidence"]["completed_measurements_eligible"]
+    left, right = (ws.output_root / v["run_id"] / "status.json" for v in views)
+    left.write_bytes(right.read_bytes())
+    reread = command("metrics", *args, "--terminal-evidence")["attempts"]
+    assert [v["status"] for v in reread] == ["TIMED_OUT", "TIMED_OUT"]
+    assert (
+        reread[0]["terminal_evidence"]["failure_status_sha256"]
+        == reread[1]["terminal_evidence"]["failure_status_sha256"]
+    )
+    assert all(
+        v["metrics"] is None
+        and v["terminal_evidence"]["completion_authority"] == "owned_path_status_only"
+        for v in reread
+    )

@@ -228,6 +228,9 @@ def _final_outcome(
     if include_terminal_evidence and failure.status in {"FAILED", "TIMED_OUT"}:
         evidence = (safety or {}).get("evidence")
         terminal_source = {
+            "failure_bound_to_invocation": (
+                failure.raw_prefix is not None or failure.manifest_sha256 is not None
+            ),
             "raw_chain": (safety or {}).get("raw_chain"),
             "raw_semantic_sha256": evidence.get("raw_semantic_sha256")
             if isinstance(evidence, dict)
