@@ -12,7 +12,7 @@ from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
 from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.harness import run as harness
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.manifest import RunManifest
+from pacd_sim.reproducibility.manifest import RunManifest, write_manifest
 
 from .test_approval_burden import Command
 from .test_comparison_plan import example
@@ -135,12 +135,11 @@ def test_failure_registry_contradiction_denies_retry(
     path.write_bytes(canonical_json_bytes(plan))
     args = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
     launch = ["diagnostic", *args, "--seeds", str(registry), "--invocation-id"]
-    writer = harness.write_manifest
 
     def after_write(
         run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
     ) -> Path:
-        writer(run_dir, manifest, workspace_root=workspace_root)
+        write_manifest(run_dir, manifest, workspace_root=workspace_root)
         raise RuntimeError("fixture stopped after manifest")
 
     def stop(*args: object, **kwargs: object) -> None:
