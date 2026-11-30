@@ -2,6 +2,12 @@
 
 ## November 30 local development campaign
 
+Mode attribution `30770e4c4db1c43a2da15d67aecc89315a4c3416` passed eight plan, pair, control and architecture checks and strict typing on 214 files. Changing the enrolled mode invalidated both existing completions. Of three enrolled controlled pairs, only one qualified. The charter behavior reviewer found a genuine mutable-child path in both model-copy parents. `403676919d8bad8234399158283ad3d241da6ecc` rejects the untyped mapping and seven focused checks passed. Both original registered-control programs now pass on `89a27c8c6060648f867ea15b12d2a166e7b9a871` with fixture and wire corrections itemized in the local packet. At the consolidated boundary, read `review/campaign-20261130/DELIVERY.md` or the timestamped private checkpoint for the exact SHA, full validation, independent dispositions, limitations and remaining work.
+
+
+Sixteenth batch R-MD-102. Expose the existing controlled and system-level comparison modes on a pinned plan, with separate enrollment and verified-completion counts. A bound completion supplies its mode through the original invocation-to-plan join. Keep system-level observations separate from controlled matched-pair comparisons, retain unobserved and misbound slots, and preserve the original plan response when the view is omitted.
+
+
 Registry projection `eeb0c45b048199a528c2ceb6c8baf11526295cbb` passed 22 scoped checks and strict typing on 211 files. Each isolated source edit changed its own registry digest. The integrated isolation gate caught the direct metrics import of the governed file loader. `0cf7ebb46fff0f86a59f21756ea009192ed3f5a8` moves that read into reproducibility. The original architecture test and nine related control/plan checks passed. The first attempt at the interim suite also lacked a parent scratch directory. Its 600 setup errors, 472 passes and separate isolation failure are retained for audit. The corrected head is subject to the complete gate. Both resource/paired reviewers now pass `061c1501ec4485bd5b2739beda5493c4aeb2512b`. Negative-control compatibility passed `b85be14f`. Behavior's original probe detected a changed physical receipt after equal semantic rows were rewritten. Its receipt control and subsequent contradictory rows are being exercised separately.
 
 
