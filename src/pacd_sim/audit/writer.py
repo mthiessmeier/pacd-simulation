@@ -154,6 +154,7 @@ class DefinitionAuditEvent(_SourcedAuditEvent):
         "episode_burden_v1",
         "episode_mission_v1",
         "episode_process_v1",
+        "episode_calibration_v1",
     ]
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
@@ -252,6 +253,11 @@ PROCESS_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
 )
 
 
+CALIBRATION_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
+    {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_calibration_v1"}
+)
+
+
 def event_schema(raw_event_format: object) -> pa.Schema:
     if raw_event_format is None:
         return EVENT_SCHEMA
@@ -269,6 +275,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return EXECUTION_EVENT_SCHEMA
     if raw_event_format == "episode_controls_v1":
         return CONTROL_EVENT_SCHEMA
+    if raw_event_format == "episode_calibration_v1":
+        return CALIBRATION_EVENT_SCHEMA
     if raw_event_format == "episode_process_v1":
         return PROCESS_EVENT_SCHEMA
     if raw_event_format == "episode_mission_v1":

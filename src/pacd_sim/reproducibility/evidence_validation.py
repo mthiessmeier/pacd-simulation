@@ -27,8 +27,9 @@ from pacd_sim.audit.writer import (
     parse_event_created_at,
 )
 from pacd_sim.comparison import condition_contract
-from pacd_sim.configuration import MissionModelStudy, ScenarioConfig
+from pacd_sim.configuration import CalibrationStudy, MissionModelStudy, ScenarioConfig
 from pacd_sim.constants import (
+    CALIBRATION_FIELD_BYTES,
     DEFAULT_METRIC_FILE,
     DEFAULT_SEED_FILE,
     DEVELOPMENT_SEED_FILES,
@@ -76,6 +77,7 @@ from pacd_sim.harness.static_review import (
     static_review_candidate,
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
+from pacd_sim.metrics.calibration import CalibrationEpisode, calibration_from_rows
 from pacd_sim.metrics.mission_impact import (
     critical_outage,
     function_availability,
@@ -90,6 +92,7 @@ from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
     BURDEN_SUMMARY_SCHEMA,
+    CALIBRATION_SUMMARY_SCHEMA,
     CONTROL_SUMMARY_SCHEMA,
     EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
@@ -1331,7 +1334,7 @@ def _expected_event_rows(
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
                     "raw_event_format"
                 )
-                == "episode_mission_v1"
+                in ("episode_mission_v1", "episode_calibration_v1")
                 else {}
             ),
             **(
@@ -1677,6 +1680,7 @@ def _ingest_bounded_parquet(
         b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
         b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
         b"episode_mission_v1": MISSION_SUMMARY_SCHEMA,
+        b"episode_calibration_v1": CALIBRATION_SUMMARY_SCHEMA,
         b"episode_process_v1": PROCESS_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
@@ -1816,6 +1820,7 @@ def _ingest_bounded_parquet(
                             CONTROL_SUMMARY_SCHEMA,
                             BURDEN_SUMMARY_SCHEMA,
                             MISSION_SUMMARY_SCHEMA,
+                            CALIBRATION_SUMMARY_SCHEMA,
                             PROCESS_SUMMARY_SCHEMA,
                         )
                         else {}
@@ -1827,6 +1832,11 @@ def _ingest_bounded_parquet(
                         }
                         if summary_schema
                         in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA, PROCESS_SUMMARY_SCHEMA)
+                        else {}
+                    ),
+                    **(
+                        {"calibration_json": CALIBRATION_FIELD_BYTES}
+                        if summary_schema is CALIBRATION_SUMMARY_SCHEMA
                         else {}
                     ),
                     **(
@@ -2101,13 +2111,16 @@ def _validate_raw_row_semantics(
                 )
 
 
-def mission_measurements_from_raw(
-    rows: list[dict[str, object]], schema: pa.Schema
-) -> NativeMission:
+def _replay_native_declaration(
+    rows: list[dict[str, object]],
+    schema: pa.Schema,
+    *,
+    timeline: list[GuardedStatePoint] | None = None,
+) -> dict[str, object]:
     """Replay the terminal declaration without a checkout, manifest, receipt or live run."""
-    declaration = strict_json_loads(str(rows[-1]["payload_json"]), source="mission evaluator")
+    declaration = strict_json_loads(str(rows[-1]["payload_json"]), source="native evaluator")
     if not isinstance(declaration, dict):
-        raise ValueError("Mission evaluator declaration must be an object")
+        raise ValueError("Raw evaluator declaration must be an object")
     config = declaration.get("evaluator_config")
     if (
         not isinstance(config, dict)
@@ -2123,14 +2136,16 @@ def mission_measurements_from_raw(
         }
         or canonical_sha256(config) != rows[0]["config_hash"]
     ):
-        raise ValueError("Mission evaluator declaration differs from its configuration binding")
+        raise ValueError("Raw evaluator declaration differs from its configuration binding")
     if config["evidence_label"] != EVIDENCE_LABEL or config["schema_version"] != SCHEMA_VERSION:
-        raise ValueError("Mission evaluator requires the diagnostic contract")
+        raise ValueError("Raw evaluator requires the diagnostic contract")
     for key in ("scenario", "safety_policy", "baseline_definition", "metric_definition"):
         if not isinstance(config[key], dict):
-            raise ValueError("Mission evaluator configuration components must be objects")
-    if config["metric_definition"].get("raw_event_format") != "episode_mission_v1":
-        raise ValueError("Mission evaluator requires the governed native metric format")
+            raise ValueError("Raw evaluator configuration components must be objects")
+    if config["metric_definition"].get("raw_event_format") != schema.metadata[
+        b"raw_event_format"
+    ].decode("ascii"):
+        raise ValueError("Raw evaluator requires the governed native metric format")
     seed = cast(int, rows[0]["seed"])
     scenario = ScenarioConfig.model_validate(config["scenario"])
     # Registry membership belongs to the parent verifier. Only the selected occurrence
@@ -2148,17 +2163,37 @@ def mission_measurements_from_raw(
         config["metric_definition"],
     )
     if config["protocol_version"] != version:
-        raise ValueError("Mission evaluator protocol differs from the governed scenario")
-    timeline: list[GuardedStatePoint] = []
+        raise ValueError("Raw evaluator protocol differs from the governed scenario")
     expected = _expected_event_rows(config, seed, mission_timeline=timeline)
     if len(rows) != len(expected):
-        raise ValueError("Mission event count differs from the declared episode")
+        raise ValueError("Raw event count differs from the declared episode")
     issues: list[str] = []
     _validate_raw_row_semantics(
         rows[0], config, tuple(rows), expected, schema, issues, check_capture_interval=False
     )
     if issues:
         raise ValueError(issues[0])
+    return config
+
+
+def calibration_measurements_from_raw(
+    rows: list[dict[str, object]], schema: pa.Schema
+) -> CalibrationEpisode:
+    config = _replay_native_declaration(rows, schema)
+    metrics = cast(dict[str, object], config["metric_definition"])
+    return calibration_from_rows(
+        rows,
+        CalibrationStudy.model_validate(metrics.get("calibration_study")),
+        int(cast(float, rows[-1]["tick"])),
+    )
+
+
+def mission_measurements_from_raw(
+    rows: list[dict[str, object]], schema: pa.Schema
+) -> NativeMission:
+    timeline: list[GuardedStatePoint] = []
+    config = _replay_native_declaration(rows, schema, timeline=timeline)
+    scenario = ScenarioConfig.model_validate(config["scenario"])
     horizon = int(cast(float, rows[-1]["tick"]))
     weights = (
         {m.id: m.criticality for m in scenario.missions}

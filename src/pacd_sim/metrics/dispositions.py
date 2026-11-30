@@ -8,7 +8,12 @@ from typing import NotRequired, TypedDict, cast
 from pacd_sim.configuration import SensingOperatorConfig
 from pacd_sim.metrics.fractions import Fraction as Fraction
 from pacd_sim.metrics.fractions import fraction as fraction
-from pacd_sim.metrics.summarize import EpisodeRecord, MissionEpisodeRecord, ProcessEpisodeRecord
+from pacd_sim.metrics.summarize import (
+    CalibrationEpisodeRecord,
+    EpisodeRecord,
+    MissionEpisodeRecord,
+    ProcessEpisodeRecord,
+)
 
 
 class EpisodeDispositions(TypedDict):
@@ -19,6 +24,7 @@ class EpisodeDispositions(TypedDict):
     counts: dict[str, int]
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
+    calibration: NotRequired[dict[str, object]]
     sampled_burden: NotRequired[dict[str, object]]
     mission_model_sensitivity: NotRequired[dict[str, object]]
     mission_measurements: NotRequired[dict[str, object]]
@@ -225,6 +231,8 @@ def episode_dispositions(
         result["guarded_review"] = guarded_review
     if mission_model_sensitivity is not None:
         result["mission_model_sensitivity"] = mission_model_sensitivity
+    if isinstance(episode, CalibrationEpisodeRecord):
+        result["calibration"] = json.loads(episode.calibration_json)
     if isinstance(episode, ProcessEpisodeRecord):
         result["sampled_burden"] = json.loads(episode.operational_burden_json)
     if isinstance(episode, MissionEpisodeRecord):

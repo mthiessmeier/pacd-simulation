@@ -52,7 +52,7 @@ def terminal_marker_observed(rows: Sequence[Mapping[str, object]]) -> bool:
         "episode_process_v1",
     ):
         fields.add("evaluator_scenario")
-    if last.get("raw_event_format") == "episode_mission_v1":
+    if last.get("raw_event_format") in ("episode_mission_v1", "episode_calibration_v1"):
         fields.add("evaluator_config")
     if last.get("raw_event_format") == "episode_process_v1":
         fields.add("process_observation")

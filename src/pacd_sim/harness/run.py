@@ -44,6 +44,7 @@ from pacd_sim.configuration import (
     SensingReviewConfig,
 )
 from pacd_sim.constants import (
+    CALIBRATION_METRIC_FILE,
     CHARTER_METRIC_FILE,
     CREDENTIAL_LIFECYCLE_FILE,
     DEFAULT_BASELINE_FILE,
@@ -463,6 +464,8 @@ def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str
         raise ConfigurationError(
             "Experimental charter provenance requires its governed metrics fixture"
         )
+    if ("calibration_study" in metrics) != (source.name == CALIBRATION_METRIC_FILE):
+        raise ConfigurationError("Calibration study requires its governed metric file")
     if ("mission_model_study" in metrics) != (source.name == MODEL_ERROR_METRIC_FILE):
         raise ConfigurationError("Mission model error study requires its governed metric file")
     if ("resource_profile" in metrics) != (
@@ -839,6 +842,8 @@ def _validate_loaded_configuration_bundle(
         inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
     ):
         raise ConfigurationError("Worker resource measurement requires a matched review condition")
+    if inputs.metrics.calibration_study is not None:
+        inputs.metrics.calibration_study.bind(inputs.scenario, canonical_sha256(scenario))
     if inputs.metrics.mission_model_study is not None:
         inputs.metrics.mission_model_study.bind(inputs.scenario, canonical_sha256(scenario))
     registered_seeds = inputs.seeds.seeds
@@ -929,7 +934,13 @@ def validate_diagnostic_configuration_files(
     scenarios = {scenario_file: scenario}
     ordinary_metrics = (
         _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
-        if metric_file in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE, MODEL_ERROR_METRIC_FILE)
+        if metric_file
+        in (
+            RESOURCE_METRIC_FILE,
+            PROCESS_METRIC_FILE,
+            MODEL_ERROR_METRIC_FILE,
+            CALIBRATION_METRIC_FILE,
+        )
         else metric_definition
     )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
@@ -969,7 +980,8 @@ def validate_diagnostic_configuration_files(
                 seed_registry,
                 definition,
                 ordinary_metrics
-                if metric_file == MODEL_ERROR_METRIC_FILE and other_scenario != scenario_file
+                if metric_file in (MODEL_ERROR_METRIC_FILE, CALIBRATION_METRIC_FILE)
+                and other_scenario != scenario_file
                 else applicable_metrics,
             )
     canonical_config = _canonical_bundle(
@@ -2465,7 +2477,8 @@ def _run_diagnostic_worker(
                 ),
                 **(
                     {"evaluator_config": canonical_config}
-                    if metric_contract.raw_event_format == "episode_mission_v1"
+                    if metric_contract.raw_event_format
+                    in ("episode_mission_v1", "episode_calibration_v1")
                     else {}
                 ),
                 **(
@@ -2971,6 +2984,7 @@ def _prepare_invocation(
         "episode_burden_v1",
         "episode_mission_v1",
         "episode_process_v1",
+        "episode_calibration_v1",
     }
     if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(

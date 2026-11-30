@@ -543,6 +543,72 @@ type ReviewConfig = Annotated[
 ]
 
 
+class StagedOutcome(StrictFrozenModel):
+    event_id: StableId
+    subject_id: StableId
+    forecast_tick: Signed64Count
+    release_tick: Signed64Count
+    compromised: bool
+
+
+class CalibrationRules(StrictFrozenModel):
+    bin_edges: BoundedArray[Probability]
+    log_clip: Annotated[float, Field(gt=0, lt=0.5)]
+    confidence_thresholds: BoundedArray[Probability]
+
+    @model_validator(mode="after")
+    def _prespecified_rules(self) -> Self:
+        if (
+            self.bin_edges != tuple(sorted(set(self.bin_edges)))
+            or self.bin_edges[0] != 0
+            or self.bin_edges[-1] != 1
+        ):
+            raise ValueError("Calibration bins require ordered edges from zero through one")
+        if (
+            self.confidence_thresholds != tuple(sorted(set(self.confidence_thresholds)))
+            or self.confidence_thresholds[0] < 0.5
+        ):
+            raise ValueError(
+                "Binary confidence thresholds must be unique and ordered from at least one half"
+            )
+        return self
+
+
+class CalibrationStudy(CalibrationRules):
+    format: Literal["declared_subject_state_at_delivery_v1"]
+    scenario_sha256: Sha256Digest
+    outcomes: BoundedArray[StagedOutcome]
+
+    @model_validator(mode="after")
+    def _validate_labels(self) -> Self:
+        if len({o.event_id for o in self.outcomes}) != len(self.outcomes):
+            raise ValueError("An event occurrence can have only one declared outcome")
+        states: dict[tuple[str, int], tuple[bool, int]] = {}
+        for o in self.outcomes:
+            state = (o.compromised, o.release_tick)
+            if (
+                o.release_tick < o.forecast_tick
+                or states.setdefault((o.subject_id, o.forecast_tick), state) != state
+            ):
+                raise ValueError(
+                    "Tied subject labels must agree and cannot be released before the forecast"
+                )
+        return self
+
+    def bind(self, scenario: ScenarioConfig, source_sha256: str) -> None:
+        if source_sha256 != self.scenario_sha256 or scenario.observation_sources is not None:
+            raise ValueError("Calibration requires its enrolled single-sensor scenario")
+        occurrence = {
+            e.id: (e.identity_id, e.tick + scenario.telemetry.delay_ticks) for e in scenario.events
+        }
+        if any(
+            occurrence.get(o.event_id) != (o.subject_id, o.forecast_tick) for o in self.outcomes
+        ):
+            raise ValueError(
+                "Calibration label differs from its event, subject or scheduled delivery"
+            )
+
+
 class MissionWeightChange(StrictFrozenModel):
     mission_id: StableId
     weight: Probability
@@ -590,12 +656,13 @@ class MissionModelStudy(StrictFrozenModel):
                 raise ValueError("Mission model variant references an unknown dependency")
             for change in variant.changed_weights:
                 if change.mission_id not in weights or change.weight == weights[change.mission_id]:
-                    raise ValueError(
-                        "Model variant requires a changed weight on a known mission"
-                    )
+                    raise ValueError("Model variant requires a changed weight on a known mission")
 
 
 class MetricConfig(DiagnosticRecord):
+    calibration_study: CalibrationStudy | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda v: v is None
+    )
     mission_model_study: MissionModelStudy | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda v: v is None
     )
@@ -639,6 +706,13 @@ class MetricConfig(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
+        if ("calibration_study" in self.model_fields_set) != (
+            self.raw_event_format == "episode_calibration_v1"
+        ) or (
+            "calibration_study" in self.model_fields_set
+            and not isinstance(self.calibration_study, CalibrationStudy)
+        ):
+            raise ValueError("Calibration enrollment requires its typed study and native format")
         if "mission_model_study" in self.model_fields_set:
             if (
                 not isinstance(self.mission_model_study, MissionModelStudy)

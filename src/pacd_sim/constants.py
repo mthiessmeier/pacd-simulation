@@ -27,9 +27,11 @@ ACCOUNTING_METRIC_FILE: Final = "diagnostic_episode_accounting.yaml"
 EXECUTION_METRIC_FILE: Final = "diagnostic_execution_outcomes.yaml"
 CONTROL_METRIC_FILE: Final = "diagnostic_control_responses.yaml"
 BURDEN_METRIC_FILE: Final = "diagnostic_episode_burden.yaml"
+CALIBRATION_METRIC_FILE: Final = "diagnostic_episode_calibration.yaml"
 MODEL_ERROR_METRIC_FILE: Final = "diagnostic_mission_model_error.yaml"
 PROCESS_METRIC_FILE: Final = "diagnostic_process_burden.yaml"
 MISSION_METRIC_FILE: Final = "diagnostic_episode_mission.yaml"
+CALIBRATION_FIELD_BYTES: Final = 32768
 PROCESS_FIELD_BYTES: Final = 4096
 MISSION_FIELD_BYTES: Final = 32768
 REGISTRY_METRIC_FILE: Final = "diagnostic_embedded_registries.yaml"
@@ -46,6 +48,7 @@ type RawEventFormat = Literal[
     "episode_burden_v1",
     "episode_mission_v1",
     "episode_process_v1",
+    "episode_calibration_v1",
 ]
 DEFINITION_EVENT_FORMATS: Final = (
     "definition_ids_v1",
@@ -56,6 +59,7 @@ DEFINITION_EVENT_FORMATS: Final = (
     "episode_burden_v1",
     "episode_mission_v1",
     "episode_process_v1",
+    "episode_calibration_v1",
 )
 METRIC_EVENT_FORMATS: Final = MappingProxyType(
     {
@@ -76,6 +80,7 @@ METRIC_EVENT_FORMATS: Final = MappingProxyType(
         MISSION_METRIC_FILE: "episode_mission_v1",
         MODEL_ERROR_METRIC_FILE: "episode_mission_v1",
         PROCESS_METRIC_FILE: "episode_process_v1",
+        CALIBRATION_METRIC_FILE: "episode_calibration_v1",
     }
 )
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"

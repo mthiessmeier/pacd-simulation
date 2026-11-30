@@ -19,6 +19,7 @@ from pacd_sim.audit.writer import (
     ACCOUNTING_EVENT_SCHEMA,
     ATTRIBUTED_EVENT_SCHEMA,
     BURDEN_EVENT_SCHEMA,
+    CALIBRATION_EVENT_SCHEMA,
     CONTROL_EVENT_SCHEMA,
     DEFINITION_EVENT_SCHEMA,
     EPISODE_EVENT_SCHEMA,
@@ -32,11 +33,13 @@ from pacd_sim.audit.writer import (
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import (
+    CALIBRATION_FIELD_BYTES,
     EVIDENCE_LABEL,
     MISSION_FIELD_BYTES,
     PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
 )
+from pacd_sim.metrics.calibration import CalibrationEpisode
 from pacd_sim.metrics.control_responses import (
     CONTROL_GROUPS,
     native_control_fields,
@@ -189,6 +192,21 @@ class ProcessEpisodeRecord(ControlCounts):
         return self
 
 
+class CalibrationEpisodeRecord(PolicyEpisodeRecord):
+    summary_format: Literal["episode_calibration_v1"]
+    calibration_json: str
+
+    @model_validator(mode="after")
+    def _validate_calibration(self) -> Self:
+        field = self.calibration_json
+        if (
+            len(field.encode("utf-8")) > CALIBRATION_FIELD_BYTES
+            or canonical_json(CalibrationEpisode.model_validate_json(field)) != field
+        ):
+            raise ValueError("Invalid or noncanonical calibration record")
+        return self
+
+
 class MissionEpisodeRecord(PolicyEpisodeRecord):
     summary_format: Literal["episode_mission_v1"]
     mission_measurements_json: str
@@ -207,6 +225,8 @@ class MissionEpisodeRecord(PolicyEpisodeRecord):
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
     if row.get("summary_format") == "episode_process_v1":
         return ProcessEpisodeRecord.model_validate(row)
+    if row.get("summary_format") == "episode_calibration_v1":
+        return CalibrationEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_mission_v1":
         return MissionEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_burden_v1":
@@ -327,6 +347,12 @@ PROCESS_SUMMARY_SCHEMA: Final[pa.Schema] = BURDEN_SUMMARY_SCHEMA.with_metadata(
 )
 
 
+CALIBRATION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [*ACCOUNTING_SUMMARY_SCHEMA, pa.field("calibration_json", pa.string(), nullable=False)],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_calibration_v1"},
+)
+
+
 MISSION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
     [
         *ACCOUNTING_SUMMARY_SCHEMA,
@@ -348,9 +374,13 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     burden = process or table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
     controls = burden or table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
     execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
+    calibration = table.schema.equals(CALIBRATION_EVENT_SCHEMA, check_metadata=True)
     mission = table.schema.equals(MISSION_EVENT_SCHEMA, check_metadata=True)
     accounting = (
-        mission or execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
+        calibration
+        or mission
+        or execution
+        or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
     )
     native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
     identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
@@ -500,6 +530,17 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 review_expired_count=observed.review_dispositions.get("expired", 0),
                 pending_at_horizon_count=len(observed.pending_requests_at_horizon),
             )
+        if calibration:
+            from pacd_sim.reproducibility.evidence_validation import (
+                calibration_measurements_from_raw,
+            )
+
+            summary.update(
+                summary_format="episode_calibration_v1",
+                calibration_json=canonical_json(
+                    calibration_measurements_from_raw(rows, table.schema)
+                ),
+            )
         if mission:
             # The verifier also ingests summaries. Import the pure replay after initialization.
             from pacd_sim.reproducibility.evidence_validation import mission_measurements_from_raw
@@ -570,7 +611,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, ProcessEpisodeRecord):
+    if isinstance(episode, CalibrationEpisodeRecord):
+        CalibrationEpisodeRecord.model_validate(episode)
+        schema = CALIBRATION_SUMMARY_SCHEMA
+    elif isinstance(episode, ProcessEpisodeRecord):
         ProcessEpisodeRecord.model_validate(episode)
         schema = PROCESS_SUMMARY_SCHEMA
     elif isinstance(episode, MissionEpisodeRecord):
