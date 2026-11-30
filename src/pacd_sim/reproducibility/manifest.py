@@ -287,6 +287,13 @@ _SUMMARY_INTEGER_FIELDS = frozenset(
         "verified_execution_count",
         "benign_negative_control_count",
         "prohibited_execution_count",
+        "initial_approved_count",
+        "initial_escalated_count",
+        "initial_prohibited_count",
+        "review_approved_count",
+        "review_denied_count",
+        "review_expired_count",
+        "pending_at_horizon_count",
     }
 )
 
@@ -575,6 +582,23 @@ def read_episode_csv(
         raise ValueError("Malformed episode summary CSV") from error
 
 
+def occurrence_episode_id(run_id: str) -> str:
+    """The current invocation produces exactly one episode."""
+    return canonical_sha256({"format": "pacd-run-episode-v1", "run_id": run_id, "episode_index": 0})
+
+
+def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
+    fields = dict(row)
+    fields.pop("summary_semantic_hash", None)
+    if fields.get("summary_format") == "episode_accounting_v1":
+        run_id = fields.pop("run_id", None)
+        if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
+            run_id
+        ):
+            raise ValueError("Episode occurrence does not identify its original run")
+    return fields
+
+
 def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) -> str:
     """Check a versioned row's self-digest and return the normalized summary identity."""
     if isinstance(summary, (Path, str)):
@@ -582,13 +606,15 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
         rows: list[Mapping[str, object]] = list(_records_from_path(path))
     else:
         rows = list(summary)
-    if any(row.get("summary_format") == "episode_identity_v1" for row in rows):
+    if any(
+        row.get("summary_format") in ("episode_identity_v1", "episode_accounting_v1")
+        for row in rows
+    ):
         if len(rows) != 1:
             raise ValueError("The identified summary requires exactly one episode")
-        row = dict(rows[0])
-        declared = row.pop("summary_semantic_hash", None)
-        digest = canonical_sha256([row])
-        if declared != digest:
+        row = rows[0]
+        digest = canonical_sha256([native_summary_preimage(row)])
+        if row.get("summary_semantic_hash") != digest:
             raise ValueError("The retained summary semantic hash differs from its row")
         return digest
     return semantic_records_hash(rows, sort_fields=())

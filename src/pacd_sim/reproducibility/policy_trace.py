@@ -59,17 +59,22 @@ class PolicyTrace(StrictFrozenModel):
     facts: tuple[PolicyFact, ...]
 
 
-def verified_policy_trace(
-    rows: Sequence[Mapping[str, object]],
-    run_id: str,
-    configuration_sha256: str,
-    policy_definition: Mapping[str, object],
-    policy: SafetyPolicy,
-) -> PolicyTrace:
-    """Read only replay-checked rows. A delayed review belongs to its admitted request digest."""
+class PolicyObservations(StrictFrozenModel):
+    """Raw-derived candidate, decision and referral joins shared by both readers."""
+
+    horizon_tick: Signed64Count
+    initial_dispositions: dict[str, int]
+    reviewed_referral_count: Signed64Count
+    review_dispositions: dict[str, int]
+    pending_requests_at_horizon: tuple[Sha256Digest, ...]
+    facts: tuple[PolicyFact, ...]
+
+
+def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservations:
     candidates: dict[tuple[str, str], int] = {}
     admissions: dict[str, tuple[int, str]] = {}
     evaluations: dict[int, DecisionReference] = {}
+    admitted_keys: dict[str, tuple[str, str]] = {}
     pending: dict[str, None] = {}
     initial: Counter[str] = Counter()
     reviews: Counter[str] = Counter()
@@ -99,6 +104,8 @@ def verified_policy_trace(
         }:
             continue
         payload = json.loads(str(row["payload_json"]))
+        if key not in candidates:
+            raise ValueError("Policy fact has no preceding candidate")
         candidate = candidates[key]
         action_id = key[0]
         request = payload.get("request_digest")
@@ -118,19 +125,30 @@ def verified_policy_trace(
                     "state_sha256": payload["state_digest"],
                 }
             )
+            if candidate in evaluations:
+                raise ValueError("Duplicate initial disposition for one candidate occurrence")
             evaluations[candidate] = decision
             initial[outcome] += 1
         elif kind == "simulated_execution":
             stage = "direct_dispatch"
+            if candidate not in evaluations:
+                raise ValueError("Dispatch has no preceding decision")
             decision = evaluations[candidate]
         else:
             if outcome == "pending":
                 admission = payload["binding"]
+                if request in admissions or not isinstance(request, str):
+                    raise ValueError("Pending referrals require a unique request digest")
                 admissions[request] = (candidate, admission["action"]["id"])
+                admitted_keys[request] = key
                 pending[request] = None
             if request is not None:
+                if admitted_keys.get(request) != key:
+                    raise ValueError("Review request differs from its originating candidate")
                 candidate, action_id = admissions[request]
             if outcome in {"approved", "denied", "expired"}:
+                if request not in pending:
+                    raise ValueError("Review resolution has no open referral")
                 pending.pop(request)
             if outcome in {"unauthorized", "executed"}:
                 stage = "reviewed_dispatch"
@@ -171,16 +189,30 @@ def verified_policy_trace(
         )
     if pending:
         reviews["pending_at_horizon"] = len(pending)
-    return PolicyTrace(
-        run_id=run_id,
-        configuration_sha256=configuration_sha256,
-        policy_definition_sha256=canonical_sha256(policy_definition),
-        effective_policy=policy,
-        effective_policy_sha256=canonical_sha256(policy),
+    return PolicyObservations(
         horizon_tick=horizon,
         initial_dispositions=dict(sorted(initial.items())),
         reviewed_referral_count=sum(reviews.values()),
         review_dispositions=dict(sorted(reviews.items())),
         pending_requests_at_horizon=tuple(pending),
         facts=tuple(facts),
+    )
+
+
+def verified_policy_trace(
+    rows: Sequence[Mapping[str, object]],
+    run_id: str,
+    configuration_sha256: str,
+    policy_definition: Mapping[str, object],
+    policy: SafetyPolicy,
+) -> PolicyTrace:
+    """Read only replay-checked rows. A delayed review belongs to its admitted request digest."""
+    observed = policy_observations(rows)
+    return PolicyTrace(
+        run_id=run_id,
+        configuration_sha256=configuration_sha256,
+        policy_definition_sha256=canonical_sha256(policy_definition),
+        effective_policy=policy,
+        effective_policy_sha256=canonical_sha256(policy),
+        **observed.model_dump(),
     )

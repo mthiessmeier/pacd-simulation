@@ -134,6 +134,12 @@ For a native v3 enrollment, select `configs/metrics/diagnostic_comparison_contra
 
 The system-level view reports declared and verified access to synthetic observations and to proposal submission. An absent or invalid observation leaves the slot visible with a null observed contract. The comparison groups verified conditions by all non-baseline configuration, producer code, seed and registry, and lists differing fields across distinct conditions. Hardware parity, other intrinsic system asymmetries and scientific equivalence require separate evidence.
 
+## Episode occurrence and disposition accounting
+
+Select `configs/metrics/diagnostic_episode_accounting.yaml` to retain the original run ID and a distinct episode ID in both flat summary peers. The episode ID derives from the run ID and its single episode index, zero. The semantic digest omits both occurrence fields and its own digest. The physical summary and verified raw-to-summary join bind both IDs, so equal-seed repeats can share metric semantics while carrying distinct episode identities.
+
+The row counts initial governor approvals, escalations and prohibitions separately from simulated review approvals, denials, expirations and requests pending at the horizon. A pending referral contributes to the initial escalation count and the pending review count, once in each stage. The digest `policy_facts_sha256` identifies the ordered facts published by `verify RUN --show-policy-trace`. A fact's candidate sequence, governed action ID and admitted request digest identify the originating decision when an action recurs. Completed-episode counts require a terminal event and successful verification.
+
 ## Linking actual unit validation to a verified run
 
 From the clean producer checkout and its frozen environment, run `uv run --offline --frozen --no-sync python -I docs/work_orders/record_unit_validation.py`. The recorder runs the fixed pytest `tests/unit` suite and emits a record ID and SHA-256. Keep the output and that pin with the review packet. It records each collected case's setup, call and teardown, collection exceptions, pytest exit code, Python version, lock and exact Git revision. It emits a pin only after checking the producer again. A missing call, teardown failure, deselection, skip, expected failure or unexpected pass has its own effect on the assessment. The retained canonical file is `var/validation/<record_id>/unit.json` under the authorized workspace.

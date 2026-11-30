@@ -16,6 +16,7 @@ import pyarrow.parquet as pq
 from pydantic import ConfigDict, model_validator
 
 from pacd_sim.audit.writer import (
+    ACCOUNTING_EVENT_SCHEMA,
     ATTRIBUTED_EVENT_SCHEMA,
     DEFINITION_EVENT_SCHEMA,
     EPISODE_EVENT_SCHEMA,
@@ -27,13 +28,19 @@ from pacd_sim.audit.writer import (
 )
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_sha256
-from pacd_sim.reproducibility.manifest import semantic_events_hash, semantic_summary_hash
+from pacd_sim.reproducibility.manifest import (
+    native_summary_preimage,
+    occurrence_episode_id,
+    semantic_events_hash,
+    semantic_summary_hash,
+)
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_write_path,
     path_has_symlink_or_reparse,
 )
-from pacd_sim.schema import CommitDigest, DiagnosticRecord, Sha256Digest, Signed64Count
+from pacd_sim.reproducibility.policy_trace import policy_observations
+from pacd_sim.schema import CommitDigest, DiagnosticRecord, Sha256Digest, Signed64Count, StableId
 
 
 class MetricRecord(DiagnosticRecord):
@@ -62,11 +69,10 @@ class EpisodeRecord(MetricRecord):
     completion_status: Literal["EVENT_CHAIN_COMPLETED", "INCOMPLETE"]
 
 
-class IdentifiedEpisodeRecord(EpisodeRecord):
+class NativeEpisodeRecord(EpisodeRecord):
     """Self-checking episode row reconstructed exclusively from its versioned raw stream."""
 
     model_config = ConfigDict(revalidate_instances="always")
-    summary_format: Literal["episode_identity_v1"]
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
     code_commit: CommitDigest
@@ -79,7 +85,27 @@ class IdentifiedEpisodeRecord(EpisodeRecord):
         return self
 
 
+class IdentifiedEpisodeRecord(NativeEpisodeRecord):
+    summary_format: Literal["episode_identity_v1"]
+
+
+class AccountingEpisodeRecord(NativeEpisodeRecord):
+    summary_format: Literal["episode_accounting_v1"]
+    run_id: StableId
+    episode_id: Sha256Digest
+    policy_facts_sha256: Sha256Digest
+    initial_approved_count: Signed64Count
+    initial_escalated_count: Signed64Count
+    initial_prohibited_count: Signed64Count
+    review_approved_count: Signed64Count
+    review_denied_count: Signed64Count
+    review_expired_count: Signed64Count
+    pending_at_horizon_count: Signed64Count
+
+
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_accounting_v1":
+        return AccountingEpisodeRecord.model_validate(row)
     if "summary_format" in row:
         return IdentifiedEpisodeRecord.model_validate(row)
     return EpisodeRecord.model_validate(row)
@@ -134,6 +160,23 @@ IDENTIFIED_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+ACCOUNTING_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *IDENTIFIED_SUMMARY_SCHEMA,
+        *(
+            pa.field(k, pa.string(), nullable=False)
+            for k in ("run_id", "episode_id", "policy_facts_sha256")
+        ),
+        *(
+            pa.field(k, pa.int64(), nullable=False)
+            for k in AccountingEpisodeRecord.model_fields
+            if k.endswith("_count") and k not in IDENTIFIED_SUMMARY_SCHEMA.names
+        ),
+    ],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_accounting_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -142,7 +185,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    native_summary = table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
+    accounting = table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
+    native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
     identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
     if not (provenance or attributed or identified) and (
         table.schema.names != EVENT_SCHEMA.names
@@ -274,7 +318,25 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
             code_commit=rows[0]["code_commit"],
             raw_semantic_hash=semantic_events_hash(rows),
         )
-        summary["summary_semantic_hash"] = canonical_sha256([summary])
+        if accounting:
+            if summary["completion_status"] != "EVENT_CHAIN_COMPLETED":
+                raise ValueError("Whole-episode disposition counts require the terminal event")
+            observed = policy_observations(rows)
+            run_id = str(rows[0]["run_id"])
+            summary.update(
+                summary_format="episode_accounting_v1",
+                run_id=run_id,
+                episode_id=occurrence_episode_id(run_id),
+                policy_facts_sha256=canonical_sha256(observed.facts),
+                initial_approved_count=observed.initial_dispositions.get("APPROVE", 0),
+                initial_escalated_count=observed.initial_dispositions.get("ESCALATE", 0),
+                initial_prohibited_count=observed.initial_dispositions.get("PROHIBIT", 0),
+                review_approved_count=observed.review_dispositions.get("approved", 0),
+                review_denied_count=observed.review_dispositions.get("denied", 0),
+                review_expired_count=observed.review_dispositions.get("expired", 0),
+                pending_at_horizon_count=len(observed.pending_requests_at_horizon),
+            )
+        summary["summary_semantic_hash"] = canonical_sha256([native_summary_preimage(summary)])
     return summary
 
 
@@ -305,7 +367,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, IdentifiedEpisodeRecord):
+    if isinstance(episode, AccountingEpisodeRecord):
+        AccountingEpisodeRecord.model_validate(episode)
+        schema = ACCOUNTING_SUMMARY_SCHEMA
+    elif isinstance(episode, IdentifiedEpisodeRecord):
         IdentifiedEpisodeRecord.model_validate(episode)
         schema = IDENTIFIED_SUMMARY_SCHEMA
     table = pa.Table.from_pylist([summary], schema=schema)

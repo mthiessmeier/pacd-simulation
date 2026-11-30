@@ -82,7 +82,11 @@ from pacd_sim.metrics.mission_impact import (
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
-from pacd_sim.metrics.summarize import IDENTIFIED_SUMMARY_SCHEMA, SUMMARY_SCHEMA
+from pacd_sim.metrics.summarize import (
+    ACCOUNTING_SUMMARY_SCHEMA,
+    IDENTIFIED_SUMMARY_SCHEMA,
+    SUMMARY_SCHEMA,
+)
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.metrics.worker_resources import verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -1602,8 +1606,10 @@ def _ingest_bounded_parquet(
     errors: list[str] = []
     raw_path = artifacts["raw/events.parquet"]
     summary_path = artifacts["derived/episode_summary.parquet"]
-    native_summary = (raw_schema.metadata or {}).get(b"raw_event_format") == b"episode_ids_v1"
-    summary_schema = IDENTIFIED_SUMMARY_SCHEMA if native_summary else SUMMARY_SCHEMA
+    summary_schema = {
+        b"episode_ids_v1": IDENTIFIED_SUMMARY_SCHEMA,
+        b"episode_accounting_v1": ACCOUNTING_SUMMARY_SCHEMA,
+    }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
         return _BoundedParquetIngestion(errors=tuple(errors))
@@ -1722,14 +1728,19 @@ def _ingest_bounded_parquet(
                     "completion_status": _MAX_SUMMARY_STRING_BYTES,
                     **(
                         {
-                            "summary_format": 19,
+                            "summary_format": len(summary_schema.metadata[b"summary_format"]),
                             "scenario_id": 64,
                             "condition_id": 64,
                             "code_commit": 40,
                             "raw_semantic_hash": 64,
                             "summary_semantic_hash": 64,
                         }
-                        if native_summary
+                        if summary_schema is not SUMMARY_SCHEMA
+                        else {}
+                    ),
+                    **(
+                        {"run_id": 256, "episode_id": 64, "policy_facts_sha256": 64}
+                        if summary_schema is ACCOUNTING_SUMMARY_SCHEMA
                         else {}
                     ),
                 },
