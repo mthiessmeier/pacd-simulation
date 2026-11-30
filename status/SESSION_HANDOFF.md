@@ -1,5 +1,13 @@
 # Autonomous implementation handoff
 
+## November 30 local development campaign
+
+The owner authorized successive dependency-ready batches, local commits, independent behavior and compatibility review, and remediation through the campaign boundary. Internal checkpoints continue directly to the next eligible work. Start 00:25:55 Eastern on November 30. Deadline 04:25:55 Eastern. Reserve the final hour for integrated validation, review, fixes and saving. Keep formal acceptance and merge with the owner. Apply the standing scientific constraints and maintain `NON_REPORTABLE_DIAGNOSTIC`.
+
+Local branch `codex/campaign-20261130`, worktree `repo/c30`, execution base `e054898c35d71099d4cd77b1160b711c12371eaf`. The prior candidate and both independent reviews were verified against all 141 indexed artifacts. Draft #43 remains separate at `41b9fffb96bfb95128ec853b6cd473d334884f0c`. The local packet `review/campaign-20261130/checkpoint.md` records commit identities, exact-head attestations, validation and next actions.
+
+First batch R-MD-078. Add controlled component attribution to a new opt-in raw format, bind every row to its producer and allowed event family, and independently reconstruct it from the governed configuration and event chain. Reject unknown emitters, a valid emitter claiming another component's event, altered peers and format downgrades. Verify existing raw formats and archived summaries. After this checkpoint, select further work from the live ledger. Subject to the recorded criteria, versioned scenario and defender identity (R-MD-070/071) are natural consumers of the same evidence.
+
 ## Active raw-event provenance batch
 
 Wire commit `117ee66` and integrated implementation `d511e07e8ce37d1a54107da46bd7bcdeab63bcca` cover R-MD-076 and R-MD-079 in the evaluator-selected raw format. The focused wire, CLI, negative replay, registered-plan and pilot regressions passed 50 tests. Both rows remain formally partial pending owner disposition. On resume, resolve `codex/event-provenance` locally, check its worktree and read `review/event-provenance-20261129/checkpoint.md` under the workspace. That packet records the timestamped gate outcomes, exact candidate and separate final reviews in `DELIVERY.md` at successful completion. Before delivery the outstanding steps are the complete frozen gates, public runs, archived replay and both independent exact-head dispositions. After delivery the next action belongs to the owner. Preserve unmerged branches and retained receipts.
