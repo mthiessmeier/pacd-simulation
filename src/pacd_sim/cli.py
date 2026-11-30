@@ -22,6 +22,7 @@ from pacd_sim.evidence.context import evidence_trace
 from pacd_sim.harness.run import ConfigurationError, run_diagnostic
 from pacd_sim.metrics.dispositions import episode_dispositions
 from pacd_sim.metrics.registered import load_register, registered_metrics
+from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.doctor import run_doctor
 from pacd_sim.reproducibility.paths import (
@@ -288,6 +289,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     metrics.add_argument("--workspace-root", type=Path)
     metrics.add_argument(
+        "--terminal-evidence",
+        action="store_true",
+        help="reconcile the observed event chain with parent receipt or bound failure evidence",
+    )
+    metrics.add_argument(
         "--control-responses",
         action="store_true",
         help="trace a benign control reading's submitted response and observed mission effects",
@@ -404,13 +410,12 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
         if (
-            arguments.execution_outcomes
+            (arguments.execution_outcomes or arguments.terminal_evidence)
             and arguments.run_dir is None
             and (arguments.plan is None or arguments.plan_sha256 is None)
         ):
-            raise ValueError(
-                "--execution-outcomes requires a retained run or --plan and --plan-sha256"
-            )
+            flag = "--terminal-evidence" if arguments.terminal_evidence else "--execution-outcomes"
+            raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
         if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--fairness-modes requires --plan and --plan-sha256")
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
@@ -438,6 +443,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     planned=True,
                     include_attempt_safety=arguments.attempt_safety,
                     include_execution_outcomes=arguments.execution_outcomes,
+                    include_terminal_evidence=arguments.terminal_evidence,
                     include_paired_resources=arguments.paired_resources,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
@@ -516,6 +522,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
         include_operational_burden=arguments.command == "metrics" and arguments.operational_burden,
         include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
+        include_terminal_evidence=arguments.command == "metrics" and arguments.terminal_evidence,
         include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
         include_control_responses=arguments.command == "metrics" and arguments.control_responses,
     )
@@ -537,6 +544,16 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
+        if arguments.terminal_evidence and material.attempt_safety is not None:
+            payload["terminal_evidence"] = terminal_evidence(
+                "COMPLETED",
+                "verified_completion",
+                verification.run_dir.name,
+                {
+                    "raw_chain": material.attempt_safety["raw_chain"],
+                    "raw_semantic_sha256": verification.raw_semantic_hash,
+                },
+            )
         if arguments.execution_outcomes and material.attempt_safety is not None:
             execution = material.attempt_safety["execution_outcomes"]
             if not isinstance(execution, dict):

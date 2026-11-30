@@ -482,6 +482,7 @@ def _verify_run_impl(
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
     include_negative_controls: bool = False,
     include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
@@ -1331,8 +1332,9 @@ def _verify_run_impl(
                 execution_scenario=cast(dict[str, object], scenario)
                 if include_execution_outcomes
                 else None,
+                include_terminal_evidence=include_terminal_evidence,
             )
-            if include_attempt_safety or include_execution_outcomes
+            if include_attempt_safety or include_execution_outcomes or include_terminal_evidence
             else None,
             episode=episode_record(expected_summary),
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
@@ -1403,6 +1405,7 @@ def verify_run_with_summary(
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
     include_negative_controls: bool = False,
     include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
@@ -1441,6 +1444,7 @@ def verify_run_with_summary(
             include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
+            include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
             include_control_responses=include_control_responses,
         )

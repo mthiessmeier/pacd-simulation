@@ -27,6 +27,7 @@ from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
 )
+from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
     direct_stat,
@@ -84,6 +85,7 @@ class Outcome:
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
     fixture_scope: FixtureScope | None = None
+    terminal_source: dict[str, object] | None = None
 
 
 def _final_outcome(
@@ -113,6 +115,7 @@ def _final_outcome(
     include_operational_burden: bool,
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
+    include_terminal_evidence: bool,
     include_negative_controls: bool,
     include_control_responses: bool,
 ) -> Outcome:
@@ -142,6 +145,7 @@ def _final_outcome(
             include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
+            include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
             include_control_responses=include_control_responses,
         )
@@ -169,6 +173,12 @@ def _final_outcome(
                 ),
                 coordination_evidence=summary.coordination_evidence,
                 attempt_safety=summary.attempt_safety,
+                terminal_source={
+                    "raw_chain": summary.attempt_safety["raw_chain"],
+                    "raw_semantic_sha256": verified.raw_semantic_hash,
+                }
+                if include_terminal_evidence and summary.attempt_safety is not None
+                else None,
                 negative_controls=summary.negative_controls,
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
@@ -177,9 +187,9 @@ def _final_outcome(
         run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
     )
     safety = None
-    if (include_attempt_safety or include_execution_outcomes) and isinstance(
-        attempt, PlannedAttempt
-    ):
+    if (
+        include_attempt_safety or include_execution_outcomes or include_terminal_evidence
+    ) and isinstance(attempt, PlannedAttempt):
         if failure.status in {"FAILED", "TIMED_OUT"} and (
             failure.manifest_sha256 is not None or failure.raw_prefix is not None
         ):
@@ -191,6 +201,7 @@ def _final_outcome(
                     workspace,
                     repo,
                     include_execution_outcomes=include_execution_outcomes,
+                    include_terminal_evidence=include_terminal_evidence,
                 )
             except FailedAuditUnavailable as error:
                 safety = unresolved_safety(str(error))
@@ -213,7 +224,24 @@ def _final_outcome(
             != failure
         ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
-    return Outcome(failure.status, failure.reason, run.run_id, attempt_safety=safety)
+    terminal_source = None
+    if include_terminal_evidence and failure.status in {"FAILED", "TIMED_OUT"}:
+        evidence = (safety or {}).get("evidence")
+        terminal_source = {
+            "raw_chain": (safety or {}).get("raw_chain"),
+            "raw_semantic_sha256": evidence.get("raw_semantic_sha256")
+            if isinstance(evidence, dict)
+            else None,
+            "failure_status_sha256": failure.status_sha256,
+            "failure_manifest_sha256": failure.manifest_sha256,
+        }
+    return Outcome(
+        failure.status,
+        failure.reason,
+        run.run_id,
+        attempt_safety=safety,
+        terminal_source=terminal_source,
+    )
 
 
 def _observe(
@@ -241,6 +269,7 @@ def _observe(
     include_operational_burden: bool,
     include_attempt_safety: bool,
     include_execution_outcomes: bool,
+    include_terminal_evidence: bool,
     include_negative_controls: bool,
     include_control_responses: bool,
 ) -> Outcome:
@@ -306,6 +335,7 @@ def _observe(
                 include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,
+                include_terminal_evidence=include_terminal_evidence,
                 include_negative_controls=include_negative_controls,
                 include_control_responses=include_control_responses,
             )
@@ -479,6 +509,7 @@ def registered_metrics(
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
@@ -488,6 +519,8 @@ def registered_metrics(
     register: ComparisonPlan | AttemptRegister
     if include_execution_outcomes and (not planned or expected_digest is None):
         raise ValueError("Execution outcomes require a pinned comparison plan")
+    if include_terminal_evidence and (not planned or expected_digest is None):
+        raise ValueError("Registered terminal evidence requires a pinned comparison plan")
     if include_attempt_safety and (not planned or expected_digest is None):
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
@@ -552,6 +585,7 @@ def registered_metrics(
                 include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,
+                include_terminal_evidence=include_terminal_evidence,
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
@@ -610,6 +644,16 @@ def registered_metrics(
                 and outcome.attempt_safety is not None
                 else unresolved_safety(outcome.reason)
             )
+            if isinstance(binding["attempt_safety"], dict):
+                binding["attempt_safety"] = {
+                    k: v
+                    for k, v in binding["attempt_safety"].items()
+                    if k not in {"execution_outcomes", "raw_chain"}
+                }
+        if include_terminal_evidence:
+            binding["terminal_evidence"] = terminal_evidence(
+                outcome.status, outcome.reason, outcome.run_id, outcome.terminal_source
+            )
         if include_execution_outcomes:
             observations = (outcome.attempt_safety or {}).get("execution_outcomes")
             if outcome.status not in {"COMPLETED", "FAILED", "TIMED_OUT"} or observations is None:
@@ -617,10 +661,6 @@ def registered_metrics(
                     str((outcome.attempt_safety or {}).get("reason") or outcome.reason)
                 )
             binding["execution_outcomes"] = observations
-            if include_attempt_safety and isinstance(binding["attempt_safety"], dict):
-                binding["attempt_safety"] = {
-                    k: v for k, v in binding["attempt_safety"].items() if k != "execution_outcomes"
-                }
         rows.append(
             {
                 **attempt.model_dump(exclude={"unit_validation"}),

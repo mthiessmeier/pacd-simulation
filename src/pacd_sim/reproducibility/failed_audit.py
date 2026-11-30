@@ -48,6 +48,7 @@ def reconstruct_failed_audit(
     repo: Path,
     *,
     include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
 ) -> dict[str, object]:
     """Match the plan, failed manifest, original raw peers and full reconstructed event ordering."""
     if terminal.status not in {"TIMED_OUT", "FAILED"}:
@@ -55,7 +56,12 @@ def reconstruct_failed_audit(
     repo = _resolve_repository(workspace, repo)
     if terminal.manifest_sha256 is None:
         return _reconstruct_prefix(
-            run, attempt, terminal, repo, include_execution_outcomes=include_execution_outcomes
+            run,
+            attempt,
+            terminal,
+            repo,
+            include_execution_outcomes=include_execution_outcomes,
+            include_terminal_evidence=include_terminal_evidence,
         )
     files = {
         name: _read_strict_object(run.final / name)
@@ -156,6 +162,7 @@ def reconstruct_failed_audit(
         execution_scenario=cast(dict[str, object], config["scenario"])
         if include_execution_outcomes
         else None,
+        include_terminal_evidence=include_terminal_evidence,
     )
 
 
@@ -300,6 +307,7 @@ def _reconstruct_prefix(
     repo: Path,
     *,
     include_execution_outcomes: bool,
+    include_terminal_evidence: bool,
 ) -> dict[str, object]:
     record = terminal.raw_prefix
     if isinstance(record, UnavailablePrefix):
@@ -381,5 +389,6 @@ def _reconstruct_prefix(
         execution_scenario=cast(dict[str, object], controlled["scenario"])
         if include_execution_outcomes
         else None,
+        include_terminal_evidence=include_terminal_evidence,
         prefix=True,
     )
