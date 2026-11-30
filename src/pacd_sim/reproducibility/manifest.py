@@ -58,6 +58,8 @@ class ArtifactHashes(StrictFrozenModel):
 class RunLimitations(StrictFrozenModel):
     """Versioned categorical limits bound to one completed diagnostic's provenance."""
 
+    model_config = ConfigDict(revalidate_instances="always")
+
     profile: Literal["diagnostic_v1"]
     run_id: StableId
     config_hash: Sha256Digest
@@ -65,6 +67,15 @@ class RunLimitations(StrictFrozenModel):
     verification: Literal["local_cooperative_binding_only"]
     model: Literal["synthetic_identity_state_only", "binary_dependency_availability_only"]
     missingness: Literal["mission_availability_unobserved", "outside_guarded_horizon_unobserved"]
+
+    @model_validator(mode="after")
+    def _require_matching_categories(self) -> Self:
+        guarded = self.fixture == "guarded_dependency"
+        binary_model = self.model == "binary_dependency_availability_only"
+        bounded_horizon = self.missingness == "outside_guarded_horizon_unobserved"
+        if binary_model != guarded or bounded_horizon != guarded:
+            raise ValueError("Run limitation categories must describe the same governed fixture")
+        return self
 
     @classmethod
     def for_run(cls, run_id: str, config_hash: str, *, guarded: bool) -> Self:

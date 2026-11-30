@@ -41,3 +41,18 @@ def test_limitations_bind_the_parent_run_and_config(diagnostic_runs: DiagnosticR
     ):
         with pytest.raises(ValidationError):
             RunManifest.model_validate(wire | {"limitations": invalid})
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+@pytest.mark.parametrize("field", ["fixture", "model", "missingness"])
+def test_limitation_categories_cannot_be_mixed(
+    diagnostic_runs: DiagnosticRuns, guarded: bool, field: str
+) -> None:
+    wire = json.loads(diagnostic_runs.same_seed_a.manifest_path.read_bytes())
+    args = wire["run_id"], wire["config_hash_start"]
+    target = RunLimitations.for_run(*args, guarded=guarded)
+    other = RunLimitations.for_run(*args, guarded=not guarded).model_dump()
+    change = {field: other[field]}
+    for mixed in (target.model_dump() | change, target.model_copy(update=change)):
+        with pytest.raises(ValidationError, match="limitation categories"):
+            RunManifest.model_validate(wire | {"limitations": mixed})
