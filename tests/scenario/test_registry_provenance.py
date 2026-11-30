@@ -9,11 +9,14 @@ from typing import Any
 
 import pytest
 from conftest import IsolatedWorkspace
+from pydantic import ValidationError
+from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
 
-from pacd_sim.constants import DEFAULT_SCENARIO_FILE
+from pacd_sim.constants import DEFAULT_SCENARIO_FILE, REGISTRY_METRIC_FILE
 from pacd_sim.harness.run import load_yaml_config
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import EmbeddedRegistryDigests
+from pacd_sim.reproducibility.manifest import RunManifest
 from pacd_sim.reproducibility.verify import VerificationResult
 
 from .test_approval_burden import Command
@@ -27,6 +30,55 @@ def test_optional_registry_preserves_the_prior_positional_result_constructor() -
     legacy = VerificationResult(*values)
     assert legacy.registry_provenance is None
     assert legacy.to_dict()["sensor_coverage"] == {"original": True}
+
+
+@pytest.mark.reproducibility
+def test_manifest_registry_identity_is_rebuilt_from_each_retained_source(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    legacy = Path(command("diagnostic")["run_dir"])
+    assert "registry_identity" not in json.loads((legacy / "manifest.json").read_bytes())
+    root = Path(
+        command("diagnostic", "--metrics", str(ws.config_root / "metrics" / REGISTRY_METRIC_FILE))[
+            "run_dir"
+        ]
+    )
+    path = root / "manifest.json"
+    original = json.loads(path.read_bytes())
+    record = original["registry_identity"]
+    config = json.loads((root / "canonical_config.json").read_bytes())["scenario"]
+    observed = command("verify", str(root), "--show-registry-provenance")["registry_provenance"]
+    assert record == {
+        **observed["registries"],
+        "profile": "embedded_scenario_v1",
+        "scenario_sha256": canonical_sha256(config),
+        "ordered_events_sha256": canonical_sha256(config["events"]),
+    }
+    model = RunManifest.model_validate(original)
+    with pytest.raises(ValidationError):
+        RunManifest.model_validate(model.model_copy(update={"registry_identity": record}))
+    for field in (
+        "scenario_settings",
+        "topology",
+        "missions",
+        "scripted_adversary_events",
+        "ordered_events_sha256",
+        "scenario_sha256",
+    ):
+        path.write_bytes(
+            canonical_json_bytes(original | {"registry_identity": record | {field: "a" * 64}})
+        )
+        _refresh_integrity_closure(root, ())
+        checked = command("verify", str(root), "--show-registry-provenance", code=1)
+        assert checked["semantic_content_valid"] is False and "registry_provenance" not in checked
+    path.write_bytes(
+        canonical_json_bytes({k: v for k, v in original.items() if k != "registry_identity"})
+    )
+    _refresh_integrity_closure(root, ())
+    assert "registry_provenance" not in command(
+        "verify", str(root), "--show-registry-provenance", code=1
+    )
 
 
 @pytest.mark.reproducibility

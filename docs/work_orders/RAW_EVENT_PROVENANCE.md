@@ -17,19 +17,19 @@ From a clean controlled checkout with the frozen environment, run `uv run --froz
 
 An independent replay can hash the exact bytes of `canonical_config.json`, compare the digest with both event hash fields, compare both raw peers row by row, and check every timestamp against the manifest interval. An in-window timestamp edit survives semantic projection but invalidates the original receipt when the artifacts are rehashed. The candidate reader verifies archived evidence against the corresponding clean original producer checkout. The selected version applies to fresh opted-in runs; source-module attribution remains a separate requirement.
 
-## Experimental charter identity
-
-### Versioned definition IDs in raw evidence
+## Versioned definition IDs in raw evidence
 
 R-MD-070, R-MD-071 and R-MD-075 use `--metrics configs/metrics/diagnostic_definition_events.yaml`. Both raw peers carry the canonical SHA-256 of the exact scenario and baseline definitions as `scenario_id` and `condition_id`, together with the original producer's `code_commit`. Their canonical documents include names and schema versions. On every row carrying an action ID, `policy_version` is the effective governor's version. Other rows carry an empty string. The policy trace separately binds actual decisions to the policy content, action and state. Verification reconstructs these fields from governed inputs and the producer binding, including in retained failed evidence. The selected format is `definition_ids_v1`.
 
+## Experimental charter identity
+
 Select `--metrics configs/metrics/diagnostic_draft_charter.yaml` to include the TR001 charter reference in the manifest and use attributed raw events. The reference identifies the original document, version, draft status and SHA-256 of the source Markdown bytes. The supplied v1.0 handoff stores that document under `repository_snapshot/docs/reference/phase2-original-2026-08-23/PACD_Technical_Report_001_Experimental_Charter_Draft_v0.1.md`. Compare its file digest with `manifest.json` at `experimental_charter.source_sha256`. Ordinary verification checks the retained reference against the governed fixture. The protocol identifier and execution interlock keep their existing roles. This charter permits non-reportable development and calibration.
 
-## Draft calculation identity
-
-### Native episode identities and semantic hashes
+## Native episode identities and semantic hashes
 
 For R-MD-082/094/095/096 select `configs/metrics/diagnostic_episode_identity.yaml`. This separate opt-in writes `episode_ids_v1` raw events and an `episode_identity_v1` flat summary in CSV and Parquet. From the original raw Parquet alone the reducer reconstructs the scenario and condition content IDs, configuration hash, producer commit, raw semantic hash and episode counts. The row's `summary_semantic_hash` is SHA-256 of the canonical JSON array containing that complete typed row with only the self-digest field omitted. Both physical peers store the result. Verification checks the embedded digest, manifest, typed metrics and independent raw regeneration before releasing it. The existing demo regeneration command reproduces the two original physical file hashes. The schema does not add a policy or evidence freeze.
+
+## Draft calculation identity
 
 For R-MD-103 use `--metrics configs/metrics/diagnostic_draft_dictionary.yaml`. The manifest binds the handoff's PACD-SIM-METRICS-001 v0.1 Markdown bytes, draft status, canonical metric-input digest and a versioned calculation fingerprint. The original `metric_definition_hash` continues to hash the metric input. The fingerprint hashes a canonical mapping from package-relative filenames to SHA-256 of their UTF-8 source with normalized newlines. It includes Python source throughout the installed simulator package so a change in a domain helper used by a metric also changes its identity. An implementation-only edit can therefore conservatively separate two instruments even when a particular fixture returns the same number. The checkout, configuration and dependency lock retain their separate identities.
 
@@ -40,3 +40,5 @@ For a planned dictionary run, copy `metric_dictionary_sha256` from the governed 
 ## Embedded registry identities
 
 `pacd-sim verify RUN --show-registry-provenance` binds the original manifest, producer commit, aggregate configuration, scenario and ordered event script to four canonical SHA-256 digests. The topology projection contains the configured identities, sessions, services, assets, credentials, dependency edges and availability model. The mission projection contains the mission declarations and the optional critical-mission roster. The scripted adversary projection contains the original ordered events labelled `simulated_adversary`. All other scenario fields and the remaining events form the settings projection, including evaluator schedules. Omitted keys and explicit empty arrays keep their original wire meaning. The complete ordered-script digest also captures interleaving between the two event groups. The result describes the embedded diagnostic definitions for that verified run.
+
+Select `--metrics configs/metrics/diagnostic_embedded_registries.yaml` to retain the same four component identities directly in the manifest under `registry_identity`. The `embedded_scenario_v1` profile includes the complete scenario digest and the ordered event digest. Verification rebuilds each component from the controlled source before a run can contribute measurements. Separate, independently maintained scientific registries remain a broader protocol decision.

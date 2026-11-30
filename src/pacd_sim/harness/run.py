@@ -60,6 +60,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     PASSIVE_SOURCE_FILES,
+    REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
@@ -117,6 +118,7 @@ from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
 from pacd_sim.reproducibility.attempt_evidence import retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
     build_manifest,
@@ -401,6 +403,10 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("registry_profile" in metrics) != (source.name == REGISTRY_METRIC_FILE):
+        raise ConfigurationError(
+            "Manifest registry identities require the governed metrics fixture"
+        )
     if ("metric_dictionary" in metrics) != (source.name == DICTIONARY_METRIC_FILE):
         raise ConfigurationError("Draft metric dictionary requires its governed metrics fixture")
     if ("experimental_charter" in metrics) != (source.name == CHARTER_METRIC_FILE):
@@ -2444,6 +2450,11 @@ def _run_diagnostic_worker(
             cpu_worker_count=1,
             worker_resources=resources,
             experimental_charter=metric_contract.experimental_charter,
+            registry_identity=(
+                ManifestRegistryIdentity.bind(scenario)
+                if metric_contract.registry_profile
+                else None
+            ),
             metric_dictionary=(
                 MetricDefinitionIdentity.from_config(metric_definition)
                 if metric_contract.metric_dictionary is not None

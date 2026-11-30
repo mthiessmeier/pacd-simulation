@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal, cast
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.schema import NonemptyText, Sha256Digest, Signed64Count, StableId, StrictFrozenModel
@@ -43,6 +43,7 @@ class EpisodeProvenance(StrictFrozenModel):
 
 
 class EmbeddedRegistryDigests(StrictFrozenModel):
+    model_config = ConfigDict(revalidate_instances="always")
     scenario_settings: Sha256Digest
     topology: Sha256Digest
     missions: Sha256Digest
@@ -71,6 +72,23 @@ class EmbeddedRegistryDigests(StrictFrozenModel):
             scripted_adversary_events=canonical_sha256(
                 {"events": [event for event in events if event["kind"] == "simulated_adversary"]}
             ),
+        )
+
+
+class ManifestRegistryIdentity(EmbeddedRegistryDigests):
+    """Manifest-native component IDs and the complete source that establishes their ordering."""
+
+    profile: Literal["embedded_scenario_v1"]
+    scenario_sha256: Sha256Digest
+    ordered_events_sha256: Sha256Digest
+
+    @classmethod
+    def bind(cls, scenario: dict[str, object]) -> "ManifestRegistryIdentity":
+        return cls(
+            **EmbeddedRegistryDigests.from_scenario(scenario).model_dump(),
+            profile="embedded_scenario_v1",
+            scenario_sha256=canonical_sha256(scenario),
+            ordered_events_sha256=canonical_sha256(scenario["events"]),
         )
 
 

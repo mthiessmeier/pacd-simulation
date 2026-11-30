@@ -83,6 +83,7 @@ from pacd_sim.metrics.summarize import IDENTIFIED_SUMMARY_SCHEMA, SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.metrics.worker_resources import verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.guarded_review import (
     ExpectedReviewQueue,
     expected_availability,
@@ -445,6 +446,13 @@ def _validate_document_shapes(
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "registry_profile" in governed_metrics:
+        manifest_keys = manifest_keys | {"registry_identity"}
+        if (
+            manifest.get("registry_identity")
+            != ManifestRegistryIdentity.bind(scenario).model_dump()
+        ):
+            errors.append("Manifest registries do not match their controlled scenario definitions")
     if "metric_dictionary" in governed_metrics:
         manifest_keys = manifest_keys | {"metric_dictionary"}
         expected_definition = MetricDefinitionIdentity.from_config(governed_metrics)

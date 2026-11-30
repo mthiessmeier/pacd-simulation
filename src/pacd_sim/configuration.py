@@ -553,11 +553,14 @@ class MetricConfig(DiagnosticRecord):
     resource_profile: Literal["matched_worker_resources_v1"] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    registry_profile: Literal["embedded_scenario_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     raw_event_format: RawEventFormat | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
 
-    @field_validator("raw_event_format", "resource_profile")
+    @field_validator("raw_event_format", "resource_profile", "registry_profile")
     @classmethod
     def _require_format_when_present(cls, value: str | None) -> str:
         if value is None:
