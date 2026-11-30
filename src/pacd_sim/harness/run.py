@@ -64,6 +64,7 @@ from pacd_sim.constants import (
     METRIC_EVENT_FORMATS,
     MODE_METRIC_FILE,
     PASSIVE_SOURCE_FILES,
+    PROCESS_METRIC_FILE,
     REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
@@ -116,6 +117,7 @@ from pacd_sim.harness.static_review import (
     static_review_candidate,
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
+from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.summarize import summarize_raw_events
 from pacd_sim.metrics.worker_resources import DecisionCPU, WorkerResources
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
@@ -460,7 +462,9 @@ def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str
         raise ConfigurationError(
             "Experimental charter provenance requires its governed metrics fixture"
         )
-    if ("resource_profile" in metrics) != (source.name == RESOURCE_METRIC_FILE):
+    if ("resource_profile" in metrics) != (
+        source.name in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE)
+    ):
         raise ConfigurationError(
             "Worker resource measurement requires its governed metrics fixture"
         )
@@ -920,7 +924,7 @@ def validate_diagnostic_configuration_files(
     scenarios = {scenario_file: scenario}
     ordinary_metrics = (
         _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
-        if metric_file == RESOURCE_METRIC_FILE
+        if metric_file in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE)
         else metric_definition
     )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
@@ -1026,6 +1030,7 @@ class _ProducerRevision:
     sensing: bool
     replay_config_sha256: str | None = None
     expects_fixture_scope: bool = False
+    expects_preterminal_process: bool = False
 
     @classmethod
     def capture(cls, repository: Path, *, sensing: bool) -> _ProducerRevision:
@@ -1044,9 +1049,12 @@ class _ProducerRevision:
         return cls(executing, commit, dirty, sensing)
 
     def recheck(self, repository: Path) -> None:
-        if replace(self, replay_config_sha256=None, expects_fixture_scope=False) != self.capture(
-            repository, sensing=self.sensing
-        ):
+        if replace(
+            self,
+            replay_config_sha256=None,
+            expects_fixture_scope=False,
+            expects_preterminal_process=False,
+        ) != self.capture(repository, sensing=self.sensing):
             raise RuntimeError("Diagnostic producer checkout, revision or dirty state changed")
 
 
@@ -1600,9 +1608,12 @@ class RunResult:
     invocation_id: str
     receipt_path: Path | None = None
     evidence_label: str = EVIDENCE_LABEL
+    preterminal_process_sha256: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         value = asdict(self)
+        if self.preterminal_process_sha256 is None:
+            value.pop("preterminal_process_sha256")
         value["run_dir"] = str(self.run_dir)
         value["manifest_path"] = str(self.manifest_path)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -2409,6 +2420,29 @@ def _run_diagnostic_worker(
                 outcome=item.status,
                 payload=item.audit_payload(),
             )
+        preterminal = None
+        if metric_contract.raw_event_format == "episode_process_v1":
+            if cpu_start is None:
+                raise ValueError("Native process observations require the governed clock")
+            stop_cpu = time.process_time_ns()
+            early_method, early_peak = process_peak(_dedicated_process)
+            previous = audit.events[-1]
+            preterminal = PreterminalProcess.model_validate(
+                {
+                    "run_id": run_id,
+                    "config_sha256": config_hash,
+                    "condition_id": canonical_sha256(baseline_definition),
+                    "preceding_sequence": previous["sequence"],
+                    "preceding_row_sha256": canonical_sha256(previous),
+                    "scope": "dedicated_worker" if _dedicated_process else "shared_test_process",
+                    "os_class": platform.system(),
+                    "start_process_ns": cpu_start if _dedicated_process else None,
+                    "end_process_ns": stop_cpu if _dedicated_process else None,
+                    "episode_cpu_ns": stop_cpu - cpu_start if _dedicated_process else None,
+                    "peak_method": early_method,
+                    "peak_resident_bytes": early_peak,
+                }
+            )
         audit.emit(
             "manifest",
             source_module="harness.run",
@@ -2418,6 +2452,11 @@ def _run_diagnostic_worker(
                 "event_chain_status": "COMPLETED",
                 "manifest_format": "canonical_json",
                 **(
+                    {"process_observation": preterminal.model_dump()}
+                    if preterminal is not None
+                    else {}
+                ),
+                **(
                     {"evaluator_config": canonical_config}
                     if metric_contract.raw_event_format == "episode_mission_v1"
                     else {}
@@ -2425,12 +2464,13 @@ def _run_diagnostic_worker(
                 **(
                     {"evaluator_scenario": scenario}
                     if metric_contract.raw_event_format
-                    in ("episode_controls_v1", "episode_burden_v1")
+                    in ("episode_controls_v1", "episode_burden_v1", "episode_process_v1")
                     else {}
                 ),
                 **(
                     {"evaluator_condition": baseline_definition}
-                    if metric_contract.raw_event_format == "episode_burden_v1"
+                    if metric_contract.raw_event_format
+                    in ("episode_burden_v1", "episode_process_v1")
                     else {}
                 ),
             },
@@ -2532,6 +2572,9 @@ def _run_diagnostic_worker(
             os_class=platform.system(),
             cpu_worker_count=1,
             worker_resources=resources,
+            preterminal_process_sha256=canonical_sha256(preterminal)
+            if preterminal is not None
+            else None,
             experimental_charter=metric_contract.experimental_charter,
             unit_validation_link=(
                 _ownership.planned_attempt.validation_link(_ownership.plan_sha256)
@@ -2583,6 +2626,9 @@ def _run_diagnostic_worker(
             raw_semantic_hash=raw_semantic_hash,
             summary_semantic_hash=summary_semantic_hash,
             manifest_path=manifest_path,
+            preterminal_process_sha256=canonical_sha256(preterminal)
+            if preterminal is not None
+            else None,
             elapsed_seconds=elapsed,
             invocation_id=_ownership.invocation_id,
         )
@@ -2760,6 +2806,14 @@ def _finalize_owned_result(
             )
         ):
             raise RuntimeError("Final manifest seed allocation differs from parent enrollment")
+    process_digest = result.preterminal_process_sha256
+    if producer.expects_preterminal_process != (process_digest is not None) or (
+        ("preterminal_process_sha256" in manifest) != producer.expects_preterminal_process
+        or manifest.get("preterminal_process_sha256") != process_digest
+    ):
+        raise RuntimeError(
+            "Final process observation differs from the independently transported worker result"
+        )
     parent_bindings = {
         "run_id": ownership.run_id,
         "seed": ownership.seed,
@@ -2909,6 +2963,7 @@ def _prepare_invocation(
         "episode_controls_v1",
         "episode_burden_v1",
         "episode_mission_v1",
+        "episode_process_v1",
     }
     if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(
@@ -2923,6 +2978,7 @@ def _prepare_invocation(
                 producer,
                 replay_config_sha256=canonical_sha256(config),
                 expects_fixture_scope="scope_profile" in metrics,
+                expects_preterminal_process=metrics.get("raw_event_format") == "episode_process_v1",
             )
     return selected, producer
 
@@ -3346,6 +3402,11 @@ def run_diagnostic(
             raw_semantic_hash=str(value["raw_semantic_hash"]),
             summary_semantic_hash=str(value["summary_semantic_hash"]),
             manifest_path=Path(str(value["manifest_path"])),
+            preterminal_process_sha256=(
+                str(value["preterminal_process_sha256"])
+                if "preterminal_process_sha256" in value
+                else None
+            ),
             elapsed_seconds=float(value["elapsed_seconds"]),
             invocation_id=str(value["invocation_id"]),
             receipt_path=None,

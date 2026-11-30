@@ -46,11 +46,17 @@ def terminal_marker_observed(rows: Sequence[Mapping[str, object]]) -> bool:
             raise ValueError("Raw event tick is outside the terminal observation interval")
         previous = tick
     fields = {"event_chain_status", "manifest_format"}
-    if last.get("raw_event_format") in ("episode_controls_v1", "episode_burden_v1"):
+    if last.get("raw_event_format") in (
+        "episode_controls_v1",
+        "episode_burden_v1",
+        "episode_process_v1",
+    ):
         fields.add("evaluator_scenario")
     if last.get("raw_event_format") == "episode_mission_v1":
         fields.add("evaluator_config")
-    if last.get("raw_event_format") == "episode_burden_v1":
+    if last.get("raw_event_format") == "episode_process_v1":
+        fields.add("process_observation")
+    if last.get("raw_event_format") in ("episode_burden_v1", "episode_process_v1"):
         fields.add("evaluator_condition")
     text = last["payload_json"]
     if not isinstance(text, str):

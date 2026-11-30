@@ -7,10 +7,11 @@ from typing import Literal, Self, cast
 from pydantic import TypeAdapter, model_validator
 
 from pacd_sim.configuration import BaselineConfig, MatchedReviewConfig, ReviewConfig, ScenarioConfig
+from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
-from pacd_sim.schema import Signed64Count, StrictFrozenModel
+from pacd_sim.schema import Sha256Digest, Signed64Count, StrictFrozenModel
 
 
 def operational_burden(
@@ -102,7 +103,7 @@ def operational_burden(
     }
 
 
-class NativeBurden(StrictFrozenModel):
+class SimulatedBurden(StrictFrozenModel):
     """Observed, raw-regenerable counts and time on the scenario clock."""
 
     submitted_candidates: Signed64Count
@@ -115,9 +116,6 @@ class NativeBurden(StrictFrozenModel):
     resolved_wait_ticks: Signed64Count | None
     observed_vetoes: Signed64Count | None
     clock_unit: Literal["simulation_ticks"] = "simulation_ticks"
-    process_scope: Literal["not_recorded_in_this_raw_format"] = "not_recorded_in_this_raw_format"
-    episode_cpu_ns: None = None
-    peak_resident_bytes: None = None
 
     @model_validator(mode="after")
     def _reconcile_waits(self) -> Self:
@@ -138,6 +136,23 @@ class NativeBurden(StrictFrozenModel):
             or (self.observed_vetoes is not None and self.observed_vetoes > count)
         ):
             raise ValueError("Episode queue counts and waits do not reconcile")
+        return self
+
+
+class NativeBurden(SimulatedBurden):
+    process_scope: Literal["not_recorded_in_this_raw_format"] = "not_recorded_in_this_raw_format"
+    episode_cpu_ns: None = None
+    peak_resident_bytes: None = None
+
+
+class SampledBurden(SimulatedBurden):
+    process_observation: PreterminalProcess
+    process_observation_sha256: Sha256Digest
+
+    @model_validator(mode="after")
+    def _check_observation_digest(self) -> Self:
+        if canonical_sha256(self.process_observation) != self.process_observation_sha256:
+            raise ValueError("Process observation does not match its occurrence digest")
         return self
 
 
@@ -171,20 +186,31 @@ def native_burden_fields(rows: list[dict[str, object]], raw_sha256: str) -> str:
     proposals = cast(Mapping[str, object], report["proposals"])
     observed_queue = cast(Mapping[str, object], report["simulated_review"])
     requests = observed_queue["requests"]
-    return canonical_json(
-        NativeBurden.model_validate(
-            {
-                "submitted_candidates": proposals["submitted_candidate_count"],
-                "diagnostic_probes": proposals["diagnostic_probe_count"],
-                "specialist_offers": proposals["specialist_offer_count"],
-                "admitted_requests": observed_queue["request_count"],
-                "pending_at_horizon": sum(r["outcome"] == "pending_at_horizon" for r in requests)
-                if isinstance(requests, list)
-                else None,
-                "observed_request_ticks": observed_queue["observed_request_ticks"],
-                "resolved_wait_count": observed_queue["resolved_wait_denominator"],
-                "resolved_wait_ticks": observed_queue["resolved_wait_sum_ticks"],
-                "observed_vetoes": observed_queue["override_count"],
-            }
+    fields: dict[str, object] = {
+        "submitted_candidates": proposals["submitted_candidate_count"],
+        "diagnostic_probes": proposals["diagnostic_probe_count"],
+        "specialist_offers": proposals["specialist_offer_count"],
+        "admitted_requests": observed_queue["request_count"],
+        "pending_at_horizon": sum(r["outcome"] == "pending_at_horizon" for r in requests)
+        if isinstance(requests, list)
+        else None,
+        "observed_request_ticks": observed_queue["observed_request_ticks"],
+        "resolved_wait_count": observed_queue["resolved_wait_denominator"],
+        "resolved_wait_ticks": observed_queue["resolved_wait_sum_ticks"],
+        "observed_vetoes": observed_queue["override_count"],
+    }
+    if rows[-1]["raw_event_format"] == "episode_process_v1":
+        if not isinstance(condition, MatchedReviewConfig) or scenario.guarded_review is None:
+            raise ValueError("Process measurements require a matched review configuration")
+        sample = PreterminalProcess.from_wire(terminal.get("process_observation"))
+        sample.verify_prefix(rows[:-1])
+        return canonical_json(
+            SampledBurden.model_validate(
+                fields
+                | {
+                    "process_observation": sample,
+                    "process_observation_sha256": canonical_sha256(sample),
+                }
+            )
         )
-    )
+    return canonical_json(NativeBurden.model_validate(fields))

@@ -255,7 +255,9 @@ def native_control_fields(rows: list[dict[str, object]]) -> dict[str, object]:
         raise ValueError("Benign control inventory requires one final raw manifest event")
     terminal = json.loads(str(rows[-1]["payload_json"]))
     expected_keys = {"event_chain_status", "manifest_format", "evaluator_scenario"}
-    if rows[-1]["raw_event_format"] == "episode_burden_v1":
+    if rows[-1]["raw_event_format"] == "episode_process_v1":
+        expected_keys.add("process_observation")
+    if rows[-1]["raw_event_format"] in ("episode_burden_v1", "episode_process_v1"):
         expected_keys.add("evaluator_condition")
     if (
         rows[-1]["outcome"] != "artifact_generation_started"

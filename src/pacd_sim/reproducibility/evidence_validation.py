@@ -39,6 +39,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     MISSION_FIELD_BYTES,
+    PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -83,6 +84,7 @@ from pacd_sim.metrics.mission_impact import (
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.native_mission import NativeMission, native_mission
+from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
@@ -91,10 +93,11 @@ from pacd_sim.metrics.summarize import (
     EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
     MISSION_SUMMARY_SCHEMA,
+    PROCESS_SUMMARY_SCHEMA,
     SUMMARY_SCHEMA,
 )
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
-from pacd_sim.metrics.worker_resources import verified_worker_resources
+from pacd_sim.metrics.worker_resources import WorkerResources, verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.guarded_review import (
@@ -526,6 +529,8 @@ def _validate_document_shapes(
         expected_definition = MetricDefinitionIdentity.from_config(governed_metrics)
         if manifest.get("metric_dictionary") != expected_definition.model_dump(mode="json"):
             errors.append("Metric dictionary or calculation rules differ from verified inputs")
+    if governed_metrics.get("raw_event_format") == "episode_process_v1":
+        manifest_keys = manifest_keys | {"preterminal_process_sha256"}
     if "resource_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"worker_resources"}
     if "experimental_charter" in governed_metrics:
@@ -1332,7 +1337,7 @@ def _expected_event_rows(
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
                     "raw_event_format"
                 )
-                in ("episode_controls_v1", "episode_burden_v1")
+                in ("episode_controls_v1", "episode_burden_v1", "episode_process_v1")
                 else {}
             ),
             **(
@@ -1340,7 +1345,7 @@ def _expected_event_rows(
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
                     "raw_event_format"
                 )
-                == "episode_burden_v1"
+                in ("episode_burden_v1", "episode_process_v1")
                 else {}
             ),
         },
@@ -1669,6 +1674,7 @@ def _ingest_bounded_parquet(
         b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
         b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
         b"episode_mission_v1": MISSION_SUMMARY_SCHEMA,
+        b"episode_process_v1": PROCESS_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
@@ -1807,6 +1813,7 @@ def _ingest_bounded_parquet(
                             CONTROL_SUMMARY_SCHEMA,
                             BURDEN_SUMMARY_SCHEMA,
                             MISSION_SUMMARY_SCHEMA,
+                            PROCESS_SUMMARY_SCHEMA,
                         )
                         else {}
                     ),
@@ -1815,12 +1822,18 @@ def _ingest_bounded_parquet(
                             "benign_inventory_sha256": 64,
                             **{n: 291 for n in summary_schema.names if n.endswith("_indices")},
                         }
-                        if summary_schema in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA)
+                        if summary_schema
+                        in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA, PROCESS_SUMMARY_SCHEMA)
                         else {}
                     ),
                     **(
                         {"mission_measurements_json": MISSION_FIELD_BYTES}
                         if summary_schema is MISSION_SUMMARY_SCHEMA
+                        else {}
+                    ),
+                    **(
+                        {"operational_burden_json": PROCESS_FIELD_BYTES}
+                        if summary_schema is PROCESS_SUMMARY_SCHEMA
                         else {}
                     ),
                     **(
@@ -2069,7 +2082,17 @@ def _validate_raw_row_semantics(
                     errors.append(
                         f"Raw row {index} does not match reconstructed {key}: {event_type}"
                     )
-            if payload_text.encode("utf-8") != canonical_json_bytes(expected["payload"]):
+            expected_payload = expected["payload"]
+            if event_type == "manifest" and row.get("raw_event_format") == "episode_process_v1":
+                sample = PreterminalProcess.from_wire(payload.get("process_observation"))
+                sample.verify_prefix(parquet_rows[: index - 1])
+                # Process clock and kernel readings are original worker observations.
+                # The model replays scientific fields. The manifest separately binds the sample.
+                expected_payload = {
+                    **cast(dict[str, object], expected_payload),
+                    "process_observation": sample.model_dump(),
+                }
+            if payload_text.encode("utf-8") != canonical_json_bytes(expected_payload):
                 errors.append(
                     f"Raw row {index} payload does not match reconstructed event semantics"
                 )
@@ -2301,6 +2324,21 @@ def validate_retained_evidence(
                 config_hash=canonical_sha256(expected_config),
                 condition=str(baseline["name"]),
                 os_class=str(manifest["os_class"]),
+            )
+        if metric_definition.get("raw_event_format") == "episode_process_v1":
+            terminal = strict_json_loads(
+                str(raw_rows[-1]["payload_json"]), source="preterminal sample"
+            )
+            if not isinstance(terminal, dict):
+                raise ValueError("Missing raw process observation")
+            early = PreterminalProcess.from_wire(terminal.get("process_observation"))
+            if canonical_sha256(early) != manifest.get("preterminal_process_sha256"):
+                raise ValueError(
+                    "Raw process observation differs from the separately retained worker digest"
+                )
+            early.verify_later_sample(
+                WorkerResources.model_validate(manifest.get("worker_resources")),
+                str(manifest["os_class"]),
             )
         if len(documents) == len(document_names):
             _validate_raw_events(

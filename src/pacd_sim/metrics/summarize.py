@@ -25,12 +25,18 @@ from pacd_sim.audit.writer import (
     EVENT_SCHEMA,
     EXECUTION_EVENT_SCHEMA,
     MISSION_EVENT_SCHEMA,
+    PROCESS_EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     AttributedAuditEvent,
     DefinitionAuditEvent,
     ProvenanceAuditEvent,
 )
-from pacd_sim.constants import EVIDENCE_LABEL, MISSION_FIELD_BYTES, SCHEMA_VERSION
+from pacd_sim.constants import (
+    EVIDENCE_LABEL,
+    MISSION_FIELD_BYTES,
+    PROCESS_FIELD_BYTES,
+    SCHEMA_VERSION,
+)
 from pacd_sim.metrics.control_responses import (
     CONTROL_GROUPS,
     native_control_fields,
@@ -38,7 +44,7 @@ from pacd_sim.metrics.control_responses import (
 )
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.metrics.native_mission import NativeMission
-from pacd_sim.metrics.operational_burden import NativeBurden, native_burden_fields
+from pacd_sim.metrics.operational_burden import NativeBurden, SampledBurden, native_burden_fields
 from pacd_sim.metrics.terminal import terminal_marker_observed
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
@@ -168,6 +174,21 @@ class BurdenEpisodeRecord(ControlCounts):
         return self
 
 
+class ProcessEpisodeRecord(ControlCounts):
+    summary_format: Literal["episode_process_v1"]
+    operational_burden_json: str
+
+    @model_validator(mode="after")
+    def _validate_process(self) -> Self:
+        encoded = self.operational_burden_json
+        if (
+            len(encoded.encode("utf-8")) > PROCESS_FIELD_BYTES
+            or canonical_json(SampledBurden.model_validate_json(encoded)) != encoded
+        ):
+            raise ValueError("Invalid or noncanonical sampled operational burden")
+        return self
+
+
 class MissionEpisodeRecord(PolicyEpisodeRecord):
     summary_format: Literal["episode_mission_v1"]
     mission_measurements_json: str
@@ -184,6 +205,8 @@ class MissionEpisodeRecord(PolicyEpisodeRecord):
 
 
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_process_v1":
+        return ProcessEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_mission_v1":
         return MissionEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_burden_v1":
@@ -299,6 +322,11 @@ BURDEN_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+PROCESS_SUMMARY_SCHEMA: Final[pa.Schema] = BURDEN_SUMMARY_SCHEMA.with_metadata(
+    {**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_process_v1"}
+)
+
+
 MISSION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
     [
         *ACCOUNTING_SUMMARY_SCHEMA,
@@ -316,7 +344,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    burden = table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
+    process = table.schema.equals(PROCESS_EVENT_SCHEMA, check_metadata=True)
+    burden = process or table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
     controls = burden or table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
     execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
     mission = table.schema.equals(MISSION_EVENT_SCHEMA, check_metadata=True)
@@ -505,7 +534,7 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
             summary.update(native_control_fields(rows), summary_format="episode_controls_v1")
         if burden:
             summary.update(
-                summary_format="episode_burden_v1",
+                summary_format="episode_process_v1" if process else "episode_burden_v1",
                 operational_burden_json=native_burden_fields(
                     rows, str(summary["raw_semantic_hash"])
                 ),
@@ -541,7 +570,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, MissionEpisodeRecord):
+    if isinstance(episode, ProcessEpisodeRecord):
+        ProcessEpisodeRecord.model_validate(episode)
+        schema = PROCESS_SUMMARY_SCHEMA
+    elif isinstance(episode, MissionEpisodeRecord):
         MissionEpisodeRecord.model_validate(episode)
         schema = MISSION_SUMMARY_SCHEMA
     elif isinstance(episode, BurdenEpisodeRecord):
