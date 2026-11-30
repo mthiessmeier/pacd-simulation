@@ -26,6 +26,7 @@ class EpisodeDispositions(TypedDict):
     guarded_review: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
     negative_controls: NotRequired[dict[str, object]]
+    execution_outcomes: NotRequired[dict[str, object]]
 
 
 def fraction(numerator: int, denominator: int, unit: str) -> Fraction:

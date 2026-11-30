@@ -205,6 +205,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="reconstruct safety observations for all attempts in a pinned comparison plan",
     )
+    metrics.add_argument(
+        "--execution-outcomes",
+        action="store_true",
+        help="show dispatch, verification and rollback evidence for a run or pinned plan",
+    )
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
         "--profile-decay",
@@ -415,6 +420,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     arguments.plan_sha256,
                     planned=True,
                     include_attempt_safety=arguments.attempt_safety,
+                    include_execution_outcomes=arguments.execution_outcomes,
                     include_paired_resources=arguments.paired_resources,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
@@ -488,6 +494,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_critical_outage=arguments.command == "metrics" and arguments.critical_outage,
         include_review_routing=arguments.command == "metrics" and arguments.review_routing,
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
+        include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
         include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
     )
     payload = verification.to_dict()
@@ -506,6 +513,11 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
+        if arguments.execution_outcomes and material.attempt_safety is not None:
+            execution = material.attempt_safety["execution_outcomes"]
+            if not isinstance(execution, dict):
+                raise ValueError("Verified execution outcome record is unavailable")
+            metrics["execution_outcomes"] = execution
         payload["metrics_sha256"] = canonical_sha256(metrics)
     elif arguments.command == "defender-trace":
         payload["defender_trace"] = _defender_trace(material.observations)

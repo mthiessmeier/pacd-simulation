@@ -476,6 +476,7 @@ def _verify_run_impl(
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Implement complete verification behind the public defensive boundary."""
@@ -1298,8 +1299,11 @@ def _verify_run_impl(
                     "raw_semantic_sha256": raw_hash,
                     "raw_row_count": len(raw_rows),
                 },
+                execution_scenario=cast(dict[str, object], scenario)
+                if include_execution_outcomes
+                else None,
             )
-            if include_attempt_safety
+            if include_attempt_safety or include_execution_outcomes
             else None,
             episode=episode_record(expected_summary),
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
@@ -1368,6 +1372,7 @@ def verify_run_with_summary(
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Release the summary and requested sensor fields only after full local verification."""
@@ -1403,6 +1408,7 @@ def verify_run_with_summary(
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
             include_attempt_safety=include_attempt_safety,
+            include_execution_outcomes=include_execution_outcomes,
             include_negative_controls=include_negative_controls,
         )
     except RecursionError as error:

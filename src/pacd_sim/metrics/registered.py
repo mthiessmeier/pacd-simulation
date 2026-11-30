@@ -21,6 +21,7 @@ from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
+from pacd_sim.metrics.execution_outcomes import unresolved_execution_outcomes
 from pacd_sim.metrics.fairness_modes import fairness_modes, mode_binding
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
@@ -110,6 +111,7 @@ def _final_outcome(
     include_review_routing: bool,
     include_approval_burden: bool,
     include_attempt_safety: bool,
+    include_execution_outcomes: bool,
     include_negative_controls: bool,
 ) -> Outcome:
     if receipt:
@@ -136,6 +138,7 @@ def _final_outcome(
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
             include_attempt_safety=include_attempt_safety,
+            include_execution_outcomes=include_execution_outcomes,
             include_negative_controls=include_negative_controls,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
@@ -168,12 +171,21 @@ def _final_outcome(
         run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
     )
     safety = None
-    if include_attempt_safety and isinstance(attempt, PlannedAttempt):
+    if (include_attempt_safety or include_execution_outcomes) and isinstance(
+        attempt, PlannedAttempt
+    ):
         if failure.status in {"FAILED", "TIMED_OUT"} and (
             failure.manifest_sha256 is not None or failure.raw_prefix is not None
         ):
             try:
-                safety = reconstruct_failed_audit(run, attempt, failure, workspace, repo)
+                safety = reconstruct_failed_audit(
+                    run,
+                    attempt,
+                    failure,
+                    workspace,
+                    repo,
+                    include_execution_outcomes=include_execution_outcomes,
+                )
             except FailedAuditUnavailable as error:
                 safety = unresolved_safety(str(error))
             except (
@@ -221,6 +233,7 @@ def _observe(
     include_review_routing: bool,
     include_approval_burden: bool,
     include_attempt_safety: bool,
+    include_execution_outcomes: bool,
     include_negative_controls: bool,
 ) -> Outcome:
     key = attempt.invocation_id
@@ -283,6 +296,7 @@ def _observe(
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
                 include_attempt_safety=include_attempt_safety,
+                include_execution_outcomes=include_execution_outcomes,
                 include_negative_controls=include_negative_controls,
             )
         elif receipt or final:
@@ -453,12 +467,15 @@ def registered_metrics(
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
+    if include_execution_outcomes and (not planned or expected_digest is None):
+        raise ValueError("Execution outcomes require a pinned comparison plan")
     if include_attempt_safety and (not planned or expected_digest is None):
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
@@ -518,6 +535,7 @@ def registered_metrics(
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
                 include_attempt_safety=include_attempt_safety,
+                include_execution_outcomes=include_execution_outcomes,
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
@@ -576,6 +594,17 @@ def registered_metrics(
                 and outcome.attempt_safety is not None
                 else unresolved_safety(outcome.reason)
             )
+        if include_execution_outcomes:
+            observations = (outcome.attempt_safety or {}).get("execution_outcomes")
+            if outcome.status not in {"COMPLETED", "FAILED", "TIMED_OUT"} or observations is None:
+                observations = unresolved_execution_outcomes(
+                    str((outcome.attempt_safety or {}).get("reason") or outcome.reason)
+                )
+            binding["execution_outcomes"] = observations
+            if include_attempt_safety and isinstance(binding["attempt_safety"], dict):
+                binding["attempt_safety"] = {
+                    k: v for k, v in binding["attempt_safety"].items() if k != "execution_outcomes"
+                }
         rows.append(
             {
                 **attempt.model_dump(exclude={"unit_validation"}),

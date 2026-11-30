@@ -39,14 +39,22 @@ class FailedAuditUnavailable(ValueError):
 
 
 def reconstruct_failed_audit(
-    run: OwnedRun, attempt: PlannedAttempt, terminal: TerminalEvidence, workspace: Path, repo: Path
+    run: OwnedRun,
+    attempt: PlannedAttempt,
+    terminal: TerminalEvidence,
+    workspace: Path,
+    repo: Path,
+    *,
+    include_execution_outcomes: bool = False,
 ) -> dict[str, object]:
     """Match the plan, failed manifest, original raw peers and full reconstructed event ordering."""
     if terminal.status not in {"TIMED_OUT", "FAILED"}:
         raise FailedAuditUnavailable("no_terminal_failure")
     repo = _resolve_repository(workspace, repo)
     if terminal.manifest_sha256 is None:
-        return _reconstruct_prefix(run, attempt, terminal, repo)
+        return _reconstruct_prefix(
+            run, attempt, terminal, repo, include_execution_outcomes=include_execution_outcomes
+        )
     files = {
         name: _read_strict_object(run.final / name)
         for name in ("manifest.json", "canonical_config.json", "seed_registry.json", "status.json")
@@ -143,6 +151,9 @@ def reconstruct_failed_audit(
             "raw_semantic_sha256": manifest["raw_semantic_hash"],
             "raw_row_count": len(rows),
         },
+        execution_scenario=cast(dict[str, object], config["scenario"])
+        if include_execution_outcomes
+        else None,
     )
 
 
@@ -229,7 +240,12 @@ def _reconstruct_raw(
 
 
 def _reconstruct_prefix(
-    run: OwnedRun, attempt: PlannedAttempt, terminal: TerminalEvidence, repo: Path
+    run: OwnedRun,
+    attempt: PlannedAttempt,
+    terminal: TerminalEvidence,
+    repo: Path,
+    *,
+    include_execution_outcomes: bool,
 ) -> dict[str, object]:
     record = terminal.raw_prefix
     if isinstance(record, UnavailablePrefix):
@@ -286,5 +302,8 @@ def _reconstruct_prefix(
             "raw_semantic_sha256": raw_hash,
             "raw_row_count": len(rows),
         },
+        execution_scenario=cast(dict[str, object], controlled["scenario"])
+        if include_execution_outcomes
+        else None,
         prefix=True,
     )
