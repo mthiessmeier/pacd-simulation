@@ -153,6 +153,7 @@ def test_optional_fields_preserve_scenario_wire_hash_and_schema() -> None:
         "dependencies",
         "availability_model",
         "service_schedule",
+        "credential_schedule",
         "observation_sources",
         "guarded_review",
         "sensing_operator",
@@ -166,6 +167,13 @@ def test_optional_fields_preserve_scenario_wire_hash_and_schema() -> None:
     ):
         assert set(original) | optional_fields == set(schema["properties"])
         assert optional_fields.isdisjoint(schema["required"])
+        schedule_ref = schema["properties"]["credential_schedule"]["$ref"]
+        schedule = schema["$defs"][schedule_ref.rsplit("/", 1)[1]]
+        assert (schedule["type"], schedule["minItems"], schedule["maxItems"]) == ("array", 1, 100)
+        change_ref = schedule["items"]["$ref"]
+        change = schema["$defs"][change_ref.rsplit("/", 1)[1]]
+        assert set(change["required"]) == {"id", "tick", "credential_id", "active"}
+        assert change["properties"]["active"]["type"] == "boolean"
         for field, flag, reference in (
             ("assets", "available", "kind"),
             ("credentials", "active", "identity_id"),
