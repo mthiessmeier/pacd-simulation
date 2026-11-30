@@ -238,6 +238,8 @@ The [POL-005 work order](work_orders/PASSIVE_PROFILE_RELIABILITY_v1.0.md) compar
 
 The [POL-006 work order](work_orders/PAIRED_PROFILE_DECAY_v1.0.md) compares two prospectively pinned probes on the same session and pairs the change with verified variation and its attributed costs.
 
+The [POL-007 work order](work_orders/PAIRED_COORDINATION_OUTCOMES_v1.0.md) binds matched review attempts before launch and reports signed differences in forwarding volume and unavailable mission ticks, with separate observed denominators.
+
 Start dependencies: WP00. Workstreams: SC-17, SC-18, SC-01. Sources: WO 6.5, TM layer 11 and 7, EC 10–11, MD 1–12.
 
 Verified disposition metrics, registered completion accounting and raw-to-derived regeneration are accepted. Forty-seven broader metric definitions remain individually tracked. The [CAL-006 sensing attribution work order](work_orders/SENSING_FRESHNESS_ATTRIBUTION_v1.0.md) measures the age of the original supporting evidence at candidate and execution time for the two WP08 conditions. The broader CAL-006 definition and failed-episode safety accounting remain open.
