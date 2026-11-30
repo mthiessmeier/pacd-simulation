@@ -10,6 +10,7 @@
     "seed_class": "development",
     "allocation_stream": "debug_v1",
     "generator_binding": "shared_numeric_seed_v1",
-    "prior_exposure": "public_development_registry"
+    "prior_exposure": "public_development_registry",
+    "exposure_registry_sha256": "b0fcdad5ae664958afddb79f950d4a812d7dc066a218bee3245444e83d57c312"
   }
 }

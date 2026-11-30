@@ -128,3 +128,17 @@ def test_seed_registry_cannot_relabel_exposure_or_allocate_unregistered_values(
         debug.write_bytes(canonical_json_bytes(forged))
         command("diagnostic", "--seeds", str(debug), code=2)
     assert not (ws.root / "var/invocations").exists()
+
+    # A new clean producer can change every local registry together. That cannot create a
+    # historical exposure claim for a seed absent from the original published register.
+    debug.write_bytes(canonical_json_bytes(data))
+    for source in sorted(folder.glob("*.json")):
+        value = json.loads(source.read_bytes())
+        value["seeds"].append(730151937511)
+        source.write_bytes(canonical_json_bytes(value))
+    for source in ("diagnostic_debug_seeds.json", "diagnostic_calibration_seeds.json"):
+        denied = command(
+            "diagnostic", "--seeds", str(folder / source), "--seed", "730151937511", code=2
+        )
+        assert "original published seed registry" in denied["reason"]
+    assert not (ws.root / "var/invocations").exists()

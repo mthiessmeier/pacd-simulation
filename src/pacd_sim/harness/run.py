@@ -419,6 +419,8 @@ def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]
         base = _load_json_config(
             _assert_controlled_config(repository / "configs/seeds" / DEFAULT_SEED_FILE, repository)
         )
+        if canonical_sha256(base) != stream.exposure_registry_sha256:
+            raise ConfigurationError("Public exposure requires the original published seed registry")
         if stream.seed_class != DEVELOPMENT_SEED_FILES[source.name] or registry.get(
             "seeds"
         ) != base.get("seeds"):

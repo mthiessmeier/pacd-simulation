@@ -71,6 +71,7 @@ class DevelopmentSeedStream(StrictFrozenModel):
     allocation_stream: Literal["debug_v1", "calibration_v1"]
     generator_binding: Literal["shared_numeric_seed_v1"]
     prior_exposure: Literal["public_development_registry"]
+    exposure_registry_sha256: Literal["b0fcdad5ae664958afddb79f950d4a812d7dc066a218bee3245444e83d57c312"]
 
     @model_validator(mode="after")
     def _bind_class(self) -> Self:
