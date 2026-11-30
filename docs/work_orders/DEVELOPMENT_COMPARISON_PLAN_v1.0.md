@@ -93,6 +93,10 @@ The verifier compares the manifest with the clean checkout used to read the evid
 
 ### Measurement and acceptance
 
+To retain interrupted raw events before manifest creation, put `"failure_audit": "raw_prefix_v1"` in a v3 plan before computing its pin. Launch the original diagnostic and read `metrics --plan PLAN --plan-sha256 PIN --attempt-safety` as above. At interruption the parent records the plan, ownership, inputs and both physical raw peer digests in the terminal status, or records why the evidence is unavailable. A retry binds that status digest.
+
+A valid prefix yields `reconstructed_raw_prefix`. Inspect `events` for sequence and row hashes, `prefix_counts` for the observed segment and `known_event_lower_bound` for attributable events across slots. Whole-episode endpoint counts remain null for a prefix. The reader checks physical JSONL and Parquet, decodes their agreement, reconstructs the emitted portion and checks its time bounds. For a late failure the retained producer checksum index also binds the original completed writer output before the parent amended the failed manifest. A missing or contradictory record withholds observations. These checks support local cooperating processes. Unexpected divergent behavior and sector-specific catastrophic consequences still require independent evidence and applicable definitions.
+
 The same receipt/content verifier supplies the observed inputs from its validated snapshot. The report exposes expected and observed identities, observed marker digest, row disposition and, where available, the retained evidence disposition. Mismatched plans, unplanned invocations and changed inputs withhold counts. Zero verified completions yields null observed counts. The completion denominator is every declared slot, including reserved but unused retries. The escalation denominator is candidate actions from eligible verified completions. Missing actions or safety outcomes from a failed episode remain unknown. WP12 owns separate failed-episode attribution and tail accounting.
 
 | Challenge | Required observation |
