@@ -15,6 +15,7 @@ from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
+from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, PrefixRecord
 from pacd_sim.reproducibility.receipts import (
     read_ownership_marker,
     read_stable_bytes,
@@ -37,6 +38,7 @@ class OwnedRun:
     final: Path
     staging: Path
     identity: tuple[int, int]
+    started_at: str
 
 
 def owned_run(attempt: RegisteredAttempt, workspace: Path, marker: dict[str, object]) -> OwnedRun:
@@ -68,7 +70,7 @@ def owned_run(attempt: RegisteredAttempt, workspace: Path, marker: dict[str, obj
     device, inode = marker["staging_device"], marker["staging_inode"]
     if type(device) is not int or type(inode) is not int:
         raise ValueError("Invalid owned directory identity")
-    return OwnedRun(run_id, final, staging, (device, inode))
+    return OwnedRun(run_id, final, staging, (device, inode), started)
 
 
 def directory_present(path: Path, identity: tuple[int, int]) -> bool:
@@ -94,9 +96,12 @@ class TerminalEvidence:
     reason: str
     status_sha256: str | None = None
     manifest_sha256: str | None = None
+    raw_prefix: PrefixRecord | None = None
 
 
-def unreceipted_terminal(run: OwnedRun, attempt: RegisteredAttempt) -> TerminalEvidence:
+def unreceipted_terminal(
+    run: OwnedRun, attempt: RegisteredAttempt, *, prefix_binding: tuple[str, str] | None = None
+) -> TerminalEvidence:
     status_path = run.final / "status.json"
     manifest_path = run.final / "manifest.json"
     if direct_stat(status_path) is None:
@@ -114,8 +119,24 @@ def unreceipted_terminal(run: OwnedRun, attempt: RegisteredAttempt) -> TerminalE
         "completion_status": "FAILED",
     }
     error = status.get("error_type")
+    prefix = None
+    extra = {"error_type"}
+    if prefix_binding is not None:
+        extra.add("raw_prefix")
+        try:
+            prefix = PREFIX_RECORD.validate_python(status.get("raw_prefix"))
+        except ValueError:
+            return TerminalEvidence("INVALID", "invalid_failure_prefix")
+        if (
+            canonical_json_bytes(prefix) != canonical_json_bytes(status.get("raw_prefix"))
+            or (prefix.plan_sha256, prefix.ownership_sha256) != prefix_binding
+            or prefix.run_id != run.run_id
+            or prefix.invocation_id != attempt.invocation_id
+            or datetime.fromisoformat(prefix.captured_at) < datetime.fromisoformat(run.started_at)
+        ):
+            return TerminalEvidence("INVALID", "invalid_failure_prefix")
     if (
-        status.keys() != expected.keys() | {"error_type"}
+        status.keys() != expected.keys() | extra
         or status["reportable"] is not False
         or type(status["seed"]) is not int
         or any(status[k] != v for k, v in expected.items())
@@ -138,7 +159,7 @@ def unreceipted_terminal(run: OwnedRun, attempt: RegisteredAttempt) -> TerminalE
     kind: Literal["TIMED_OUT", "FAILED"] = (
         "TIMED_OUT" if error == "DiagnosticTimeoutError" else "FAILED"
     )
-    return TerminalEvidence(kind, error, canonical_sha256(status), manifest_hash)
+    return TerminalEvidence(kind, error, canonical_sha256(status), manifest_hash, prefix)
 
 
 def retry_parent_evidence(
@@ -169,7 +190,8 @@ def retry_parent_evidence(
             or not directory_present(run.final, run.identity)
         ):
             raise ValueError("Retry requires a retained failed or timed-out parent")
-        failure = unreceipted_terminal(run, parent)
+        prefix_binding = (plan_sha256, marker_hash) if plan.failure_audit else None
+        failure = unreceipted_terminal(run, parent, prefix_binding=prefix_binding)
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
         if (
@@ -177,7 +199,7 @@ def retry_parent_evidence(
             or direct_stat(receipt) is not None
             or directory_present(run.staging, run.identity)
             or not directory_present(run.final, run.identity)
-            or unreceipted_terminal(run, parent) != failure
+            or unreceipted_terminal(run, parent, prefix_binding=prefix_binding) != failure
         ):
             raise ValueError("Retry parent evidence changed during observation")
         proof = {

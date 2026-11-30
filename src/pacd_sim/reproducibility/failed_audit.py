@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -9,7 +10,7 @@ from pacd_sim.audit.writer import event_schema
 from pacd_sim.comparison import ComparisonInputs, PlannedAttempt
 from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.reproducibility.attempt_evidence import OwnedRun, TerminalEvidence
-from pacd_sim.reproducibility.canonical import canonical_json_bytes
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import (
     _MAX_RAW_ARTIFACT_BYTES,
     _MAX_RAW_LINE_BYTES,
@@ -20,6 +21,7 @@ from pacd_sim.reproducibility.evidence_validation import (
     _preflight_parquet_file,
     _read_strict_object,
     _resolve_repository,
+    _StableParquetIdentity,
     _validate_document_shapes,
     _validate_materialized_table,
     _validate_raw_row_semantics,
@@ -27,6 +29,8 @@ from pacd_sim.reproducibility.evidence_validation import (
 )
 from pacd_sim.reproducibility.manifest import semantic_events_hash
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
+from pacd_sim.reproducibility.raw_prefix import CapturedPrefix, UnavailablePrefix
+from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 
 
 class FailedAuditUnavailable(ValueError):
@@ -37,9 +41,11 @@ def reconstruct_failed_audit(
     run: OwnedRun, attempt: PlannedAttempt, terminal: TerminalEvidence, workspace: Path, repo: Path
 ) -> dict[str, object]:
     """Match the plan, failed manifest, original raw peers and full reconstructed event ordering."""
-    if terminal.status not in {"TIMED_OUT", "FAILED"} or terminal.manifest_sha256 is None:
-        raise FailedAuditUnavailable("no_failed_manifest")
+    if terminal.status not in {"TIMED_OUT", "FAILED"}:
+        raise FailedAuditUnavailable("no_terminal_failure")
     repo = _resolve_repository(workspace, repo)
+    if terminal.manifest_sha256 is None:
+        return _reconstruct_prefix(run, attempt, terminal, repo)
     files = {
         name: _read_strict_object(run.final / name)
         for name in ("manifest.json", "canonical_config.json", "seed_registry.json", "status.json")
@@ -63,6 +69,9 @@ def reconstruct_failed_audit(
         repo,
         errors,
         failure_type=terminal.reason,
+        failure_prefix=terminal.raw_prefix.model_dump()
+        if terminal.raw_prefix is not None
+        else None,
     )
     if errors or manifest["seed"] != attempt.seed:
         raise FailedAuditUnavailable("failed_manifest_inputs_invalid")
@@ -75,8 +84,58 @@ def reconstruct_failed_audit(
     for name in ("canonical_config.json", "seed_registry.json"):
         if encoded_hashes[name] != files[name][1]:
             raise FailedAuditUnavailable("failed_input_digest_mismatch")
+    if isinstance(terminal.raw_prefix, CapturedPrefix):
+        extra = terminal.raw_prefix
+        if (
+            extra.config_sha256,
+            extra.registry_sha256,
+            extra.jsonl_sha256,
+            extra.parquet_sha256,
+        ) != (
+            files["canonical_config.json"][1],
+            files["seed_registry.json"][1],
+            encoded_hashes["raw/events.jsonl"],
+            encoded_hashes["raw/events.parquet"],
+        ):
+            raise FailedAuditUnavailable("failed_manifest_prefix_conflict")
+    rows, raw_hash = _reconstruct_raw(
+        run,
+        config,
+        attempt.seed,
+        manifest,
+        encoded_hashes,
+        [identity for _, _, identity in files.values()],
+        prefix=False,
+    )
+    if raw_hash != manifest["raw_semantic_hash"]:
+        raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+    return reconstructed_safety(
+        rows,
+        {
+            "scope": "late_failed_manifest_and_reconstructed_raw",
+            "run_id": run.run_id,
+            "failure_status_sha256": terminal.status_sha256,
+            "failure_manifest_sha256": terminal.manifest_sha256,
+            "jsonl_sha256": encoded_hashes["raw/events.jsonl"],
+            "parquet_sha256": encoded_hashes["raw/events.parquet"],
+            "raw_semantic_sha256": manifest["raw_semantic_hash"],
+            "raw_row_count": len(rows),
+        },
+    )
+
+
+def _reconstruct_raw(
+    run: OwnedRun,
+    config: Mapping[str, object],
+    seed: int,
+    identity_fields: Mapping[str, object],
+    encoded_hashes: Mapping[str, str],
+    identities: list[_StableParquetIdentity],
+    *,
+    prefix: bool,
+) -> tuple[tuple[dict[str, object], ...], str]:
+    errors: list[str] = []
     peers = {}
-    identities = [identity for _, _, identity in files.values()]
     for name in ("raw/events.jsonl", "raw/events.parquet"):
         path = run.final / name
         if path_has_symlink_or_reparse(path):
@@ -92,7 +151,12 @@ def reconstruct_failed_audit(
         if hashlib.sha256(data).hexdigest() != encoded_hashes[name]:
             raise FailedAuditUnavailable("failed_raw_digest_mismatch")
         peers[name] = data
-    expected = _expected_event_rows(config, attempt.seed)
+    expected = _expected_event_rows(config, seed)
+    if prefix:
+        count = peers["raw/events.jsonl"].count(b"\n")
+        if not 0 < count <= len(expected):
+            raise FailedAuditUnavailable("failed_prefix_length_invalid")
+        expected = expected[:count]
     definition = cast(dict[str, object], config["metric_definition"])
     schema = event_schema(definition.get("raw_event_format"))
     # Each retained peer is read once through stable, bounded, singly-linked file checks.
@@ -129,21 +193,69 @@ def reconstruct_failed_audit(
             raise FailedAuditUnavailable("failed_raw_peers_disagree")
     if stream.read(1):
         raise FailedAuditUnavailable("failed_raw_peers_disagree")
-    _validate_raw_row_semantics(manifest, config, rows, expected, schema, errors)
-    if errors or semantic_events_hash(rows) != manifest["raw_semantic_hash"]:
+    _validate_raw_row_semantics(identity_fields, config, rows, expected, schema, errors)
+    if errors:
         raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+    raw_hash = semantic_events_hash(rows)
     if any(not _parquet_identity_is_stable(identity) for identity in identities):
         raise FailedAuditUnavailable("terminal_evidence_changed")
+    return rows, raw_hash
+
+
+def _reconstruct_prefix(
+    run: OwnedRun, attempt: PlannedAttempt, terminal: TerminalEvidence, repo: Path
+) -> dict[str, object]:
+    record = terminal.raw_prefix
+    if isinstance(record, UnavailablePrefix):
+        raise FailedAuditUnavailable(record.reason)
+    if not isinstance(record, CapturedPrefix):
+        raise FailedAuditUnavailable("no_bound_failed_raw_audit")
+    conf, conf_hash, conf_identity = _read_strict_object(run.final / "canonical_config.json")
+    registry, registry_hash, registry_identity = _read_strict_object(
+        run.final / "seed_registry.json"
+    )
+    if (conf_hash, registry_hash) != (record.config_sha256, record.registry_sha256):
+        raise FailedAuditUnavailable("failed_input_digest_mismatch")
+    roles = ("scenario", "safety_policy", "baseline_definition", "metric_definition")
+    hashes = {role: canonical_sha256(conf[role]) for role in roles}
+    controlled, seeds, _, allowed = _load_controlled_bundle(repo, {"configuration_hashes": hashes})
+    if (
+        canonical_json_bytes(conf) != canonical_json_bytes(controlled)
+        or canonical_json_bytes(registry) != canonical_json_bytes(seeds)
+        or attempt.seed not in allowed
+        or git_is_dirty(repo)
+        or ComparisonInputs.from_inputs(controlled, seeds, git_commit(repo)) != attempt.expected
+    ):
+        raise FailedAuditUnavailable("failed_plan_inputs_mismatch")
+    identity = {
+        "run_id": run.run_id,
+        "seed": attempt.seed,
+        "started_at": run.started_at,
+        "ended_at": record.captured_at,
+    }
+    hashes = {"raw/events.jsonl": record.jsonl_sha256, "raw/events.parquet": record.parquet_sha256}
+    rows, raw_hash = _reconstruct_raw(
+        run,
+        controlled,
+        attempt.seed,
+        identity,
+        hashes,
+        [conf_identity, registry_identity],
+        prefix=True,
+    )
     return reconstructed_safety(
         rows,
         {
-            "scope": "late_failed_manifest_and_reconstructed_raw",
+            "scope": "parent_retained_reconstructed_raw_prefix",
             "run_id": run.run_id,
             "failure_status_sha256": terminal.status_sha256,
-            "failure_manifest_sha256": terminal.manifest_sha256,
-            "jsonl_sha256": encoded_hashes["raw/events.jsonl"],
-            "parquet_sha256": encoded_hashes["raw/events.parquet"],
-            "raw_semantic_sha256": manifest["raw_semantic_hash"],
+            "ownership_sha256": record.ownership_sha256,
+            "plan_sha256": record.plan_sha256,
+            "captured_at": record.captured_at,
+            "jsonl_sha256": record.jsonl_sha256,
+            "parquet_sha256": record.parquet_sha256,
+            "raw_semantic_sha256": raw_hash,
             "raw_row_count": len(rows),
         },
+        prefix=True,
     )

@@ -130,8 +130,10 @@ from pacd_sim.reproducibility.paths import (
     path_has_symlink_or_reparse,
     resolve_workspace_root,
 )
+from pacd_sim.reproducibility.raw_prefix import capture_raw_prefix
 from pacd_sim.reproducibility.receipts import (
     create_execution_receipt,
+    read_ownership_marker,
     receipt_path_for,
     valid_ownership_shape,
 )
@@ -961,6 +963,7 @@ class _InvocationOwnership:
     plan_sha256: str | None = None
     planned_attempt: PlannedAttempt | None = None
     retry_parent_sha256: str | None = None
+    retain_raw_prefix: bool = False
 
 
 def _validate_invocation_id(invocation_id: str) -> None:
@@ -1177,6 +1180,7 @@ def _create_invocation_ownership(
         plan_sha256=plan_digest,
         planned_attempt=attempt,
         retry_parent_sha256=retry_hash,
+        retain_raw_prefix=plan is not None and plan.failure_audit == "raw_prefix_v1",
     )
 
 
@@ -1389,6 +1393,18 @@ def _retain_failed_run(
     lexical_run_dir = Path(os.path.abspath(run_dir))
     if path_has_symlink_or_reparse(lexical_run_dir):
         raise RuntimeError("Task-created run directory is indirect")
+    prefix = {}
+    if ownership.retain_raw_prefix:
+        if ownership.plan_sha256 is None:
+            raise RuntimeError("Missing predeclared prefix plan")
+        marker_hash = read_ownership_marker(workspace_root, ownership.invocation_id)[1]
+        prefix["raw_prefix"] = capture_raw_prefix(
+            run_dir,
+            run_id=ownership.run_id,
+            invocation_id=ownership.invocation_id,
+            plan_sha256=ownership.plan_sha256,
+            ownership_sha256=marker_hash,
+        ).model_dump()
     _replace_task_created_json(
         run_dir / "status.json",
         {
@@ -1398,6 +1414,7 @@ def _retain_failed_run(
             "reportable": False,
             "seed": ownership.seed,
             "error_type": type(error).__name__,
+            **prefix,
         },
         workspace_root,
     )

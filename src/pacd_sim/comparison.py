@@ -102,10 +102,22 @@ class ComparisonPlan(StrictFrozenModel):
     ]
     evidence_label: Literal["NON_REPORTABLE_DIAGNOSTIC"]
     attempts: BoundedArray[PlannedAttempt]
+    failure_audit: Literal["raw_prefix_v1"] | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("failure_audit", mode="before")
+    @classmethod
+    def _require_declared_audit(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit failure_audit to use the original retention contract")
+        return value
 
     @model_validator(mode="after")
     def _consistent_cells(self) -> Self:
         validate_attempt_ids(self.attempts)
+        if self.failure_audit is not None and self.format != "pacd-development-comparison-plan-v3":
+            raise ValueError("Predeclared failed raw prefix retention requires a v3 plan")
         cells: dict[str, tuple[str, ComparisonInputs, int]] = {}
         prior_cells: dict[str, str] = {}
         for attempt in self.attempts:

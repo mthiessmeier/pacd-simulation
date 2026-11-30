@@ -422,6 +422,7 @@ def _validate_document_shapes(
     errors: list[str],
     *,
     failure_type: str | None = None,
+    failure_prefix: Mapping[str, object] | None = None,
 ) -> None:
     canonical_config = documents["canonical_config.json"]
     seed_registry = documents["seed_registry.json"]
@@ -431,9 +432,10 @@ def _validate_document_shapes(
     sensing = "sensing_operator" in scenario
     _exact_keys(canonical_config, _CANONICAL_CONFIG_KEYS, "canonical_config.json", errors)
     _exact_keys(seed_registry, _SEED_REGISTRY_KEYS, "seed_registry.json", errors)
-    _exact_keys(
-        status, _STATUS_KEYS | ({"error_type"} if failure_type else set()), "status.json", errors
-    )
+    status_keys = _STATUS_KEYS | ({"error_type"} if failure_type else set())
+    if failure_prefix is not None:
+        status_keys = status_keys | {"raw_prefix"}
+    _exact_keys(status, status_keys, "status.json", errors)
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
     if failure_type is not None:
         manifest_keys = manifest_keys | {"failure_type"}
@@ -457,6 +459,7 @@ def _validate_document_shapes(
         "reportable": False,
         "seed": manifest_seed,
         **({"error_type": failure_type} if failure_type is not None else {}),
+        **({"raw_prefix": failure_prefix} if failure_prefix is not None else {}),
     }:
         errors.append(
             f"status.json does not match the exact {terminal.lower()} diagnostic contract"

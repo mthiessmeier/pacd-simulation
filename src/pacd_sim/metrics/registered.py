@@ -78,6 +78,7 @@ def _final_outcome(
     workspace: Path,
     repo: Path,
     *,
+    prefix_binding: tuple[str, str] | None,
     include_switching_frequency: bool,
     include_switching_cost: bool,
     include_action_diversity: bool,
@@ -132,10 +133,12 @@ def _final_outcome(
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
-    failure = unreceipted_terminal(run, attempt)
+    failure = unreceipted_terminal(run, attempt, prefix_binding=prefix_binding)
     safety = None
     if include_attempt_safety and isinstance(attempt, PlannedAttempt):
-        if failure.status in {"FAILED", "TIMED_OUT"} and failure.manifest_sha256 is not None:
+        if failure.status in {"FAILED", "TIMED_OUT"} and (
+            failure.manifest_sha256 is not None or failure.raw_prefix is not None
+        ):
             try:
                 safety = reconstruct_failed_audit(run, attempt, failure, workspace, repo)
             except FailedAuditUnavailable as error:
@@ -152,7 +155,7 @@ def _final_outcome(
                 safety = unresolved_safety("failed_raw_audit_unverified")
         else:
             safety = unresolved_safety("no_bound_failed_raw_audit")
-        if unreceipted_terminal(run, attempt) != failure:
+        if unreceipted_terminal(run, attempt, prefix_binding=prefix_binding) != failure:
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
     return Outcome(failure.status, failure.reason, run.run_id, attempt_safety=safety)
 
@@ -221,6 +224,9 @@ def _observe(
                 receipt,
                 workspace,
                 repo,
+                prefix_binding=(plan_digest, digest)
+                if plan is not None and plan.failure_audit and plan_digest is not None
+                else None,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,
@@ -341,6 +347,7 @@ def _exclusion_stage(outcome: Outcome) -> str | None:
         "completion_verification_failed",
         "completion_without_receipt",
         "invalid_failure_status",
+        "invalid_failure_prefix",
         "conflicting_failure_manifest",
         "manifest_without_status",
     }:
@@ -486,5 +493,9 @@ def registered_metrics(
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
     if include_attempt_safety:
-        report["attempt_safety"] = safety_denominators(rows)
+        report["attempt_safety"] = safety_denominators(
+            rows,
+            include_prefix=isinstance(register, ComparisonPlan)
+            and register.failure_audit is not None,
+        )
     return {**report, "report_sha256": canonical_sha256(report)}
