@@ -155,14 +155,25 @@ def test_parent_checks_completed_worker_registry_before_issuing_receipt(
 
 
 @pytest.mark.negative
-@pytest.mark.parametrize("fault", ["prefix_digest", "late_digest", "late_class", "late_omission"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "prefix_digest",
+        "late_digest",
+        "late_class",
+        "late_omission",
+        "late_config_file",
+        "prefix_config_file",
+        "prefix_config_pin",
+    ],
+)
 def test_failure_registry_contradiction_denies_retry(
     isolated_workspace: IsolatedWorkspace,
     command: Command,
     monkeypatch: pytest.MonkeyPatch,
     fault: str,
 ) -> None:
-    late = fault != "prefix_digest"
+    late = fault.startswith("late")
     ws = isolated_workspace
     doc = example(ws)
     slots = doc["attempts"][:2]
@@ -202,9 +213,17 @@ def test_failure_registry_contradiction_denies_retry(
     assert parent["status"] == "FAILED"
     run = ws.output_root / parent["run_id"]
     target = run / ("manifest.json" if late else "status.json")
+    if fault.endswith("config_file"):
+        target = run / "canonical_config.json"
     original = target.read_bytes()
     data = json.loads(original)
-    if fault == "late_omission":
+    if fault.endswith("config_file"):
+        data["baseline_definition"] = harness.load_yaml_config(
+            ws.config_root / "defenders/static_review.yaml"
+        )
+    elif fault == "prefix_config_pin":
+        data["raw_prefix"]["config_sha256"] = "e" * 64
+    elif fault == "late_omission":
         del data["seed_identity"]
     elif fault == "late_class":
         data["seed_identity"].update(other["stream"])

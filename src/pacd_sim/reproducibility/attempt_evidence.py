@@ -140,7 +140,10 @@ def unreceipted_terminal(
             or (
                 isinstance(attempt, PlannedAttempt)
                 and isinstance(prefix, CapturedPrefix)
-                and prefix.registry_sha256 != attempt.expected.seed_registry_sha256
+                and (
+                    prefix.registry_sha256 != attempt.expected.seed_registry_sha256
+                    or prefix.config_sha256 != attempt.expected.config_sha256
+                )
             )
             or datetime.fromisoformat(prefix.captured_at) < datetime.fromisoformat(run.started_at)
         ):
@@ -155,6 +158,7 @@ def unreceipted_terminal(
     ):
         return TerminalEvidence("INVALID", "invalid_failure_status")
     manifest_hash = None
+    manifest = None
     if direct_stat(manifest_path) is not None:
         manifest_data = retained_object(manifest_path, 4 * 1024**2)
         manifest = RunManifest.model_validate(manifest_data)
@@ -168,6 +172,8 @@ def unreceipted_terminal(
                 isinstance(attempt, PlannedAttempt)
                 and (
                     manifest.seed_registry_hash != attempt.expected.seed_registry_sha256
+                    or manifest.config_hash_start != attempt.expected.config_sha256
+                    or manifest.code_commit != attempt.expected.code_commit
                     or (
                         plan_sha256 is not None
                         and manifest.mode_binding != attempt.native_mode(plan_sha256)
@@ -176,13 +182,22 @@ def unreceipted_terminal(
             )
         ):
             return TerminalEvidence("INVALID", "conflicting_failure_manifest")
-        if isinstance(attempt, PlannedAttempt):
-            registry = retained_object(run.final / "seed_registry.json", 4 * 1024**2)
-            registry_hash = canonical_sha256(registry)
+    if isinstance(attempt, PlannedAttempt):
+        required_inputs = manifest is not None or isinstance(prefix, CapturedPrefix)
+        for filename, pinned in (
+            ("canonical_config.json", attempt.expected.config_sha256),
+            ("seed_registry.json", attempt.expected.seed_registry_sha256),
+        ):
+            path = run.final / filename
+            if not required_inputs and direct_stat(path) is None:
+                continue
+            data = retained_object(path, 4 * 1024**2)
+            if canonical_sha256(data) != pinned:
+                return TerminalEvidence("INVALID", "conflicting_failure_inputs")
             if (
-                registry_hash != attempt.expected.seed_registry_sha256
-                or manifest.seed_identity
-                != RunSeedIdentity.bind(registry, attempt.seed, registry_hash)
+                filename == "seed_registry.json"
+                and manifest is not None
+                and manifest.seed_identity != RunSeedIdentity.bind(data, attempt.seed, pinned)
             ):
                 return TerminalEvidence("INVALID", "conflicting_failure_registry")
     kind: Literal["TIMED_OUT", "FAILED"] = (
