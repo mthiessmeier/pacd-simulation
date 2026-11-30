@@ -151,6 +151,11 @@ def _parser() -> argparse.ArgumentParser:
         help="show per-source coverage, censoring, loss and deliveries for passive sensor fixtures",
     )
     verify.add_argument(
+        "--show-source-conflict",
+        action="store_true",
+        help="compare distinct delivered sensor measurements of the same verified source event",
+    )
+    verify.add_argument(
         "--show-policy-trace",
         action="store_true",
         help="show verified candidate, simulated review and dispatch decisions and their policy",
@@ -357,6 +362,7 @@ def _verify_command(arguments: argparse.Namespace) -> int:
         include_registry_provenance=arguments.show_registry_provenance,
         include_policy_trace=arguments.show_policy_trace,
         include_sensor_coverage=arguments.show_sensor_coverage,
+        include_source_conflict=arguments.show_source_conflict,
     )
     payload = result.to_dict()
     payload["status"] = "VERIFIED" if result.valid else "INVALID"

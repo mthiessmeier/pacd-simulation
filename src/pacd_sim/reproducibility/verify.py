@@ -29,6 +29,7 @@ from pacd_sim.metrics.operational_burden import operational_burden
 from pacd_sim.metrics.resource_pairs import ResourceRuntime
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
+from pacd_sim.metrics.source_conflict import source_conflict
 from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -140,6 +141,7 @@ class VerificationResult:
     episode_provenance: EpisodeProvenance | None = None
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
+    source_conflict: dict[str, object] | None = None
     registry_provenance: RegistryProvenance | None = None
     metric_dictionary: MetricDefinitionIdentity | None = None
     seed_identity: RunSeedIdentity | None = None
@@ -165,6 +167,7 @@ class VerificationResult:
                 "fixture_scope",
                 "policy_trace",
                 "sensor_coverage",
+                "source_conflict",
             }
         }
         value["run_dir"] = str(self.run_dir)
@@ -188,6 +191,8 @@ class VerificationResult:
             value["registry_provenance"] = self.registry_provenance.model_dump()
         if self.policy_trace is not None:
             value["policy_trace"] = self.policy_trace.model_dump(mode="json")
+        if self.valid and self.source_conflict is not None:
+            value["source_conflict"] = self.source_conflict
         if self.sensor_coverage is not None:
             value["sensor_coverage"] = self.sensor_coverage
         if self.event_sequence is not None:
@@ -461,6 +466,7 @@ def _verify_run_impl(
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1115,16 +1121,19 @@ def _verify_run_impl(
                 ),
             )
         if (
-            include_sensor_coverage
+            (include_sensor_coverage or include_source_conflict)
             and isinstance(scenario, Mapping)
             and "observation_sources" in scenario
         ):
-            result = replace(
-                result,
-                sensor_coverage=verified_sensor_coverage(
-                    raw_rows, ScenarioConfig.model_validate(scenario)
-                ),
-            )
+            passive_scenario = ScenarioConfig.model_validate(scenario)
+            if include_sensor_coverage:
+                result = replace(
+                    result, sensor_coverage=verified_sensor_coverage(raw_rows, passive_scenario)
+                )
+            if include_source_conflict:
+                result = replace(
+                    result, source_conflict=source_conflict(raw_rows, passive_scenario)
+                )
         if include_policy_trace:
             definition = cast(dict[str, object], safety_policy)
             result = replace(
@@ -1385,6 +1394,7 @@ def verify_run_with_summary(
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1424,6 +1434,7 @@ def verify_run_with_summary(
             include_registry_provenance=include_registry_provenance,
             include_policy_trace=include_policy_trace,
             include_sensor_coverage=include_sensor_coverage,
+            include_source_conflict=include_source_conflict,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_coordination_evidence=include_coordination_evidence,
@@ -1478,6 +1489,7 @@ def verify_run(
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
 ) -> VerificationResult:
     """Return the public verification report without the optional regeneration material."""
     result, _ = verify_run_with_summary(
@@ -1490,5 +1502,6 @@ def verify_run(
         include_registry_provenance=include_registry_provenance,
         include_policy_trace=include_policy_trace,
         include_sensor_coverage=include_sensor_coverage,
+        include_source_conflict=include_source_conflict,
     )
     return result

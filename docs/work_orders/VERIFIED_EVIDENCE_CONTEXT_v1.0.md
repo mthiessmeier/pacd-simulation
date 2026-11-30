@@ -51,3 +51,11 @@ uv run --frozen --no-sync pacd-sim doctor
 uv run --frozen --no-sync pacd-sim diagnostic --scenario configs/scenarios/diagnostic_sensing_nominal.yaml --baseline configs/defenders/sensing_adaptive.yaml --seed 424242
 uv run --frozen --no-sync pacd-sim evidence-trace RUN_DIR
 ```
+
+## Event-level source conflict
+
+For either verified passive sensor fixture, request `pacd-sim verify RUN_DIR --show-source-conflict`. The evaluator joins each real event/sensor opportunity to its delivered measurement and normalized evidence reference. Each distinct originating sensor gets one vote on that event. A normalization or repeated reference to the same observation adds no second vote. The packet keeps the sensor and observation identifiers, raw sequence, linked reference sequences and opportunity status for inspection.
+
+The CAL-005 developmental rule classifies two distinct origins as materially contrary when one signal is at or below 0.25 and the other is at or above 0.75. It compares only sources observing the same scripted event by the verified horizon. The event rate divides events with at least one contrary pair by events with at least two observed origins. The pair rate divides contrary pairs by distinct observed pairs. Insufficient events, delivery loss, censoring and excluded coverage stay visible. A population with no comparisons yields a null fraction. Intermediate signals stay in the observed population. These cutoffs and the event sampling unit are diagnostic engineering choices. Source independence, arbitrary shared upstream sensors, empirical calibration and approval of the draft definition remain outside this evidence.
+
+The existing sensor-fabric and outage inputs provide nine and zero deliveries respectively at the governed default seed. The source-fabric regression checks 2/3 events and 3/9 pairs. The outage retains all 18 opportunities. A changed physical reading or missing completion receipt withholds the projection. `tests/scenario/test_source_conflict.py` also checks both inclusive threshold endpoints and repeated references.
