@@ -23,7 +23,6 @@ from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordinat
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
-    declared_scripts,
     slot_controls,
 )
 from pacd_sim.reproducibility.attempt_evidence import (
@@ -46,6 +45,7 @@ from pacd_sim.reproducibility.receipts import (
     read_stable_bytes,
     receipt_path_for,
 )
+from pacd_sim.reproducibility.registered_scripts import declared_scripts
 from pacd_sim.reproducibility.verify import verify_run_with_summary
 from pacd_sim.schema import StrictFrozenModel
 
