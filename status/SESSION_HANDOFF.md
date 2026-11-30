@@ -2,6 +2,12 @@
 
 ## November 30 local development campaign
 
+Pinned case accounting `16f5f632ab91ea09e78b24d7ac3c753ec7717d63` passed 11 focused cases and strict typing on 209 files. A five-slot fixture retained one completion, one failure, one timeout, one absent invocation and one misbound invocation. Each kept its declared case, and only the completion supplied a classification. An unavailable script leaves the overall denominator unknown. The local package carries the independent reviewer programs and their exact execution records for the checkpoint.
+
+
+Thirteenth batch R-MD-090/112/114. Bind case-level observations to the pinned comparison register. Keep all enrolled slots, distinguish known-zero scripts from unavailable declarations, and challenge failed, unlaunched, invalid and completed invocations. The reporting extension uses existing admissibility, source selection and original control rules.
+
+
 Per-run control reconstruction `f98b24b566b6bfa8399f951b54195f1935a33d1a` passed the 17 focused cases including the guarded adverse zero-case fixture and previously lost passive readings. Both custody reviewers independently passed `4af34950daa6353f50b5b03fd33e787790e9a049`. The interim branch-coverage run exposed a stale assertion about the set of governed schema properties. `eee17a5bc23d82e9b6faaa15264a095374889d7e` adds exact credential-schedule shape and boundary checks. All 29 dependency-schema checks passed. The original resource reviewers identified the enrollment failure on `b1aed36b`; the corrected capture and paired reader are in independent review.
 
 
