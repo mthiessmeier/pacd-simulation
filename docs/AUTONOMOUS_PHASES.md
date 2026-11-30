@@ -43,4 +43,6 @@ Route the 119 draft rows by subject within these families. The metric families S
 
 ## Parallel worktrees
 
+The repository reconciliation command also checks the routing table against the live outstanding IDs. When a row is formally closed or a new requirement enters scope, update the primary route in the same change. Draft and deferred source rows stay outside this implementation count.
+
 Assign worktrees under the workspace repo directory with separate environments, scratch paths and invocation IDs. C can own environment and lifecycle fixtures while D owns evidence normalization and its tests. P can reconstruct accepted evidence independently in a clean clone. One integrator owns shared configuration registration, CLI wiring, the ledger and the handoff. Serialize edits to those paths and test the combined head. Preserve unrelated worktrees and branches. External actions, destructive changes, unresolved scientific choices and safety-boundary changes require escalation.
