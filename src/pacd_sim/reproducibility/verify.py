@@ -27,6 +27,7 @@ from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.summarize import EpisodeRecord, summary_from_raw_table
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.episode_provenance import EpisodeProvenance
 from pacd_sim.reproducibility.evidence_validation import (
     strict_json_loads,
     validate_retained_evidence,
@@ -120,18 +121,21 @@ class VerificationResult:
     evidence_label: str = EVIDENCE_LABEL
     event_sequence: tuple[EventConfig, ...] | None = None
     limitations: RunLimitations | None = None
+    episode_provenance: EpisodeProvenance | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
         value = {
             field.name: getattr(self, field.name)
             for field in fields(self)
-            if field.name not in {"event_sequence", "limitations"}
+            if field.name not in {"event_sequence", "limitations", "episode_provenance"}
         }
         value["run_dir"] = str(self.run_dir)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
         if self.limitations is not None:
             value["limitations"] = self.limitations.model_dump()
+        if self.episode_provenance is not None:
+            value["episode_provenance"] = self.episode_provenance.model_dump()
         if self.event_sequence is not None:
             events = [
                 event.model_dump(mode="json", include={"id", "tick", "kind", "identity_id"})
@@ -395,6 +399,7 @@ def _verify_run_impl(
     *,
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
+    include_episode_provenance: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -973,6 +978,42 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if include_episode_provenance:
+            # Reuse the same authenticated documents and stable file snapshots as regeneration.
+            # No new file belongs to the receipt and no post-verification read is necessary.
+            definitions = {}
+            for role, key in (("scenario", "scenario"), ("condition", "baseline_definition")):
+                definition = cast(dict[str, object], canonical_config[key])
+                definitions[role] = {
+                    "name": definition["name"],
+                    "schema_version": definition["schema_version"],
+                    "sha256": canonical_sha256(definition),
+                }
+            result = replace(
+                result,
+                episode_provenance=EpisodeProvenance.model_validate(
+                    {
+                        **definitions,
+                        "run_id": root.name,
+                        "seed": expected_summary["seed"],
+                        "configuration_hash": expected_summary["config_hash"],
+                        "code_commit": manifest["code_commit"],
+                        "manifest_sha256": artifact_snapshots["manifest.json"].sha256,
+                        "raw_events": {
+                            "semantic_sha256": raw_hash,
+                            "jsonl_sha256": artifact_snapshots["raw/events.jsonl"].sha256,
+                            "parquet_sha256": artifact_snapshots["raw/events.parquet"].sha256,
+                        },
+                        "episode_summary": {
+                            "semantic_sha256": summary_hash,
+                            "csv_sha256": artifact_snapshots["derived/episode_summary.csv"].sha256,
+                            "parquet_sha256": artifact_snapshots[
+                                "derived/episode_summary.parquet"
+                            ].sha256,
+                        },
+                    }
+                ),
+            )
         if "limitations" in manifest:
             result = replace(
                 result, limitations=RunLimitations.model_validate(manifest["limitations"])
@@ -1103,6 +1144,7 @@ def verify_run_with_summary(
     *,
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
+    include_episode_provenance: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1131,6 +1173,7 @@ def verify_run_with_summary(
             workspace_root=workspace_root,
             repo_root=repo_root,
             include_event_sequence=include_event_sequence,
+            include_episode_provenance=include_episode_provenance,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_coordination_evidence=include_coordination_evidence,
@@ -1174,6 +1217,7 @@ def verify_run(
     *,
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
+    include_episode_provenance: bool = False,
 ) -> VerificationResult:
     """Return the public verification report without the optional regeneration material."""
     result, _ = verify_run_with_summary(
@@ -1181,5 +1225,6 @@ def verify_run(
         workspace_root=workspace_root,
         repo_root=repo_root,
         include_event_sequence=include_event_sequence,
+        include_episode_provenance=include_episode_provenance,
     )
     return result

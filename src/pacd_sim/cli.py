@@ -139,6 +139,11 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("run_dir", type=Path)
     verify.add_argument("--workspace-root", type=Path)
     verify.add_argument(
+        "--show-episode-provenance",
+        action="store_true",
+        help="show verified raw and summary digests, scenario, condition and revision",
+    )
+    verify.add_argument(
         "--show-event-sequence",
         action="store_true",
         help="include the ordered synthetic source events and their digest after verification",
@@ -285,6 +290,7 @@ def _verify_command(arguments: argparse.Namespace) -> int:
         workspace_root=workspace,
         repo_root=repository,
         include_event_sequence=arguments.show_event_sequence,
+        include_episode_provenance=arguments.show_episode_provenance,
     )
     payload = result.to_dict()
     payload["status"] = "VERIFIED" if result.valid else "INVALID"
