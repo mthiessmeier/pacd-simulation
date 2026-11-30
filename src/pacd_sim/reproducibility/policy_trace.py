@@ -88,6 +88,7 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
         raise ValueError("A complete policy account requires one final terminal event")
     candidates: dict[tuple[str, str], int] = {}
     candidate_digests: dict[int, str] = {}
+    candidate_types: dict[int, tuple[str, str]] = {}
     decision_digests: dict[int, str] = {}
     admission_by_candidate: set[int] = set()
     admissions: dict[str, AdmittedReview] = {}
@@ -121,7 +122,9 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
         key = (str(row["action_id"]), str(row["entity_id"]))
         if kind == "candidate_action":
             candidates[key] = sequence
-            candidate_digests[sequence] = json.loads(str(row["payload_json"]))["action_digest"]
+            proposal = json.loads(str(row["payload_json"]))
+            candidate_digests[sequence] = proposal["action_digest"]
+            candidate_types[sequence] = proposal["action_type"], proposal["configuration_version"]
         if kind not in {"safety_decision", "simulated_execution", "guarded_review"}:
             continue
         outcome = str(row["outcome"])
@@ -162,6 +165,7 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 raise ValueError("Duplicate initial disposition for one candidate occurrence")
             if (
                 decision.action_sha256 != candidate_digests[candidate]
+                or payload["action_type"] != candidate_types[candidate][0]
                 or payload["target_id"] != key[1]
             ):
                 raise ValueError("Initial decision contradicts its candidate")
@@ -192,6 +196,9 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 or payload.get("policy_digest") != decision.policy_sha256
                 or payload.get("execution_id") != f"execution-{action_id}"
                 or payload.get("target_id") != key[1]
+                or (payload.get("action_type"), payload.get("action_configuration_version"))
+                != candidate_types[candidate]
+                or row["disposition"] != decision.disposition
                 or payload.get("adapter") != "simulated_only"
                 or payload.get("network_enabled") is not False
                 or outcome != "executed"

@@ -158,11 +158,17 @@ def test_native_episode_accounting(
             ("policy_decision_digest", "f" * 64),
             ("execution_id", "another-execution"),
             ("network_enabled", 0),
+            ("action_type", "different-action-type"),
+            ("action_configuration_version", "unrelated-version"),
+            ("row_disposition", "PROHIBIT"),
         ):
             rows = raw.to_pylist()
             event = next(r for r in rows if r["event_type"] == "simulated_execution")
             changed = json.loads(event["payload_json"])
-            changed[field] = value
+            if field == "row_disposition":
+                event["disposition"] = value
+            else:
+                changed[field] = value
             event["payload_json"] = json.dumps(changed, sort_keys=True, separators=(",", ":"))
             with pytest.raises(ValueError, match="candidate authorization"):
                 summary_from_raw_table(pa.Table.from_pylist(rows, schema=raw.schema))
