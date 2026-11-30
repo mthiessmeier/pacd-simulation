@@ -1,5 +1,13 @@
 # WP01 · Bind development comparison cells to retained invocations
 
+## Running a predeclared debugging retry
+
+For an explicit failure lineage, use `pacd-development-comparison-plan-v3` with the same governed cell inputs as the example below. Give each retry its own attempt and invocation IDs and set its `retry_of` field to the ID of an earlier attempt in the same cell. Omit the field on an original attempt. The same rule supports a chain of retries. Keep the plan and its canonical SHA-256 for both launch and reading.
+
+Launch the original with `pacd-sim diagnostic --plan PLAN --plan-sha256 PIN --invocation-id ORIGINAL`. After a retained failure or timeout, substitute the child's invocation ID to launch the retry. The harness checks the parent's ownership marker, terminal status and optional failure manifest before allocating the child. The child's marker binds their digests. Each run retains its own evidence directory.
+
+`pacd-sim metrics --plan PLAN --plan-sha256 PIN` reports one row per slot, including unlaunched attempts. A failed original and successful retry contribute one completion in two attempts. `retry_parent_evidence` identifies the terminal evidence used at launch. If that evidence changes, the registered reader withholds the child's metrics. `exclusion_stage` identifies where evidence stopped qualifying. A retained worker exception can leave its underlying failure location unknown. These records describe local diagnostic custody and preserve the scientific status of the development plan.
+
 The evaluator needs to know whether an episode belongs to the cell declared before launch. An accepted v1 register binds an attempt label, invocation ID and seed. A verified episode supplies its configuration retrospectively. Two cells can therefore request the same seed and still differ in scenario, condition, revision or intended comparison.
 
 ## Authority and inputs

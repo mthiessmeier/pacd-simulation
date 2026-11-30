@@ -255,15 +255,21 @@ def read_stable_bytes(path: Path, *, max_bytes: int) -> bytes:
 
 
 def valid_ownership_shape(marker: dict[str, object]) -> bool:
-    """Unplanned markers retain the v1 contract; planned markers add exactly one digest."""
+    """Validate the exact unplanned, planned or retry marker shape."""
     if marker.get("ownership_version") == "1.0":
         return marker.keys() == _OWNERSHIP_KEYS
     digest = marker.get("plan_sha256")
+    if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
+        return False
+    planned_keys = _OWNERSHIP_KEYS | {"plan_sha256"}
+    if marker.get("ownership_version") == "1.1":
+        return marker.keys() == planned_keys
+    parent = marker.get("retry_parent_sha256")
     return (
-        marker.get("ownership_version") == "1.1"
-        and marker.keys() == _OWNERSHIP_KEYS | {"plan_sha256"}
-        and isinstance(digest, str)
-        and _SHA256.fullmatch(digest) is not None
+        marker.get("ownership_version") == "1.2"
+        and marker.keys() == planned_keys | {"retry_parent_sha256"}
+        and isinstance(parent, str)
+        and _SHA256.fullmatch(parent) is not None
     )
 
 

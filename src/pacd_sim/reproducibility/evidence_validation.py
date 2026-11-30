@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import os
 import platform
@@ -90,8 +89,9 @@ from pacd_sim.reproducibility.guarded_review import (
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
     sha256_file,
-    validate_retained_json_text_depth,
-    validate_retained_value_depth,
+)
+from pacd_sim.reproducibility.manifest import (
+    strict_json_loads as strict_json_loads,
 )
 from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
@@ -187,41 +187,6 @@ _MANIFEST_ARTIFACTS = frozenset(
         "status.json",
     }
 )
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key is prohibited: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_nonfinite_json(value: str) -> None:
-    raise ValueError(f"JSON NaN or infinity is prohibited: {value}")
-
-
-def strict_json_loads(text: str, *, source: str) -> object:
-    """Decode strict, depth-bounded JSON.
-
-    ``MAX_RETAINED_PAYLOAD_DEPTH`` is the one documented container-depth limit
-    for retained documents, JSONL records, and embedded payloads.
-    """
-
-    validate_retained_json_text_depth(text, source=source)
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_constant=_reject_nonfinite_json,
-        )
-    except json.JSONDecodeError as error:
-        raise ValueError(f"Invalid JSON in {source}: {error}") from error
-    except RecursionError as error:
-        raise ValueError(f"Excessively nested JSON in {source}") from error
-    validate_retained_value_depth(value, source=source)
-    return value
 
 
 class _StrictDocumentError(ValueError):

@@ -65,6 +65,9 @@ class PlannedAttempt(RegisteredAttempt):
     cell_id: PlanId
     comparison_mode: Literal["controlled", "system_level"]
     expected: ComparisonInputs
+    retry_of: PlanId | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
     coordination_pair: CoordinationPairBinding | None = Field(
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -76,6 +79,13 @@ class PlannedAttempt(RegisteredAttempt):
             raise ValueError("Omit coordination_pair on standalone attempts")
         return value
 
+    @field_validator("retry_of", mode="before")
+    @classmethod
+    def _reject_null_parent(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit retry_of on original attempts")
+        return value
+
 
 def validate_attempt_ids(attempts: tuple[RegisteredAttempt, ...]) -> None:
     if len({a.attempt_id for a in attempts}) != len(attempts):
@@ -85,7 +95,11 @@ def validate_attempt_ids(attempts: tuple[RegisteredAttempt, ...]) -> None:
 
 
 class ComparisonPlan(StrictFrozenModel):
-    format: Literal["pacd-development-comparison-plan-v1", "pacd-development-comparison-plan-v2"]
+    format: Literal[
+        "pacd-development-comparison-plan-v1",
+        "pacd-development-comparison-plan-v2",
+        "pacd-development-comparison-plan-v3",
+    ]
     evidence_label: Literal["NON_REPORTABLE_DIAGNOSTIC"]
     attempts: BoundedArray[PlannedAttempt]
 
@@ -93,10 +107,17 @@ class ComparisonPlan(StrictFrozenModel):
     def _consistent_cells(self) -> Self:
         validate_attempt_ids(self.attempts)
         cells: dict[str, tuple[str, ComparisonInputs, int]] = {}
+        prior_cells: dict[str, str] = {}
         for attempt in self.attempts:
             binding = (attempt.comparison_mode, attempt.expected, attempt.seed)
             if cells.setdefault(attempt.cell_id, binding) != binding:
                 raise ValueError("Retries for a cell must preserve mode, inputs and seed")
+            if attempt.retry_of is not None:
+                if self.format != "pacd-development-comparison-plan-v3":
+                    raise ValueError("Explicit retry lineage requires a v3 plan")
+                if prior_cells.get(attempt.retry_of) != attempt.cell_id:
+                    raise ValueError("Retry parent must be an earlier attempt in the same cell")
+            prior_cells[attempt.attempt_id] = attempt.cell_id
         self.coordination_pairs()
         return self
 
@@ -128,7 +149,7 @@ class ComparisonPlan(StrictFrozenModel):
             if role in members:
                 raise ValueError("Duplicate role in coordination pair")
             members[role] = attempt
-        if not groups:
+        if not groups and self.format == "pacd-development-comparison-plan-v2":
             raise ValueError("A v2 plan requires a coordination pair")
         pairs = {}
         for pair_id, members in groups.items():

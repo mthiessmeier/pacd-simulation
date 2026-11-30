@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 import pyarrow.parquet as pq
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -299,6 +299,41 @@ def write_canonical_json(
     with target.open("xb") as handle:
         handle.write(canonical_json_bytes(value))
     return target
+
+
+def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key is prohibited: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_json(value: str) -> None:
+    raise ValueError(f"JSON NaN or infinity is prohibited: {value}")
+
+
+def strict_json_loads(text: str, *, source: str) -> object:
+    """Decode strict, depth-bounded JSON.
+
+    ``MAX_RETAINED_PAYLOAD_DEPTH`` is the one documented container-depth limit
+    for retained documents, JSONL records, and embedded payloads.
+    """
+
+    validate_retained_json_text_depth(text, source=source)
+    try:
+        value = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=_reject_nonfinite_json,
+        )
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON in {source}: {error}") from error
+    except RecursionError as error:
+        raise ValueError(f"Excessively nested JSON in {source}") from error
+    validate_retained_value_depth(value, source=source)
+    return value
 
 
 def _normalize_semantic(value: object, *, key: str | None = None) -> object:

@@ -106,6 +106,7 @@ from pacd_sim.metrics.summarize import summarize_raw_events
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
+from pacd_sim.reproducibility.attempt_evidence import retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
@@ -939,6 +940,7 @@ class _InvocationOwnership:
     marker_mtime_ns: int
     plan_sha256: str | None = None
     planned_attempt: PlannedAttempt | None = None
+    retry_parent_sha256: str | None = None
 
 
 def _validate_invocation_id(invocation_id: str) -> None:
@@ -1022,11 +1024,21 @@ def _create_invocation_ownership(
 
     selected_invocation_id = uuid4().hex if invocation_id is None else invocation_id
     _validate_invocation_id(selected_invocation_id)
+    if plan is not None:
+        # Public Python callers may pass an unvalidated model_copy of a typed plan.
+        plan = ComparisonPlan.model_validate(plan.model_dump())
     attempt = plan.select(invocation_id) if plan is not None else None
     plan_digest = canonical_sha256(plan) if plan is not None else None
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("Diagnostic invocation seed is invalid")
     workspace = resolve_workspace_root(workspace_root)
+    retry_hash = None
+    if plan is not None and attempt is not None and attempt.retry_of is not None and plan_digest:
+        try:
+            proof = retry_parent_evidence(workspace, plan, attempt, plan_digest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Retry parent evidence unavailable: {error}") from error
+        retry_hash = canonical_sha256(proof)
     if invocation_id is not None:
         receipt = receipt_path_for(workspace, selected_invocation_id)
         try:
@@ -1104,6 +1116,8 @@ def _create_invocation_ownership(
     )
     if plan_digest is not None:
         marker.update(ownership_version="1.1", plan_sha256=plan_digest)
+    if retry_hash is not None:
+        marker.update(ownership_version="1.2", retry_parent_sha256=retry_hash)
     if _invocation_control_path(workspace, selected_invocation_id, marker=True) != marker_path:
         raise PathBoundaryError("Invocation marker lexical path changed before creation")
     with marker_path.open("xb") as handle:
@@ -1136,6 +1150,7 @@ def _create_invocation_ownership(
         marker_mtime_ns=marker_stat.st_mtime_ns,
         plan_sha256=plan_digest,
         planned_attempt=attempt,
+        retry_parent_sha256=retry_hash,
     )
 
 
@@ -1287,6 +1302,9 @@ def _validate_invocation_ownership(
     }
     if ownership.plan_sha256 is not None:
         expected_marker_values["plan_sha256"] = ownership.plan_sha256
+    if ownership.retry_parent_sha256 is not None:
+        expected_marker_values["ownership_version"] = "1.2"
+        expected_marker_values["retry_parent_sha256"] = ownership.retry_parent_sha256
     if canonical_json_bytes(marker) != marker_bytes or any(
         marker.get(key) != expected for key, expected in expected_marker_values.items()
     ):

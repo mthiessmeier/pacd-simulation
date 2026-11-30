@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import os
-import re
-import stat
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Self
 
@@ -21,16 +17,22 @@ from pacd_sim.comparison import (
     validate_attempt_ids,
 )
 from pacd_sim.configuration import BoundedArray
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
-from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.attempt_evidence import (
+    OwnedRun,
+    direct_stat,
+    directory_present,
+    owned_run,
+    retry_parent_evidence,
+    unreceipted_terminal,
+)
+from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
-from pacd_sim.reproducibility.manifest import RunManifest
 from pacd_sim.reproducibility.paths import (
     assert_direct_workspace_path,
     assert_exact_control_path,
-    path_has_symlink_or_reparse,
 )
 from pacd_sim.reproducibility.receipts import (
     read_ownership_marker,
@@ -63,72 +65,7 @@ class Outcome:
     observed_plan_sha256: str | None = None
     retained_status: str | None = None
     coordination_evidence: CoordinationEvidence | None = None
-
-
-def _direct_stat(path: Path) -> os.stat_result | None:
-    if path_has_symlink_or_reparse(path):
-        raise ValueError("Indirect evidence path")
-    try:
-        return path.stat(follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-
-
-@dataclass(frozen=True)
-class OwnedRun:
-    run_id: str
-    final: Path
-    staging: Path
-    identity: tuple[int, int]
-
-
-def _owned_run(attempt: RegisteredAttempt, workspace: Path, marker: dict[str, object]) -> OwnedRun:
-    started = marker["created_at"]
-    if not isinstance(started, str):
-        raise ValueError("Invalid ownership timestamp")
-    created = datetime.fromisoformat(started)
-    if created.tzinfo != UTC or created.isoformat() != started:
-        raise ValueError("Noncanonical ownership timestamp")
-    stamp = created.strftime("%Y%m%dT%H%M%S.%fZ")
-    run_id = f"diagnostic-{stamp}-seed-{attempt.seed}-{attempt.invocation_id}"
-    final = workspace / "var/runs" / run_id
-    staging = workspace / "var/tmp" / f"{run_id}.staging"
-    expected = {
-        "invocation_id": attempt.invocation_id,
-        "seed": attempt.seed,
-        "run_id": run_id,
-        "final_run_path": str(final),
-        "staging_path": str(staging),
-        "schema_version": SCHEMA_VERSION,
-        "evidence_label": EVIDENCE_LABEL,
-    }
-    if type(marker["seed"]) is not int or any(marker[k] != v for k, v in expected.items()):
-        raise ValueError("Ownership marker does not bind the registered attempt")
-    for key in ("capability_sha256", "receipt_capability_sha256"):
-        value = marker[key]
-        if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
-            raise ValueError("Invalid ownership digest")
-    device, inode = marker["staging_device"], marker["staging_inode"]
-    if type(device) is not int or type(inode) is not int:
-        raise ValueError("Invalid owned directory identity")
-    return OwnedRun(run_id, final, staging, (device, inode))
-
-
-def _directory_present(path: Path, identity: tuple[int, int]) -> bool:
-    info = _direct_stat(path)
-    if info is None:
-        return False
-    if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != identity:
-        raise ValueError("Owned directory identity mismatch")
-    return True
-
-
-def _retained_object(path: Path, limit: int) -> dict[str, object]:
-    data = read_stable_bytes(path, max_bytes=limit)
-    value = strict_json_loads(data.decode("utf-8"), source=path.name)
-    if not isinstance(value, dict) or canonical_json_bytes(value) != data:
-        raise ValueError("Invalid retained JSON object")
-    return value
+    retry_parent: dict[str, object] | None = None
 
 
 def _final_outcome(
@@ -189,45 +126,8 @@ def _final_outcome(
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
-    status_path = run.final / "status.json"
-    manifest_path = run.final / "manifest.json"
-    if _direct_stat(status_path) is None:
-        if _direct_stat(manifest_path) is not None:
-            return Outcome("INVALID", "manifest_without_status", run.run_id)
-        return Outcome("INCOMPLETE", "no_terminal_status", run.run_id)
-    status = _retained_object(status_path, 65536)
-    if status.get("completion_status") == "COMPLETED":
-        return Outcome("INVALID", "completion_without_receipt", run.run_id)
-    expected = {
-        "evidence_label": EVIDENCE_LABEL,
-        "schema_version": SCHEMA_VERSION,
-        "reportable": False,
-        "seed": attempt.seed,
-        "completion_status": "FAILED",
-    }
-    error = status.get("error_type")
-    if (
-        status.keys() != expected.keys() | {"error_type"}
-        or status["reportable"] is not False
-        or type(status["seed"]) is not int
-        or any(status[k] != v for k, v in expected.items())
-        or not isinstance(error, str)
-        or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", error) is None
-    ):
-        return Outcome("INVALID", "invalid_failure_status", run.run_id)
-    if _direct_stat(manifest_path) is not None:
-        manifest = RunManifest.model_validate(_retained_object(manifest_path, 4 * 1024**2))
-        if (
-            manifest.run_id != run.run_id
-            or manifest.seed != attempt.seed
-            or manifest.completion_status != "FAILED"
-            or manifest.failure_type != error
-        ):
-            return Outcome("INVALID", "conflicting_failure_manifest", run.run_id)
-    kind: Literal["TIMED_OUT", "FAILED"] = (
-        "TIMED_OUT" if error == "DiagnosticTimeoutError" else "FAILED"
-    )
-    return Outcome(kind, error, run.run_id)
+    failure = unreceipted_terminal(run, attempt)
+    return Outcome(failure.status, failure.reason, run.run_id)
 
 
 def _observe(
@@ -236,6 +136,7 @@ def _observe(
     repo: Path,
     plan_digest: str | None,
     *,
+    plan: ComparisonPlan | None = None,
     include_switching_frequency: bool,
     include_switching_cost: bool,
     include_action_diversity: bool,
@@ -261,11 +162,11 @@ def _observe(
         "ownership.json",
     )
     receipt_path = receipt_path_for(workspace, key)
-    receipt = _direct_stat(receipt_path) is not None
-    if _direct_stat(marker_path) is None:
+    receipt = direct_stat(receipt_path) is not None
+    if direct_stat(marker_path) is None:
         if receipt:
             return Outcome("INVALID", "receipt_without_ownership")
-        if _direct_stat(marker_path.parent) is not None:
+        if direct_stat(marker_path.parent) is not None:
             return Outcome("INCOMPLETE", "allocation_without_marker")
         return Outcome("INCOMPLETE", "no_registered_invocation_observed")
 
@@ -276,10 +177,10 @@ def _observe(
         if type(marker_seed) is not int or not 0 <= marker_seed < 2**63:
             raise ValueError("Invalid seed in planned ownership marker")
         observed_attempt = attempt.model_copy(update={"seed": marker_seed})
-    run = _owned_run(observed_attempt, workspace, marker)
+    run = owned_run(observed_attempt, workspace, marker)
     try:
-        final = _directory_present(run.final, run.identity)
-        staging = _directory_present(run.staging, run.identity)
+        final = directory_present(run.final, run.identity)
+        staging = directory_present(run.staging, run.identity)
         if final and not staging:
             outcome = _final_outcome(
                 run,
@@ -310,9 +211,9 @@ def _observe(
             outcome = Outcome("INCOMPLETE", reason, run.run_id)
         if (
             read_ownership_marker(workspace, key)[1] != digest
-            or (_direct_stat(receipt_path) is not None) != receipt
-            or _directory_present(run.final, run.identity) != final
-            or _directory_present(run.staging, run.identity) != staging
+            or (direct_stat(receipt_path) is not None) != receipt
+            or directory_present(run.final, run.identity) != final
+            or directory_present(run.staging, run.identity) != staging
         ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
         if isinstance(attempt, PlannedAttempt):
@@ -328,6 +229,26 @@ def _observe(
                 return replace(
                     outcome, status="INVALID", reason="plan_binding_mismatch", metrics=None
                 )
+            if (
+                plan is not None
+                and plan.format == "pacd-development-comparison-plan-v3"
+                and plan_digest is not None
+            ):
+                try:
+                    parent = retry_parent_evidence(workspace, plan, attempt, plan_digest)
+                except (OSError, ValueError):
+                    return replace(
+                        outcome, status="INVALID", reason="retry_parent_unavailable", metrics=None
+                    )
+                expected_parent = canonical_sha256(parent) if parent is not None else None
+                if marker.get("retry_parent_sha256") != expected_parent:
+                    return replace(
+                        outcome,
+                        status="INVALID",
+                        reason="retry_parent_binding_mismatch",
+                        metrics=None,
+                    )
+                outcome = replace(outcome, retry_parent=parent)
             if observed_attempt.seed != attempt.seed or (
                 outcome.status == "COMPLETED" and outcome.observed != attempt.expected
             ):
@@ -366,6 +287,35 @@ def load_register[T: (AttemptRegister, ComparisonPlan)](
     return register, digest
 
 
+def _exclusion_stage(outcome: Outcome) -> str | None:
+    """Name the observed exclusion stage without inferring where a worker exception arose."""
+    if outcome.status == "COMPLETED":
+        return None
+    if outcome.status in {"FAILED", "TIMED_OUT"}:
+        return "retained_terminal_failure"
+    if outcome.reason in {"no_registered_invocation_observed", "allocation_without_marker"}:
+        return "allocation"
+    if outcome.reason in {
+        "plan_binding_mismatch",
+        "cell_inputs_mismatch",
+        "retry_parent_unavailable",
+        "retry_parent_binding_mismatch",
+        "coordination_inputs_mismatch",
+    }:
+        return "binding"
+    if outcome.reason in {
+        "completion_verification_failed",
+        "completion_without_receipt",
+        "invalid_failure_status",
+        "conflicting_failure_manifest",
+        "manifest_without_status",
+    }:
+        return "terminal_verification"
+    if outcome.reason in {"staging_only", "owned_directory_missing", "no_terminal_status"}:
+        return "retention"
+    return "unresolved"
+
+
 def registered_metrics(
     path: Path,
     workspace: Path,
@@ -395,10 +345,13 @@ def registered_metrics(
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
         register, digest = load_register(path, workspace, AttemptRegister, expected_digest)
-    paired = (
+    lineage = (
         isinstance(register, ComparisonPlan)
-        and register.format == "pacd-development-comparison-plan-v2"
+        and register.format == "pacd-development-comparison-plan-v3"
     )
+    paired = isinstance(register, ComparisonPlan) and bool(register.coordination_pairs())
+    if lineage and expected_digest is None:
+        raise ValueError("Retry lineage metrics require the plan SHA-256")
     if paired and expected_digest is None:
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
@@ -412,6 +365,7 @@ def registered_metrics(
                 workspace,
                 repo,
                 digest if planned else None,
+                plan=register if isinstance(register, ComparisonPlan) else None,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,
@@ -445,6 +399,11 @@ def registered_metrics(
                 "observed_plan_sha256": outcome.observed_plan_sha256,
                 "retained_status": outcome.retained_status,
             }
+        if lineage:
+            binding.update(
+                exclusion_stage=_exclusion_stage(outcome),
+                retry_parent_evidence=outcome.retry_parent,
+            )
         rows.append(
             {
                 **attempt.model_dump(),
@@ -479,4 +438,6 @@ def registered_metrics(
         report["paired_coordination"] = paired_coordination_report(
             register.coordination_pairs(), pair_outcomes
         )
+    if lineage:
+        report["format"] = "pacd-development-comparison-metrics-v3"
     return {**report, "report_sha256": canonical_sha256(report)}
