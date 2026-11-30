@@ -2,6 +2,8 @@
 
 ## November 30 local development campaign
 
+R-MD-078 implementation `3cc51d8ebf0292e100e91fe200355a07f6ef8a75` records the logical producer of each raw fact. The evaluator owns lifecycle notices, candidate retention and withheld verification. Domain modules own their computed facts. Both legacy formats remain readable. The typed reader rejects an unregistered emitter or a forbidden event family; the retained verifier also rejects a different eligible emitter for the actual governed condition. Focused tests passed 54, strict typing passed, and the ledger reconciliation passed. Exact internal review status and the next selected batch are retained in the campaign checkpoint.
+
 The owner authorized successive dependency-ready batches, local commits, independent behavior and compatibility review, and remediation through the campaign boundary. Internal checkpoints continue directly to the next eligible work. Start 00:25:55 Eastern on November 30. Deadline 04:25:55 Eastern. Reserve the final hour for integrated validation, review, fixes and saving. Keep formal acceptance and merge with the owner. Apply the standing scientific constraints and maintain `NON_REPORTABLE_DIAGNOSTIC`.
 
 Local branch `codex/campaign-20261130`, worktree `repo/c30`, execution base `e054898c35d71099d4cd77b1160b711c12371eaf`. The prior candidate and both independent reviews were verified against all 141 indexed artifacts. Draft #43 remains separate at `41b9fffb96bfb95128ec853b6cd473d334884f0c`. The local packet `review/campaign-20261130/checkpoint.md` records commit identities, exact-head attestations, validation and next actions.
