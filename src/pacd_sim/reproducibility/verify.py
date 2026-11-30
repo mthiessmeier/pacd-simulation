@@ -60,6 +60,7 @@ from pacd_sim.reproducibility.receipts import (
     verify_execution_receipt,
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
+from pacd_sim.schema import RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
     "NON_REPORTABLE_DIAGNOSTIC",
@@ -137,6 +138,7 @@ class VerificationResult:
     sensor_coverage: dict[str, object] | None = None
     registry_provenance: RegistryProvenance | None = None
     metric_dictionary: MetricDefinitionIdentity | None = None
+    seed_identity: RunSeedIdentity | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -150,6 +152,7 @@ class VerificationResult:
                 "episode_provenance",
                 "registry_provenance",
                 "metric_dictionary",
+                "seed_identity",
                 "policy_trace",
                 "sensor_coverage",
             }
@@ -158,6 +161,8 @@ class VerificationResult:
         if self.valid and self.metric_dictionary is not None:
             value["metric_dictionary"] = self.metric_dictionary.model_dump(mode="json")
             value["metric_dictionary_sha256"] = canonical_sha256(self.metric_dictionary)
+        if self.valid and self.seed_identity is not None:
+            value["seed_identity"] = self.seed_identity.model_dump()
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
         if self.limitations is not None:
             value["limitations"] = self.limitations.model_dump()
@@ -1025,6 +1030,10 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if "seed_identity" in manifest:
+            result = replace(
+                result, seed_identity=RunSeedIdentity.model_validate(manifest["seed_identity"])
+            )
         if "metric_dictionary" in manifest:
             result = replace(
                 result,

@@ -1,0 +1,130 @@
+"""The same public numeric seed can be allocated for different governed development uses."""
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import IsolatedWorkspace
+from pydantic import ValidationError
+from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
+
+from pacd_sim.comparison import ComparisonPlan
+from pacd_sim.harness import run as harness
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.manifest import RunManifest
+
+from .test_approval_burden import Command
+from .test_comparison_plan import example
+
+
+@pytest.mark.reproducibility
+def test_shared_numeric_seed_cannot_substitute_between_governed_allocations(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    doc = example(ws)
+    slots = doc["attempts"][:3]
+    doc["attempts"] = slots
+    doc["format"] = "pacd-development-comparison-plan-v3"
+    names = ["diagnostic_debug_seeds.json", "diagnostic_calibration_seeds.json"]
+    for row, name in zip(slots[:2], names, strict=True):
+        row["cell_id"] = name.split("_")[1]
+        expected = harness.validate_diagnostic_configuration_files(ws.repo_root, seed_file=name)
+        row["expected"]["seed_registry_sha256"] = expected["seed_registry_hash"]
+    slots[2]["expected"] = slots[1]["expected"].copy()
+    slots[2]["cell_id"] = slots[1]["cell_id"]
+    slots[2]["retry_of"] = slots[1]["attempt_id"]
+    plan = ComparisonPlan.model_validate(doc)
+    path = ws.root / "stream-plan.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    args = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+    folder = ws.config_root / "seeds"
+    for name in (names[1], "diagnostic_seeds.json"):
+        command(
+            "diagnostic",
+            *args,
+            "--seeds",
+            str(folder / name),
+            "--invocation-id",
+            slots[0]["invocation_id"],
+            code=2,
+        )
+    assert not (ws.root / "var/invocations").exists()
+    runs = []
+    for row, name in zip(slots[:2], names, strict=True):
+        runs.append(
+            Path(
+                command(
+                    "diagnostic",
+                    *args,
+                    "--seeds",
+                    str(folder / name),
+                    "--invocation-id",
+                    row["invocation_id"],
+                )["run_dir"]
+            )
+        )
+    measured = command("metrics", *args)
+    assert [r["status"] for r in measured["attempts"]] == ["COMPLETED", "COMPLETED", "INCOMPLETE"]
+    assert "seed_identity" not in measured["attempts"][2]
+    assert {r["seed"] for r in measured["attempts"]} == {424242}
+    identities = []
+    for root, row, classname, name in zip(
+        runs, measured["attempts"][:2], ("development", "calibration"), names, strict=True
+    ):
+        registry = json.loads((folder / name).read_bytes())
+        original = json.loads((root / "manifest.json").read_bytes())
+        ident = {
+            **registry["stream"],
+            "selected_seed": 424242,
+            "registry_sha256": canonical_sha256(registry),
+        }
+        assert ident == original["seed_identity"] == row["seed_identity"]
+        assert (
+            ident
+            == command("verify", str(root))["seed_identity"]
+            == command("metrics", str(root))["seed_identity"]
+        )
+        assert ident["seed_class"] == classname and original["reportable"] is False
+        assert ident["prior_exposure"] == "public_development_registry"
+        assert ident["generator_binding"] == "shared_numeric_seed_v1"
+        identities.append(ident)
+        model = RunManifest.model_validate(original)
+        with pytest.raises(ValidationError):
+            RunManifest.model_validate(model.model_copy(update={"seed_identity": ident}))
+    assert identities[0]["registry_sha256"] != identities[1]["registry_sha256"]
+    first = runs[0]
+    manifest_path = first / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest_path.write_bytes(canonical_json_bytes(manifest | {"seed_identity": identities[1]}))
+    _refresh_integrity_closure(first, ())
+    false_claim = command("verify", str(first), code=1)
+    assert not false_claim["semantic_content_valid"] and "seed_identity" not in false_claim
+    assert [r["status"] for r in command("metrics", *args)["attempts"]] == [
+        "INVALID",
+        "COMPLETED",
+        "INCOMPLETE",
+    ]
+
+
+@pytest.mark.negative
+def test_seed_registry_cannot_relabel_exposure_or_allocate_unregistered_values(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    folder = ws.config_root / "seeds"
+    debug = folder / "diagnostic_debug_seeds.json"
+    data = json.loads(debug.read_bytes())
+    alternate = ws.config_root / "metrics" / debug.name
+    alternate.write_bytes(debug.read_bytes())
+    command("diagnostic", "--seeds", str(alternate), code=2)
+    for forged in (
+        data | {"seeds": [99]},
+        data | {"stream": data["stream"] | {"seed_class": "holdout"}},
+        data | {"stream": data["stream"] | {"prior_exposure": "never_seen"}},
+        data | {"stream": None},
+        {k: v for k, v in data.items() if k != "stream"},
+    ):
+        debug.write_bytes(canonical_json_bytes(forged))
+        command("diagnostic", "--seeds", str(debug), code=2)
+    assert not (ws.root / "var/invocations").exists()

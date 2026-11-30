@@ -1,9 +1,9 @@
 """Shared strict schema primitives for the bounded PACD simulator."""
 
 from enum import StrEnum
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from pacd_sim.constants import DEFAULT_PROTOCOL_VERSION, SCHEMA_VERSION
 
@@ -60,6 +60,28 @@ class DedicatedWorkerPolicy(StrictFrozenModel):
     start_method: Literal["spawn"]
     terminate_grace_seconds: Annotated[int, Field(ge=5, le=5)]
     kill_grace_seconds: Annotated[int, Field(ge=5, le=5)]
+
+
+class DevelopmentSeedStream(StrictFrozenModel):
+    """Governed allocation identity for the existing, publicly exposed diagnostic seeds."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    profile: Literal["development_registry_v1"]
+    seed_class: Literal["development", "calibration"]
+    allocation_stream: Literal["debug_v1", "calibration_v1"]
+    generator_binding: Literal["shared_numeric_seed_v1"]
+    prior_exposure: Literal["public_development_registry"]
+
+    @model_validator(mode="after")
+    def _bind_class(self) -> Self:
+        if (self.seed_class == "development") != (self.allocation_stream == "debug_v1"):
+            raise ValueError("Development allocation stream differs from its registered class")
+        return self
+
+
+class RunSeedIdentity(DevelopmentSeedStream):
+    selected_seed: Signed64Count
+    registry_sha256: Sha256Digest
 
 
 class DraftExperimentalCharter(StrictFrozenModel):

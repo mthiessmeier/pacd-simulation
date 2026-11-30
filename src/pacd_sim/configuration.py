@@ -17,6 +17,7 @@ from pacd_sim.actions.models import RequestedAuthority
 from pacd_sim.constants import RawEventFormat
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
+    DevelopmentSeedStream,
     DiagnosticRecord,
     DraftExperimentalCharter,
     DraftMetricDictionary,
@@ -584,9 +585,16 @@ class MetricConfig(DiagnosticRecord):
 
 class SeedRegistryConfig(DiagnosticRecord):
     seeds: BoundedArray[Signed64Count]
+    stream: DevelopmentSeedStream | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _unique_seeds(self) -> Self:
+        if "stream" in self.model_fields_set:
+            if not isinstance(self.stream, DevelopmentSeedStream):
+                raise ValueError("Seed registry stream must retain its validated type")
+            DevelopmentSeedStream.model_validate(self.stream)
         if len(self.seeds) != len(set(self.seeds)):
             raise ValueError("diagnostic seeds must be unique")
         return self

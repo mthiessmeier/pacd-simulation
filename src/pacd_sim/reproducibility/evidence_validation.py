@@ -29,6 +29,8 @@ from pacd_sim.audit.writer import (
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import (
     DEFAULT_METRIC_FILE,
+    DEFAULT_SEED_FILE,
+    DEVELOPMENT_SEED_FILES,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
@@ -57,7 +59,7 @@ from pacd_sim.harness.run import (
     _build_environment,
     _build_events,
     _build_policy,
-    _load_json_config,
+    _load_seed_registry,
     _proposal_matches_candidate,
     _validate_loaded_configuration_bundle,
     _validate_metric_source,
@@ -371,7 +373,19 @@ def _load_controlled_bundle(
     )
     policy_path = repository / "configs" / "policies" / policy_file_for_scenario(scenario_file)
     policy = load_yaml_config(policy_path)
-    seed_registry = _load_json_config(repository / "configs" / "seeds" / "diagnostic_seeds.json")
+    directory = repository / "configs/seeds"
+    seed_registry = _load_seed_registry(repository, directory / DEFAULT_SEED_FILE)
+    seed_digest = manifest.get("seed_registry_hash")
+    if seed_digest is not None and canonical_sha256(seed_registry) != seed_digest:
+        for name in DEVELOPMENT_SEED_FILES:
+            if not (directory / name).is_file():
+                continue
+            selected = _load_seed_registry(repository, directory / name)
+            if canonical_sha256(selected) == seed_digest:
+                seed_registry = selected
+                break
+        else:
+            raise ValueError("Seed registry digest differs from all governed allocations")
     defender_file, baseline = _select_controlled_yaml(
         repository / "configs" / "defenders",
         DIAGNOSTIC_BASELINE_FILES,
@@ -435,7 +449,13 @@ def _validate_document_shapes(
     scenario = cast(dict[str, object], expected_config["scenario"])
     sensing = "sensing_operator" in scenario
     _exact_keys(canonical_config, _CANONICAL_CONFIG_KEYS, "canonical_config.json", errors)
-    _exact_keys(seed_registry, _SEED_REGISTRY_KEYS, "seed_registry.json", errors)
+    allocated = "stream" in expected_seeds
+    _exact_keys(
+        seed_registry,
+        _SEED_REGISTRY_KEYS | ({"stream"} if allocated else set()),
+        "seed_registry.json",
+        errors,
+    )
     status_keys = _STATUS_KEYS | ({"error_type"} if failure_type else set())
     if failure_prefix is not None:
         status_keys = status_keys | {"raw_prefix"}
@@ -443,6 +463,15 @@ def _validate_document_shapes(
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
     if failure_type is not None:
         manifest_keys = manifest_keys | {"failure_type"}
+    if allocated:
+        manifest_keys = manifest_keys | {"seed_identity"}
+        expected_identity = {
+            **cast(dict[str, object], expected_seeds["stream"]),
+            "selected_seed": manifest.get("seed"),
+            "registry_sha256": canonical_sha256(expected_seeds),
+        }
+        if manifest.get("seed_identity") != expected_identity:
+            errors.append("Manifest seed allocation differs from the controlled registry")
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])

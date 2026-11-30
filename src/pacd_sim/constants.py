@@ -7,6 +7,13 @@ EVIDENCE_LABEL: Final = "NON_REPORTABLE_DIAGNOSTIC"
 SCHEMA_VERSION: Final = "1.0"
 DEFAULT_PROTOCOL_VERSION: Final = "BOOTSTRAP_DRAFT_v1"
 DEFAULT_SCENARIO_FILE: Final = "diagnostic_identity_smoke.yaml"
+DEFAULT_SEED_FILE: Final = "diagnostic_seeds.json"
+DEVELOPMENT_SEED_FILES: Final = MappingProxyType(
+    {
+        "diagnostic_debug_seeds.json": "development",
+        "diagnostic_calibration_seeds.json": "calibration",
+    }
+)
 DEFAULT_BASELINE_FILE: Final = "diagnostic_baseline.yaml"
 DEFAULT_METRIC_FILE: Final = "diagnostic_metrics.yaml"
 PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"

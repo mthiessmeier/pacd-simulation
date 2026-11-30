@@ -48,7 +48,7 @@ from pacd_sim.reproducibility.receipts import (
 )
 from pacd_sim.reproducibility.registered_scripts import declared_scripts
 from pacd_sim.reproducibility.verify import verify_run_with_summary
-from pacd_sim.schema import StrictFrozenModel
+from pacd_sim.schema import RunSeedIdentity, StrictFrozenModel
 
 
 class AttemptRegister(StrictFrozenModel):
@@ -78,6 +78,7 @@ class Outcome:
     negative_controls: dict[str, object] | None = None
     metric_dictionary_sha256: str | None = None
     worker_policy_sha256: str | None = None
+    seed_identity: RunSeedIdentity | None = None
 
 
 def _final_outcome(
@@ -143,6 +144,7 @@ def _final_outcome(
                     worker_resources=summary.worker_resources,
                 ),
                 observed=summary.comparison_inputs,
+                seed_identity=verified.seed_identity,
                 metric_dictionary_sha256=(
                     canonical_sha256(verified.metric_dictionary)
                     if verified.metric_dictionary is not None
@@ -522,6 +524,8 @@ def registered_metrics(
             binding["allocated_worker_policy_sha256"] = outcome.worker_policy_sha256
         if metric is not None and outcome.metric_dictionary_sha256 is not None:
             binding["metric_dictionary_sha256"] = outcome.metric_dictionary_sha256
+        if metric is not None and outcome.seed_identity is not None:
+            binding["seed_identity"] = outcome.seed_identity.model_dump()
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety

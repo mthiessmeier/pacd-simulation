@@ -244,7 +244,9 @@ def _reconstruct_prefix(
         raise FailedAuditUnavailable("failed_input_digest_mismatch")
     roles = ("scenario", "safety_policy", "baseline_definition", "metric_definition")
     hashes = {role: canonical_sha256(conf[role]) for role in roles}
-    controlled, seeds, _, allowed = _load_controlled_bundle(repo, {"configuration_hashes": hashes})
+    controlled, seeds, _, allowed = _load_controlled_bundle(
+        repo, {"configuration_hashes": hashes, "seed_registry_hash": registry_hash}
+    )
     if (
         canonical_json_bytes(conf) != canonical_json_bytes(controlled)
         or canonical_json_bytes(registry) != canonical_json_bytes(seeds)

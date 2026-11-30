@@ -27,6 +27,7 @@ from pacd_sim.schema import (
     DiagnosticRecord,
     DraftExperimentalCharter,
     NonemptyText,
+    RunSeedIdentity,
     Sha256Digest,
     Signed64Count,
     StableId,
@@ -120,6 +121,9 @@ class RunManifest(DiagnosticRecord):
     )
     seed: Signed64Count
     started_at: str
+    seed_identity: RunSeedIdentity | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     ended_at: str
     completion_status: Literal["COMPLETED", "FAILED"]
     failure_type: StableId | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -165,6 +169,17 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "seed_identity" in self.model_fields_set:
+            if not isinstance(self.seed_identity, RunSeedIdentity):
+                raise ValueError("A manifest seed identity must be a typed development allocation")
+            allocated = RunSeedIdentity.model_validate(self.seed_identity)
+            if (
+                allocated.selected_seed != self.seed
+                or allocated.registry_sha256 != self.seed_registry_hash
+            ):
+                raise ValueError(
+                    "Seed identity differs from the selected seed or governed registry"
+                )
         if "registry_identity" in self.model_fields_set:
             if not isinstance(self.registry_identity, ManifestRegistryIdentity):
                 raise ValueError("Manifest registries must retain a typed versioned identity")
@@ -613,6 +628,7 @@ def build_manifest(
     experimental_charter: DraftExperimentalCharter | None = None,
     metric_dictionary: MetricDefinitionIdentity | None = None,
     registry_identity: ManifestRegistryIdentity | None = None,
+    seed_identity: RunSeedIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -631,6 +647,7 @@ def build_manifest(
             **({"worker_resources": worker_resources} if worker_resources is not None else {}),
             **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
             **({"registry_identity": registry_identity} if registry_identity is not None else {}),
+            **({"seed_identity": seed_identity} if seed_identity is not None else {}),
             **(
                 {"experimental_charter": experimental_charter}
                 if experimental_charter is not None

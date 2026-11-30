@@ -48,7 +48,9 @@ from pacd_sim.constants import (
     DEFAULT_BASELINE_FILE,
     DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
+    DEFAULT_SEED_FILE,
     DEFINITION_EVENT_FORMATS,
+    DEVELOPMENT_SEED_FILES,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
@@ -160,7 +162,9 @@ from pacd_sim.reproducibility.reportable import (
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DedicatedWorkerPolicy,
+    DevelopmentSeedStream,
     PolicyDisposition,
+    RunSeedIdentity,
     VerificationDisposition,
 )
 from pacd_sim.state.snapshot import create_snapshot
@@ -400,6 +404,28 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
             "Configuration input is outside the controlled configs tree"
         ) from error
     return resolved
+
+
+def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]:
+    source = _assert_controlled_config(path, repository)
+    registry = _load_json_config(source)
+    if "stream" in registry or source.name in DEVELOPMENT_SEED_FILES:
+        if (
+            source.name not in DEVELOPMENT_SEED_FILES
+            or source != repository / "configs/seeds" / source.name
+        ):
+            raise ConfigurationError("A development stream requires its governed seed registry")
+        stream = DevelopmentSeedStream.model_validate(registry.get("stream"))
+        base = _load_json_config(
+            _assert_controlled_config(repository / "configs/seeds" / DEFAULT_SEED_FILE, repository)
+        )
+        if stream.seed_class != DEVELOPMENT_SEED_FILES[source.name] or registry.get(
+            "seeds"
+        ) != base.get("seeds"):
+            raise ConfigurationError(
+                "Development stream must bind the enrolled class and existing public numeric seeds"
+            )
+    return registry
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
@@ -840,6 +866,7 @@ def validate_diagnostic_configuration_files(
     scenario_file: str = DEFAULT_SCENARIO_FILE,
     defender_file: str = DEFAULT_BASELINE_FILE,
     metric_file: str = DEFAULT_METRIC_FILE,
+    seed_file: str = DEFAULT_SEED_FILE,
 ) -> dict[str, str]:
     """Validate the shipped pairs and return canonical hashes for the selected pair."""
     repository = Path(repo_root).resolve(strict=True)
@@ -847,6 +874,7 @@ def validate_diagnostic_configuration_files(
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
         or metric_file not in (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS)
+        or seed_file not in (DEFAULT_SEED_FILE, *DEVELOPMENT_SEED_FILES)
     ):
         raise ConfigurationError(
             "Select governed diagnostic scenario, defender and metrics filenames"
@@ -858,12 +886,7 @@ def validate_diagnostic_configuration_files(
         configs / "policies" / policy_file_for_scenario(scenario_file),
         configs / "defenders" / defender_file,
     )
-    seed_registry = _load_json_config(
-        _assert_controlled_config(
-            repository / "configs" / "seeds" / "diagnostic_seeds.json",
-            repository,
-        )
-    )
+    seed_registry = _load_seed_registry(repository, configs / "seeds" / seed_file)
     metric_definition = _load_metric_input(repository, configs / "metrics" / metric_file)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
@@ -1653,10 +1676,9 @@ def _run_diagnostic_worker(
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_file = _assert_controlled_config(seed_registry_path, repository)
 
     evaluate_missions = "availability_model" in scenario
-    seed_registry = _load_json_config(seed_file)
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
@@ -2469,6 +2491,17 @@ def _run_diagnostic_worker(
             baseline_definition_hash=baseline_definition_hash,
             metric_definition_hash=metric_definition_hash,
             raw_semantic_hash=raw_semantic_hash,
+            seed_identity=(
+                RunSeedIdentity.model_validate(
+                    dict(
+                        DevelopmentSeedStream.model_validate(seed_registry["stream"]).model_dump(),
+                        selected_seed=selected_seed,
+                        registry_sha256=seed_registry_hash,
+                    )
+                )
+                if "stream" in seed_registry
+                else None
+            ),
             summary_semantic_hash=summary_semantic_hash,
             artifact_hashes=artifact_hashes,
         )
@@ -2712,7 +2745,7 @@ def _prepare_invocation(
     scenario, policy, baseline = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metrics = _load_metric_input(repository, metric_path)
     protocol_version, registered = _validate_loaded_configuration_bundle(
         scenario,
@@ -2755,7 +2788,7 @@ def _deny_reportable_without_invocation(
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
