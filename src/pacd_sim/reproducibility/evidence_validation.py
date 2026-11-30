@@ -80,6 +80,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
+from pacd_sim.metrics.worker_resources import verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.guarded_review import (
     ExpectedReviewQueue,
@@ -441,6 +442,8 @@ def _validate_document_shapes(
         manifest_keys = manifest_keys | {"failure_type"}
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
+    if "resource_profile" in cast(dict[str, object], expected_config["metric_definition"]):
+        manifest_keys = manifest_keys | {"worker_resources"}
     _exact_keys(manifest, manifest_keys, "manifest.json", errors)
 
     if canonical_config != expected_config:
@@ -1249,6 +1252,7 @@ class RetainedEvidenceValidation:
     function_availability: dict[str, object] | None = None
     profile_reliability: dict[str, object] | None = None
     user_service_friction: dict[str, object] | None = None
+    worker_resources: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1915,6 +1919,7 @@ def validate_retained_evidence(
     recovery = None
     outage = None
     availability = None
+    resources = None
     try:
         repository = _resolve_repository(workspace, repo_root)
         document_names = (
@@ -2028,6 +2033,16 @@ def validate_retained_evidence(
         summary_rows = ingestion.summary_rows
         summary_encoded_sha256 = ingestion.summary_encoded_sha256
         summary_file_identity = ingestion.summary_file_identity
+        if "resource_profile" in metric_definition:
+            baseline = cast(dict[str, object], expected_config["baseline_definition"])
+            resources = verified_worker_resources(
+                manifest.get("worker_resources"),
+                raw_rows,
+                run_id=root.name,
+                config_hash=canonical_sha256(expected_config),
+                condition=str(baseline["name"]),
+                os_class=str(manifest["os_class"]),
+            )
         if len(documents) == len(document_names):
             _validate_raw_events(
                 artifacts,
@@ -2133,4 +2148,5 @@ def validate_retained_evidence(
         mission_recovery=recovery,
         critical_outage=outage,
         function_availability=availability,
+        worker_resources=resources,
     )

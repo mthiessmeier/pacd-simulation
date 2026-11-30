@@ -17,6 +17,7 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
@@ -101,6 +102,9 @@ class RunManifest(DiagnosticRecord):
     limitations: RunLimitations | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    worker_resources: WorkerResources | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     seed: Signed64Count
     started_at: str
     ended_at: str
@@ -148,6 +152,12 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "worker_resources" in self.model_fields_set:
+            resources = WorkerResources.model_validate(self.worker_resources)
+            if resources.run_id != self.run_id or resources.config_sha256 != self.config_hash_start:
+                raise ValueError(
+                    "Worker resource measurements must bind the same run and configuration"
+                )
         if self.limitations is not None or "limitations" in self.model_fields_set:
             if not isinstance(self.limitations, RunLimitations):
                 raise ValueError("Manifest limitations must be a typed record when present")
@@ -507,6 +517,7 @@ def build_manifest(
     test_status: str = "NOT_RUN",
     producer_commit: str | None = None,
     limitations: RunLimitations | None = None,
+    worker_resources: WorkerResources | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -522,6 +533,7 @@ def build_manifest(
             "code_commit": code_commit,
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
             **({"limitations": limitations} if limitations is not None else {}),
+            **({"worker_resources": worker_resources} if worker_resources is not None else {}),
             "dirty_state": dirty_state,
             "python_version": python_version,
             "lockfile_hash": lockfile_hash,

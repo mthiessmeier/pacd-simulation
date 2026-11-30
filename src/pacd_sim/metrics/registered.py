@@ -126,7 +126,11 @@ def _final_outcome(
                 "COMPLETED",
                 "verified_completion",
                 run.run_id,
-                episode_dispositions(summary.episode, summary.guarded_review),
+                episode_dispositions(
+                    summary.episode,
+                    summary.guarded_review,
+                    worker_resources=summary.worker_resources,
+                ),
                 observed=summary.comparison_inputs,
                 coordination_evidence=summary.coordination_evidence,
                 attempt_safety=summary.attempt_safety,

@@ -180,6 +180,7 @@ class VerifiedSummary:
     evidence_readings: tuple[EvidenceReading, ...] = ()
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
+    worker_resources: dict[str, object] | None = None
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -1163,6 +1164,7 @@ def _verify_run_impl(
                         raw_rows, condition
                     )
         return result, VerifiedSummary(
+            worker_resources=retained_validation.worker_resources,
             attempt_safety=reconstructed_safety(
                 raw_rows,
                 {

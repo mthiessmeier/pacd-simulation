@@ -56,6 +56,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     PASSIVE_SOURCE_FILES,
+    RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
@@ -92,6 +93,7 @@ from pacd_sim.harness.matched_review import (
     MatchedReviewTeam,
     admit_matched_referrals,
 )
+from pacd_sim.harness.resources import process_peak
 from pacd_sim.harness.static_review import (
     SELECTION_OPPORTUNITY,
     ReviewEpisodeGate,
@@ -105,6 +107,7 @@ from pacd_sim.harness.static_review import (
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.summarize import summarize_raw_events
+from pacd_sim.metrics.worker_resources import DecisionCPU, WorkerResources
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
@@ -385,6 +388,10 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("resource_profile" in metrics) != (source.name == RESOURCE_METRIC_FILE):
+        raise ConfigurationError(
+            "Worker resource measurement requires its governed metrics fixture"
+        )
     if "raw_event_format" in metrics or source.name in METRIC_EVENT_FORMATS:
         if (
             source.name not in METRIC_EVENT_FORMATS
@@ -749,6 +756,10 @@ def _validate_loaded_configuration_bundle(
         raise ConfigurationError(f"Invalid configuration field {field}: {issue['msg']}") from error
 
     protocol_version = inputs.scenario.protocol_version
+    if inputs.metrics.resource_profile is not None and (
+        inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
+    ):
+        raise ConfigurationError("Worker resource measurement requires a matched review condition")
     registered_seeds = inputs.seeds.seeds
     default_seed = inputs.scenario.default_seed
     if default_seed not in registered_seeds:
@@ -1564,6 +1575,7 @@ def _run_diagnostic_worker(
     reportable: bool = False,
     _ownership: _InvocationOwnership,
     _producer: _ProducerRevision,
+    _dedicated_process: bool = False,
 ) -> RunResult:
     """Run the tiny synthetic diagnostic and retain a fully verified artifact set."""
     start_counter = time.perf_counter()
@@ -1616,6 +1628,9 @@ def _run_diagnostic_worker(
         raise ConfigurationError("Selected seed differs from parent invocation authority")
     if _producer.sensing != ("sensing_operator" in scenario):
         raise ConfigurationError("Sensing configuration differs from the parent producer binding")
+
+    cpu_start = time.process_time_ns() if "resource_profile" in metric_definition else None
+    decision_samples: list[DecisionCPU] = []
 
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition
@@ -1886,6 +1901,7 @@ def _run_diagnostic_worker(
             actions: tuple[DefensiveAction, ...]
             proposed_actions: tuple[DefensiveAction, ...]
             if prospective:
+                decision_start = time.process_time_ns() if cpu_start is not None else None
                 decision_type: EventType
                 decision_source: SourceModule
                 detail: dict[str, object] = {}
@@ -2011,7 +2027,10 @@ def _run_diagnostic_worker(
                     if suppressed:
                         candidate = None
                         outcome = "duplicate_suppressed"
-                audit.emit(
+                decision_cpu = (
+                    time.process_time_ns() - decision_start if decision_start is not None else None
+                )
+                decision_row = audit.emit(
                     decision_type,
                     source_module=decision_source,
                     tick=reading.tick,
@@ -2025,6 +2044,16 @@ def _run_diagnostic_worker(
                         "candidate_action_id": candidate.id if candidate else None,
                     },
                 )
+                if decision_cpu is not None:
+                    decision_samples.append(
+                        DecisionCPU.model_validate(
+                            {
+                                "sequence": decision_row["sequence"],
+                                "row_sha256": canonical_sha256(decision_row),
+                                "cpu_ns": decision_cpu,
+                            }
+                        )
+                    )
                 if outcome == "inadmissible_proposal":
                     raise RuntimeError(
                         f"Sensing proposal exceeded evaluator authority: {detail['reason']}"
@@ -2288,6 +2317,23 @@ def _run_diagnostic_worker(
         summary_semantic_hash = semantic_summary_hash(
             run_dir / "derived" / "episode_summary.parquet"
         )
+        resources = None
+        if cpu_start is not None:
+            episode_cpu = time.process_time_ns() - cpu_start
+            peak_method, peak_bytes = process_peak(_dedicated_process)
+            resources = WorkerResources.model_validate(
+                {
+                    "profile": metric_definition["resource_profile"],
+                    "run_id": run_id,
+                    "config_sha256": config_hash,
+                    "condition": condition,
+                    "scope": "dedicated_worker" if _dedicated_process else "shared_test_process",
+                    "episode_cpu_ns": episode_cpu,
+                    "decisions": tuple(decision_samples),
+                    "peak_method": peak_method,
+                    "peak_resident_bytes": peak_bytes,
+                }
+            )
 
         config_hash_end = sha256_file(canonical_path)
         if config_hash_end != config_hash_start:
@@ -2341,6 +2387,7 @@ def _run_diagnostic_worker(
             lockfile_hash=lock_hash,
             os_class=platform.system(),
             cpu_worker_count=1,
+            worker_resources=resources,
             protocol_version=protocol_version,
             config_hash_start=config_hash_start,
             config_hash_end=config_hash_end,
@@ -2778,6 +2825,7 @@ def _diagnostic_process_entry(sender: Connection, request: _DiagnosticRequest) -
             reportable=request.reportable,
             _ownership=request.ownership,
             _producer=request.producer,
+            _dedicated_process=True,
         )
         sender.send({"ok": True, "result": result.to_dict()})
     except Exception as error:

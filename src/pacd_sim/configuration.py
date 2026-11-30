@@ -542,15 +542,18 @@ type ReviewConfig = Annotated[
 class MetricConfig(DiagnosticRecord):
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
+    resource_profile: Literal["matched_worker_resources_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     raw_event_format: RawEventFormat | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
 
-    @field_validator("raw_event_format")
+    @field_validator("raw_event_format", "resource_profile")
     @classmethod
     def _require_format_when_present(cls, value: str | None) -> str:
         if value is None:
-            raise ValueError("Omit raw_event_format for legacy raw evidence")
+            raise ValueError("Omit optional measurement fields for legacy evidence")
         return value
 
     @model_validator(mode="after")

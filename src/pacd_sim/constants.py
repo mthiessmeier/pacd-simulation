@@ -11,11 +11,13 @@ DEFAULT_BASELINE_FILE: Final = "diagnostic_baseline.yaml"
 DEFAULT_METRIC_FILE: Final = "diagnostic_metrics.yaml"
 PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"
 ATTRIBUTED_METRIC_FILE: Final = "diagnostic_attributed_events.yaml"
+RESOURCE_METRIC_FILE: Final = "diagnostic_worker_resources.yaml"
 type RawEventFormat = Literal["provenance_v1", "attributed_v1"]
 METRIC_EVENT_FORMATS: Final = MappingProxyType(
     {
         PROVENANCE_METRIC_FILE: "provenance_v1",
         ATTRIBUTED_METRIC_FILE: "attributed_v1",
+        RESOURCE_METRIC_FILE: "attributed_v1",
     }
 )
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"
@@ -43,6 +45,7 @@ SENSING_SCENARIO_FILES: Final = (
 )
 MATCHED_REVIEW_FILES: Final = ("review_coordinated.yaml", "review_independent.yaml")
 MATCHED_REVIEW_NAMES: Final = ("review_coordinated_v1", "review_independent_v1")
+MATCHED_SUBMISSION_ORDINAL: Final = 3
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
     "static_review.yaml",

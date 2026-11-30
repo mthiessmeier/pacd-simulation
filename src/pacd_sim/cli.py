@@ -454,7 +454,9 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
 
     payload["status"] = "VERIFIED"
     if arguments.command == "metrics":
-        metrics = episode_dispositions(material.episode, material.guarded_review)
+        metrics = episode_dispositions(
+            material.episode, material.guarded_review, worker_resources=material.worker_resources
+        )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
         payload["metrics_sha256"] = canonical_sha256(metrics)
