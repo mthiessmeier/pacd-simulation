@@ -193,6 +193,14 @@ class DiagnosticTimeoutError(RuntimeError):
     """Raised after the bounded worker is terminated at the runtime limit."""
 
 
+class ParentReplayConfigurationMismatch(RuntimeError):
+    """The worker's declared configuration differs from the parent's prospective digest."""
+
+
+class ParentSemanticVerificationFailed(RuntimeError):
+    """The parent rejected the worker's retained artifacts before issuing a receipt."""
+
+
 class _StrictSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
     """Check the YAML syntax tree before construction or merge-key flattening."""
 
@@ -2696,14 +2704,16 @@ def _finalize_owned_result(
         # independent governed replay and stable snapshots for this field's actual counts.
         from pacd_sim.reproducibility.verify import verify_run
 
-        if (
-            manifest.get("config_hash_start") != producer.replay_config_sha256
-            or not verify_run(
-                finalized, workspace_root, repo_root=producer.repository
-            ).semantic_content_valid
-        ):
-            raise RuntimeError(
-                "Retained episode evidence failed parent verification before receipt"
+        if manifest.get("config_hash_start") != producer.replay_config_sha256:
+            raise ParentReplayConfigurationMismatch(
+                "Worker configuration differs from the prospective parent replay digest"
+            )
+        verified = verify_run(finalized, workspace_root, repo_root=producer.repository)
+        if not verified.semantic_content_valid:
+            # The verifier orders semantic errors before any expected missing-receipt error.
+            detail = verified.errors[0] if verified.errors else "semantic evidence unavailable"
+            raise ParentSemanticVerificationFailed(
+                f"Parent verification of retained artifacts failed: {detail[:800]}"
             )
     planned_mode = (
         ownership.planned_attempt.native_mode(ownership.plan_sha256)

@@ -30,6 +30,7 @@ from .test_comparison_plan import example
     "fault",
     [
         "wrong_count",
+        "wrong_configuration",
         "float_count",
         "boolean_model",
         "missing_scope",
@@ -58,7 +59,9 @@ def test_parent_denies_scope_before_receipt(
         else:
             path = root / "manifest.json"
             manifest = json.loads(path.read_bytes())
-            if fault == "missing_scope":
+            if fault == "wrong_configuration":
+                manifest["config_hash_start"] = "b" * 64
+            elif fault == "missing_scope":
                 del manifest["fixture_scope"]
             elif fault == "boolean_model":
                 manifest["fixture_scope"]["sensing_profile_model"] = 0
@@ -73,7 +76,7 @@ def test_parent_denies_scope_before_receipt(
         return result
 
     monkeypatch.setattr(harness, "_run_diagnostic_worker", damaged)
-    command(
+    result = command(
         "diagnostic",
         "--metrics",
         str(ws.config_root / "metrics" / SCOPE_METRIC_FILE),
@@ -83,6 +86,17 @@ def test_parent_denies_scope_before_receipt(
     )
     assert not (ws.root / "var/receipts" / (invocation + ".json")).exists()
     (retained,) = ws.output_root.iterdir()
+    if fault in {"wrong_configuration", "wrong_count", "missing_raw", "missing_config"}:
+        error = (
+            "ParentReplayConfigurationMismatch"
+            if fault == "wrong_configuration"
+            else "ParentSemanticVerificationFailed"
+        )
+        assert error in result["reason"]
+        assert json.loads((retained / "status.json").read_bytes())["error_type"] == error
+        assert json.loads((retained / "manifest.json").read_bytes())["failure_type"] == error
+        if fault == "wrong_count":
+            assert "fixture limitations" in result["reason"].lower()
     assert "fixture_scope" not in command("verify", str(retained), code=1)
 
 
