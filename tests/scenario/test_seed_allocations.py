@@ -1,6 +1,7 @@
 """The same public numeric seed can be allocated for different governed development uses."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -105,6 +106,70 @@ def test_shared_numeric_seed_cannot_substitute_between_governed_allocations(
         "COMPLETED",
         "INCOMPLETE",
     ]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("late", [False, True])
+def test_failure_registry_contradiction_denies_retry(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    late: bool,
+) -> None:
+    ws = isolated_workspace
+    doc = example(ws)
+    slots = doc["attempts"][:2]
+    doc.update(
+        format="pacd-development-comparison-plan-v3", failure_audit="raw_prefix_v1", attempts=slots
+    )
+    folder = ws.config_root / "seeds"
+    registry = folder / "diagnostic_debug_seeds.json"
+    other = json.loads((folder / "diagnostic_calibration_seeds.json").read_bytes())
+    for row in slots:
+        row["expected"]["seed_registry_sha256"] = canonical_sha256(
+            json.loads(registry.read_bytes())
+        )
+    slots[1].update(retry_of=slots[0]["attempt_id"], cell_id=slots[0]["cell_id"])
+    plan = ComparisonPlan.model_validate(doc)
+    path = ws.root / "registered.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    args = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+    launch = ["diagnostic", *args, "--seeds", str(registry), "--invocation-id"]
+    writer = harness.write_manifest
+
+    def after_write(
+        run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
+    ) -> Path:
+        writer(run_dir, manifest, workspace_root=workspace_root)
+        raise RuntimeError("fixture stopped after manifest")
+
+    def stop(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("fixture stopped after raw peers")
+
+    with monkeypatch.context() as context:
+        if late:
+            context.setattr(harness, "write_manifest", after_write)
+        else:
+            context.setattr(harness, "summarize_raw_events", stop)
+        command(*launch, slots[0]["invocation_id"], code=1)
+    parent = command("metrics", *args)["attempts"][0]
+    assert parent["status"] == "FAILED"
+    run = ws.output_root / parent["run_id"]
+    target = run / ("manifest.json" if late else "status.json")
+    original = target.read_bytes()
+    data = json.loads(original)
+    if late:
+        data["seed_registry_hash"] = canonical_sha256(other)
+        data["seed_identity"].update(other["stream"], registry_sha256=canonical_sha256(other))
+    else:
+        data["raw_prefix"]["registry_sha256"] = canonical_sha256(other)
+    target.write_bytes(canonical_json_bytes(data))
+    assert command("metrics", *args)["attempts"][0]["status"] == "INVALID"
+    command(*launch, slots[1]["invocation_id"], code=2)
+    assert not (ws.root / "var/invocations" / slots[1]["invocation_id"]).exists()
+    target.write_bytes(original)
+    command(*launch, slots[1]["invocation_id"])
+    assert command("metrics", *args)["attempts"][1]["status"] == "COMPLETED"
 
 
 @pytest.mark.negative

@@ -15,7 +15,7 @@ from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
-from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, PrefixRecord
+from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, CapturedPrefix, PrefixRecord
 from pacd_sim.reproducibility.receipts import (
     read_ownership_marker,
     read_stable_bytes,
@@ -132,6 +132,11 @@ def unreceipted_terminal(
             or (prefix.plan_sha256, prefix.ownership_sha256) != prefix_binding
             or prefix.run_id != run.run_id
             or prefix.invocation_id != attempt.invocation_id
+            or (
+                isinstance(attempt, PlannedAttempt)
+                and isinstance(prefix, CapturedPrefix)
+                and prefix.registry_sha256 != attempt.expected.seed_registry_sha256
+            )
             or datetime.fromisoformat(prefix.captured_at) < datetime.fromisoformat(run.started_at)
         ):
             return TerminalEvidence("INVALID", "invalid_failure_prefix")
@@ -154,6 +159,10 @@ def unreceipted_terminal(
             or manifest.seed != attempt.seed
             or manifest.completion_status != "FAILED"
             or manifest.failure_type != error
+            or (
+                isinstance(attempt, PlannedAttempt)
+                and manifest.seed_registry_hash != attempt.expected.seed_registry_sha256
+            )
         ):
             return TerminalEvidence("INVALID", "conflicting_failure_manifest")
     kind: Literal["TIMED_OUT", "FAILED"] = (
