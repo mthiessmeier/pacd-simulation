@@ -2,6 +2,9 @@
 
 ## November 30 local development campaign
 
+The registry compatibility reviewer reproduced a positional-constructor break on `89a27c8c`. `37d627458e97705ae5da735a8e838f6604d5414a` appends the opt-in field after all prior fields. The regression constructs the older positional result and serializes its sensor evidence successfully. A detached interim validation checkout also showed that doctor requires a named Git branch. Run the integrated gate from the clean named campaign branch. At the boundary the private packet identifies the tested tree, independently reviewed head, retained full-suite and artifact hashes and final local bundle. The clock remains limited to 09:25:55 UTC.
+
+
 Mode attribution `30770e4c4db1c43a2da15d67aecc89315a4c3416` passed eight plan, pair, control and architecture checks and strict typing on 214 files. Changing the enrolled mode invalidated both existing completions. Of three enrolled controlled pairs, only one qualified. The charter behavior reviewer found a genuine mutable-child path in both model-copy parents. `403676919d8bad8234399158283ad3d241da6ecc` rejects the untyped mapping and seven focused checks passed. Both original registered-control programs now pass on `89a27c8c6060648f867ea15b12d2a166e7b9a871` with fixture and wire corrections itemized in the local packet. At the consolidated boundary, read `review/campaign-20261130/DELIVERY.md` or the timestamped private checkpoint for the exact SHA, full validation, independent dispositions, limitations and remaining work.
 
 
