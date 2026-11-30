@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import os
 import platform
@@ -21,13 +20,21 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from pacd_sim.actions.models import DefensiveAction
-from pacd_sim.audit.writer import EVENT_SCHEMA, EVENT_TYPES
+from pacd_sim.audit.attribution import EVENT_SOURCES, SourceModule
+from pacd_sim.audit.writer import (
+    EVENT_TYPES,
+    event_schema,
+    parse_event_created_at,
+)
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import (
+    DEFAULT_METRIC_FILE,
     DIAGNOSTIC_BASELINE_FILES,
+    DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
     MATCHED_REVIEW_NAMES,
+    METRIC_EVENT_FORMATS,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -39,6 +46,7 @@ from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.defenders.pacd.diagnostic import DiagnosticPACDDefender
 from pacd_sim.engine.scheduler import DeterministicScheduler
 from pacd_sim.environment.availability import continuity_transition, evaluate_availability
+from pacd_sim.environment.model import EnvironmentState
 from pacd_sim.evidence.context import MAX_AGE_TICKS, EvidenceReading, evidence_trace_with_readings
 from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
 from pacd_sim.execution.verification import expected_isolation
@@ -52,6 +60,7 @@ from pacd_sim.harness.run import (
     _load_json_config,
     _proposal_matches_candidate,
     _validate_loaded_configuration_bundle,
+    _validate_metric_source,
     _validate_sensing_sources,
     load_yaml_config,
 )
@@ -72,6 +81,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
+from pacd_sim.metrics.worker_resources import verified_worker_resources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.guarded_review import (
     ExpectedReviewQueue,
@@ -79,13 +89,16 @@ from pacd_sim.reproducibility.guarded_review import (
     guarded_state_point,
 )
 from pacd_sim.reproducibility.manifest import (
+    RunLimitations,
     sha256_file,
-    validate_retained_json_text_depth,
-    validate_retained_value_depth,
+)
+from pacd_sim.reproducibility.manifest import (
+    strict_json_loads as strict_json_loads,
 )
 from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
+from pacd_sim.reproducibility.source_replay import expected_source_records
 from pacd_sim.schema import MAX_AUDIT_PAYLOAD_BYTES, PolicyDisposition
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
@@ -106,7 +119,6 @@ _MAX_PARQUET_THRIFT_CONTAINER_ITEMS = 8192
 _MAX_RAW_LINE_BYTES = 128 * 1024
 _MAX_RAW_IDENTIFIER_BYTES = 500
 _MAX_SUMMARY_STRING_BYTES = 1024
-_RAW_KEYS = frozenset(field.name for field in EVENT_SCHEMA)
 _ACTION_EVENT_TYPES = frozenset(
     {
         "candidate_action",
@@ -178,41 +190,6 @@ _MANIFEST_ARTIFACTS = frozenset(
         "status.json",
     }
 )
-
-
-def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key is prohibited: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_nonfinite_json(value: str) -> None:
-    raise ValueError(f"JSON NaN or infinity is prohibited: {value}")
-
-
-def strict_json_loads(text: str, *, source: str) -> object:
-    """Decode strict, depth-bounded JSON.
-
-    ``MAX_RETAINED_PAYLOAD_DEPTH`` is the one documented container-depth limit
-    for retained documents, JSONL records, and embedded payloads.
-    """
-
-    validate_retained_json_text_depth(text, source=source)
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_pairs,
-            parse_constant=_reject_nonfinite_json,
-        )
-    except json.JSONDecodeError as error:
-        raise ValueError(f"Invalid JSON in {source}: {error}") from error
-    except RecursionError as error:
-        raise ValueError(f"Excessively nested JSON in {source}") from error
-    validate_retained_value_depth(value, source=source)
-    return value
 
 
 class _StrictDocumentError(ValueError):
@@ -354,7 +331,7 @@ def _resolve_repository(workspace: Path, repo_root: Path | str | None) -> Path:
         repository / ".git",
         repository / "uv.lock",
         repository / "configs" / "seeds" / "diagnostic_seeds.json",
-        repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
+        repository / "configs" / "metrics" / DEFAULT_METRIC_FILE,
     )
     for path in controlled_paths:
         if not path.exists() or path_has_symlink_or_reparse(path):
@@ -409,7 +386,14 @@ def _load_controlled_bundle(
         scenario,
         baseline,
     )
-    metrics = load_yaml_config(repository / "configs" / "metrics" / "diagnostic_metrics.yaml")
+    metric_dir = repository / "configs" / "metrics"
+    metric_file, metrics = _select_controlled_yaml(
+        metric_dir,
+        (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS),
+        hashes.get("metric_definition"),
+        "metric_definition",
+    )
+    _validate_metric_source(repository, metric_dir / metric_file, metrics)
     protocol_version, seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy,
@@ -438,16 +422,36 @@ def _validate_document_shapes(
     registered_seeds: tuple[int, ...],
     repository: Path,
     errors: list[str],
+    *,
+    failure_type: str | None = None,
+    failure_prefix: Mapping[str, object] | None = None,
 ) -> None:
     canonical_config = documents["canonical_config.json"]
     seed_registry = documents["seed_registry.json"]
     status = documents["status.json"]
     manifest = documents["manifest.json"]
-    sensing = "sensing_operator" in cast(dict[str, object], expected_config["scenario"])
+    scenario = cast(dict[str, object], expected_config["scenario"])
+    sensing = "sensing_operator" in scenario
     _exact_keys(canonical_config, _CANONICAL_CONFIG_KEYS, "canonical_config.json", errors)
     _exact_keys(seed_registry, _SEED_REGISTRY_KEYS, "seed_registry.json", errors)
-    _exact_keys(status, _STATUS_KEYS, "status.json", errors)
+    status_keys = _STATUS_KEYS | ({"error_type"} if failure_type else set())
+    if failure_prefix is not None:
+        status_keys = status_keys | {"raw_prefix"}
+    _exact_keys(status, status_keys, "status.json", errors)
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
+    if failure_type is not None:
+        manifest_keys = manifest_keys | {"failure_type"}
+    if "limitations_profile" in scenario:
+        manifest_keys = manifest_keys | {"limitations"}
+    governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "resource_profile" in governed_metrics:
+        manifest_keys = manifest_keys | {"worker_resources"}
+    if "experimental_charter" in governed_metrics:
+        manifest_keys = manifest_keys | {"experimental_charter"}
+        if manifest.get("experimental_charter") != governed_metrics["experimental_charter"]:
+            errors.append(
+                "Manifest experimental charter differs from the controlled draft identity"
+            )
     _exact_keys(manifest, manifest_keys, "manifest.json", errors)
 
     if canonical_config != expected_config:
@@ -458,14 +462,19 @@ def _validate_document_shapes(
     manifest_seed = manifest.get("seed")
     if not _is_integer(manifest_seed) or manifest_seed not in registered_seeds:
         errors.append("Manifest seed is not a controlled registered seed")
+    terminal = "FAILED" if failure_type is not None else "COMPLETED"
     if status != {
         "evidence_label": EVIDENCE_LABEL,
         "schema_version": SCHEMA_VERSION,
-        "completion_status": "COMPLETED",
+        "completion_status": terminal,
         "reportable": False,
         "seed": manifest_seed,
+        **({"error_type": failure_type} if failure_type is not None else {}),
+        **({"raw_prefix": failure_prefix} if failure_prefix is not None else {}),
     }:
-        errors.append("status.json does not match the exact completed diagnostic contract")
+        errors.append(
+            f"status.json does not match the exact {terminal.lower()} diagnostic contract"
+        )
 
     configuration_hashes = manifest.get("configuration_hashes")
     if not isinstance(configuration_hashes, dict):
@@ -487,7 +496,6 @@ def _validate_document_shapes(
         if any(not _is_sha256(value) for value in artifact_hashes.values()):
             errors.append("Manifest artifact_hashes contains an invalid digest")
 
-    scenario = cast(dict[str, object], expected_config["scenario"])
     policy = cast(dict[str, object], expected_config["safety_policy"])
     baseline = cast(dict[str, object], expected_config["baseline_definition"])
     metrics = cast(dict[str, object], expected_config["metric_definition"])
@@ -505,7 +513,8 @@ def _validate_document_shapes(
         "evidence_label": EVIDENCE_LABEL,
         "schema_version": SCHEMA_VERSION,
         "run_id": root.name,
-        "completion_status": "COMPLETED",
+        "completion_status": terminal,
+        **({"failure_type": failure_type} if failure_type is not None else {}),
         "reportable": False,
         "protocol_version": protocol_version,
         "config_hash_start": config_hash,
@@ -519,6 +528,10 @@ def _validate_document_shapes(
         "cpu_worker_count": 1,
         "test_status": "NOT_RUN",
     }
+    if "limitations_profile" in scenario:
+        expected_manifest_values["limitations"] = RunLimitations.for_run(
+            root.name, config_hash, guarded="guarded_review" in scenario
+        ).model_dump()
     for key, expected in expected_manifest_values.items():
         if manifest.get(key) != expected:
             errors.append(f"Manifest provenance or identity mismatch: {key}")
@@ -666,28 +679,32 @@ def _expected_event_rows(
     policy_config = cast(dict[str, object], canonical_config["safety_policy"])
     protocol_version = cast(str, canonical_config["protocol_version"])
     environment = _build_environment(scenario, protocol_version)
-    scheduled_events = _build_events(scenario, protocol_version)
-    observations = SyntheticTelemetryGenerator(
-        seed,
-        Sensor(
-            id="sensor-synthetic-diagnostic",
-            configuration_version=protocol_version,
-            detector_profile_id="detector-profile-diagnostic",
-            delay_ticks=cast(
-                int,
-                cast(dict[str, object], scenario["telemetry"])["delay_ticks"],
+    source_records: list[dict[str, object]] = []
+    if scenario_config.observation_sources is not None:
+        observations, source_records = expected_source_records(scenario_config, seed)
+    else:
+        scheduled_events = _build_events(scenario, protocol_version)
+        observations = SyntheticTelemetryGenerator(
+            seed,
+            Sensor(
+                id="sensor-synthetic-diagnostic",
+                configuration_version=protocol_version,
+                detector_profile_id="detector-profile-diagnostic",
+                delay_ticks=cast(
+                    int,
+                    cast(dict[str, object], scenario["telemetry"])["delay_ticks"],
+                ),
             ),
-        ),
-        DetectorProfile(
-            id="detector-profile-diagnostic",
-            configuration_version=protocol_version,
-            **review_detector_options(guarded),
-            noise_standard_deviation=cast(
-                float,
-                cast(dict[str, object], scenario["telemetry"])["noise_standard_deviation"],
+            DetectorProfile(
+                id="detector-profile-diagnostic",
+                configuration_version=protocol_version,
+                **review_detector_options(guarded),
+                noise_standard_deviation=cast(
+                    float,
+                    cast(dict[str, object], scenario["telemetry"])["noise_standard_deviation"],
+                ),
             ),
-        ),
-    ).generate_many(DeterministicScheduler(scheduled_events).run())
+        ).generate_many(DeterministicScheduler(scheduled_events).run())
 
     rows: list[dict[str, object]] = []
 
@@ -744,10 +761,60 @@ def _expected_event_rows(
         if guarded is not None
         else None
     )
-    defender = DiagnosticPACDDefender(compromise_threshold=0.5)
+    defender = DiagnosticPACDDefender(compromise_threshold=DIAGNOSTIC_COMPROMISE_THRESHOLD)
+    changes = iter(scenario_config.scheduled_changes())
+    upcoming = next(changes, None)
+
+    def advance(
+        target: int, start: EnvironmentState, reviews: ExpectedReviewQueue
+    ) -> EnvironmentState:
+        nonlocal upcoming
+        while upcoming is not None and upcoming.tick <= target:
+            change = upcoming
+            prior = reviews.advance(change.tick, start)
+            credential = change.kind == "credential"
+            collection, field = (
+                ("credentials", "active") if credential else ("services", "available")
+            )
+            snapshot = prior.model_dump()
+            entity = next(item for item in snapshot[collection] if item["id"] == change.target_id)
+            old_value = entity[field]
+            if old_value == change.enabled:
+                raise ValueError("schedule did not change intrinsic availability")
+            entity[field] = change.enabled
+            start = EnvironmentState.model_validate(snapshot)
+            availability = evaluate_availability(start)
+            emit(
+                "external_credential_change" if credential else "external_service_change",
+                tick=change.tick,
+                entity_id=change.target_id,
+                outcome=("renewed" if change.enabled else "expired")
+                if credential
+                else ("restored" if change.enabled else "interrupted"),
+                payload={
+                    "event_id": change.id,
+                    "intrinsic_before": old_value,
+                    "intrinsic_after": change.enabled,
+                    "state_before_sha256": canonical_sha256(prior),
+                    "state_after_sha256": canonical_sha256(start),
+                    "availability_before": expected_availability(evaluate_availability(prior)),
+                    "availability_after": expected_availability(availability),
+                },
+            )
+            if mission_timeline is not None:
+                mission_timeline.append(
+                    guarded_state_point(
+                        start, availability, external_event_id=change.id, external_kind=change.kind
+                    )
+                )
+            upcoming = next(changes, None)
+        return reviews.advance(target, start)
+
+    source_keys: dict[str, int] = {}
     for ordinal, observation in enumerate(observations, start=1):
+        source_key = source_keys.setdefault(observation.sensor_id, len(source_keys) + 1)
         if queue is not None:
-            state = queue.advance(observation.tick, state)
+            state = advance(observation.tick, state, queue)
         sensing_fields: dict[str, object] = {}
         if sensing is not None:
             subject = observation.identity_id or observation.target_id
@@ -788,11 +855,15 @@ def _expected_event_rows(
         evidence_items.append(evidence)
         benign = evidence.category == "benign_context"
         classification = "benign_negative_control" if benign else "synthetic_adversary_indicator"
+        evidence_outcome = "not_compromised" if benign else "indicator_retained"
+        if source_records:
+            classification = "unlabelled_sensor_measurement"
+            evidence_outcome = "measurement_retained"
         emit(
             "evidence",
             tick=evidence.tick,
             entity_id=evidence.subject_id or "synthetic-unknown",
-            outcome="not_compromised" if benign else "indicator_retained",
+            outcome=evidence_outcome,
             payload={
                 "classification": classification,
                 "confidence": evidence.confidence,
@@ -1134,7 +1205,7 @@ def _expected_event_rows(
                     # The signal reflects the sensing profile in effect at delivery.
                     reading = EvidenceReading(
                         observation_key=ordinal,
-                        source_key=1,
+                        source_key=source_key,
                         subject_id=evidence.subject_id,
                         measured_tick=observation.event_tick,
                         delivered_tick=observation.tick,
@@ -1153,7 +1224,8 @@ def _expected_event_rows(
     final_tick = float(max((observation.tick for observation in observations), default=0))
     if guarded is not None and queue is not None:
         final_tick = float(guarded.end_tick)
-        queue.advance(guarded.end_tick, state)
+        advance(guarded.end_tick, state, queue)
+    rows.extend(source_records)
     emit(
         "manifest",
         tick=final_tick,
@@ -1188,6 +1260,7 @@ class RetainedEvidenceValidation:
     function_availability: dict[str, object] | None = None
     profile_reliability: dict[str, object] | None = None
     user_service_friction: dict[str, object] | None = None
+    worker_resources: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -1431,10 +1504,41 @@ def _validate_string_bounds(
         errors.append(f"Could not validate {artifact_name} string bounds: {error}")
 
 
+def _validate_raw_strings(raw_table: pa.Table, raw_schema: pa.Schema, errors: list[str]) -> None:
+    _validate_string_bounds(
+        raw_table,
+        artifact_name="Raw Parquet",
+        field_limits={
+            "evidence_label": _MAX_RAW_IDENTIFIER_BYTES,
+            "schema_version": _MAX_RAW_IDENTIFIER_BYTES,
+            "run_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "event_type": _MAX_RAW_IDENTIFIER_BYTES,
+            "entity_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "action_id": _MAX_RAW_IDENTIFIER_BYTES,
+            "disposition": _MAX_RAW_IDENTIFIER_BYTES,
+            "outcome": _MAX_RAW_IDENTIFIER_BYTES,
+            "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
+            "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
+            **(
+                {
+                    "raw_event_format": len(raw_schema.metadata[b"raw_event_format"]),
+                    "configuration_hash": 64,
+                    "created_at": 32,
+                }
+                if "raw_event_format" in raw_schema.names
+                else {}
+            ),
+            **({"source_module": 64} if "source_module" in raw_schema.names else {}),
+        },
+        errors=errors,
+    )
+
+
 def _ingest_bounded_parquet(
     artifacts: Mapping[str, Path],
     *,
     expected_raw_row_count: int,
+    raw_schema: pa.Schema,
 ) -> _BoundedParquetIngestion:
     """Preflight both retained Parquet files, then materialize each at most once."""
     errors: list[str] = []
@@ -1465,7 +1569,7 @@ def _ingest_bounded_parquet(
             raw_file, raw_decoded_size = _preflight_parquet_file(
                 raw_handle,
                 artifact_name="Raw Parquet",
-                expected_schema=EVENT_SCHEMA,
+                expected_schema=raw_schema,
                 expected_row_count=expected_raw_row_count,
                 decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
                 errors=errors,
@@ -1502,30 +1606,14 @@ def _ingest_bounded_parquet(
             _validate_materialized_table(
                 raw_table,
                 artifact_name="Raw Parquet",
-                expected_schema=EVENT_SCHEMA,
+                expected_schema=raw_schema,
                 expected_row_count=expected_raw_row_count,
                 decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
                 errors=errors,
             )
             if errors:
                 return failed()
-            _validate_string_bounds(
-                raw_table,
-                artifact_name="Raw Parquet",
-                field_limits={
-                    "evidence_label": _MAX_RAW_IDENTIFIER_BYTES,
-                    "schema_version": _MAX_RAW_IDENTIFIER_BYTES,
-                    "run_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "event_type": _MAX_RAW_IDENTIFIER_BYTES,
-                    "entity_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "action_id": _MAX_RAW_IDENTIFIER_BYTES,
-                    "disposition": _MAX_RAW_IDENTIFIER_BYTES,
-                    "outcome": _MAX_RAW_IDENTIFIER_BYTES,
-                    "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
-                    "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
-                },
-                errors=errors,
-            )
+            _validate_raw_strings(raw_table, raw_schema, errors)
             if errors:
                 return failed()
             try:
@@ -1614,12 +1702,31 @@ def _ingest_bounded_parquet(
         return failed()
 
 
+def _expected_source(expected: Mapping[str, object]) -> SourceModule:
+    """Determine the producer from independently reconstructed event semantics."""
+    event = str(expected["event_type"])
+    if event == "verification":
+        return "execution.verification" if expected["outcome"] == "verified" else "harness.run"
+    if event == "baseline_decision":
+        payload = cast(dict[str, object], expected["payload"])
+        if "selection" in payload:
+            return "polymorphism.selection"
+        if "operator_class" in payload:
+            return "polymorphism.sensing"
+        if "specialist_review" in payload:
+            return "harness.matched_review"
+        return "defenders.baselines.static"
+    (source,) = EVENT_SOURCES[event]
+    return source
+
+
 def _validate_raw_events(
     artifacts: Mapping[str, Path],
     manifest: Mapping[str, object],
     canonical_config: Mapping[str, object],
     parquet_rows: tuple[dict[str, object], ...],
     expected_rows: list[dict[str, object]],
+    raw_schema: pa.Schema,
     errors: list[str],
 ) -> None:
     jsonl_path = artifacts["raw/events.jsonl"]
@@ -1678,11 +1785,31 @@ def _validate_raw_events(
     if errors:
         return
 
+    _validate_raw_row_semantics(
+        manifest, canonical_config, parquet_rows, expected_rows, raw_schema, errors
+    )
+
+
+def _validate_raw_row_semantics(
+    manifest: Mapping[str, object],
+    canonical_config: Mapping[str, object],
+    parquet_rows: tuple[dict[str, object], ...],
+    expected_rows: list[dict[str, object]],
+    raw_schema: pa.Schema,
+    errors: list[str],
+) -> None:
+    seed = manifest["seed"]
     run_id = manifest.get("run_id")
     config_hash = canonical_sha256(canonical_config)
+    raw_keys = frozenset(raw_schema.names)
+    provenance = "created_at" in raw_keys
+    if provenance:
+        # The manifest interval was validated before Parquet preflight.
+        started = datetime.fromisoformat(cast(str, manifest["started_at"]))
+        ended = datetime.fromisoformat(cast(str, manifest["ended_at"]))
     previous_tick = -1.0
     for index, row in enumerate(parquet_rows, start=1):
-        if frozenset(row) != _RAW_KEYS:
+        if frozenset(row) != raw_keys:
             errors.append(f"Raw row {index} keys are not exact")
         if row.get("sequence") != index:
             errors.append("Raw event sequences must be unique and exactly contiguous from 1")
@@ -1705,6 +1832,17 @@ def _validate_raw_events(
             "seed": seed,
             "config_hash": config_hash,
         }
+        if provenance:
+            expected_base.update(
+                raw_event_format=raw_schema.metadata[b"raw_event_format"].decode("ascii"),
+                configuration_hash=config_hash,
+            )
+            try:
+                created = parse_event_created_at(cast(str, row["created_at"]))
+                if not started <= created <= ended:
+                    errors.append(f"Raw row {index} created_at is outside the manifest interval")
+            except ValueError as error:
+                errors.append(f"Raw row {index} has invalid created_at: {error}")
         for key, expected in expected_base.items():
             if row.get(key) != expected:
                 errors.append(f"Raw row {index} identity mismatch: {key}")
@@ -1729,6 +1867,12 @@ def _validate_raw_events(
             errors.append(f"Raw row {index} payload_json is not canonical JSON")
         if index <= len(expected_rows):
             expected = expected_rows[index - 1]
+            if "source_module" in raw_keys and row.get("source_module") != _expected_source(
+                expected
+            ):
+                errors.append(
+                    f"Raw row {index} source_module differs from its reconstructed producer"
+                )
             for key in (
                 "event_type",
                 "tick",
@@ -1783,6 +1927,7 @@ def validate_retained_evidence(
     recovery = None
     outage = None
     availability = None
+    resources = None
     try:
         repository = _resolve_repository(workspace, repo_root)
         document_names = (
@@ -1871,9 +2016,12 @@ def validate_retained_evidence(
             )
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
+        metric_definition = cast(dict[str, object], expected_config["metric_definition"])
+        raw_schema = event_schema(metric_definition.get("raw_event_format"))
         ingestion = _ingest_bounded_parquet(
             artifacts,
             expected_raw_row_count=len(expected_rows),
+            raw_schema=raw_schema,
         )
         errors.extend(ingestion.errors)
         if ingestion.errors:
@@ -1893,6 +2041,16 @@ def validate_retained_evidence(
         summary_rows = ingestion.summary_rows
         summary_encoded_sha256 = ingestion.summary_encoded_sha256
         summary_file_identity = ingestion.summary_file_identity
+        if "resource_profile" in metric_definition:
+            baseline = cast(dict[str, object], expected_config["baseline_definition"])
+            resources = verified_worker_resources(
+                manifest.get("worker_resources"),
+                raw_rows,
+                run_id=root.name,
+                config_hash=canonical_sha256(expected_config),
+                condition=str(baseline["name"]),
+                os_class=str(manifest["os_class"]),
+            )
         if len(documents) == len(document_names):
             _validate_raw_events(
                 artifacts,
@@ -1900,6 +2058,7 @@ def validate_retained_evidence(
                 expected_config,
                 raw_rows,
                 expected_rows,
+                raw_schema,
                 errors,
             )
         if errors:
@@ -1946,7 +2105,13 @@ def validate_retained_evidence(
                         horizon,
                     )
                 if include_mission_recovery:
-                    recovery = mission_recovery(mission_ids, snapshots, horizon)
+                    recovery = mission_recovery(
+                        mission_ids,
+                        snapshots,
+                        horizon,
+                        includes_external_changes=scenario.service_schedule is not None,
+                        includes_credential_changes=scenario.credential_schedule is not None,
+                    )
                 if include_critical_outage and scenario.critical_mission_ids is not None:
                     outage = critical_outage(
                         mission_ids,
@@ -1991,4 +2156,5 @@ def validate_retained_evidence(
         mission_recovery=recovery,
         critical_outage=outage,
         function_availability=availability,
+        worker_resources=resources,
     )

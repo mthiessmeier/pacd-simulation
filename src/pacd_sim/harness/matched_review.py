@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 
 from pacd_sim.actions.models import DefensiveAction, action_sort_key
+from pacd_sim.constants import MATCHED_SUBMISSION_ORDINAL
 from pacd_sim.defenders.base import DefenderDecision
 from pacd_sim.defenders.baselines.static import propose_review
 from pacd_sim.defenders.observations import BaselineObservation, ReviewProposal
@@ -12,7 +13,7 @@ from pacd_sim.harness.static_review import ReviewEpisodeGate, review_action
 from pacd_sim.orchestration.coordinator import ProposalCoordinator
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
 
-SUBMISSION_ORDINAL: Final = 3
+SUBMISSION_ORDINAL: Final = MATCHED_SUBMISSION_ORDINAL
 
 
 def _bound_action_bytes(action: DefensiveAction) -> bytes:

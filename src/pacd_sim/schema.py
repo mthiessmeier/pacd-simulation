@@ -50,6 +50,16 @@ class StrictFrozenModel(BaseModel):
     )
 
 
+class DraftExperimentalCharter(StrictFrozenModel):
+    """Identity of the original TR001 draft used in the approved development handoff."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    document_id: Literal["PACD-TR001-CHARTER-001"]
+    version: Literal["0.1"]
+    status: Literal["draft_for_phase_2_implementation"]
+    source_sha256: Literal["cadf451d12594359d5aee816cb788a83f21c4a59dbcb15f408dfe5ed0a8b08dc"]
+
+
 class DiagnosticRecord(StrictFrozenModel):
     """Provenance shared by the existing v1 diagnostic wire records."""
 

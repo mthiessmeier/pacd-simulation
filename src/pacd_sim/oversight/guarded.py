@@ -235,6 +235,7 @@ class GuardedReviewQueue:
         *,
         sensing_cost: float | None = None,
         delivery: tuple[int, Observation] | None = None,
+        source_key: int = 1,
     ) -> ReviewStep:
         """Reserve exactly one governed referral, delivered evidence and eligible session."""
         if state.tick < self._now:
@@ -280,11 +281,10 @@ class GuardedReviewQueue:
             ):
                 return reject("refused", "review brief delivery does not match unused evidence")
             self._used_readings.add(ordinal)
-            # The governed full-coverage harness has one source. Keep event and sensor
-            # names and all evaluator-only labels outside the operator presentation.
+            # Presentation uses an opaque encounter-order key for the observed source.
             reading = EvidenceReading(
                 observation_key=ordinal,
-                source_key=1,
+                source_key=source_key,
                 subject_id=evidence.subject_id,
                 measured_tick=observation.event_tick,
                 delivered_tick=observation.tick,

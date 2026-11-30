@@ -139,6 +139,26 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("run_dir", type=Path)
     verify.add_argument("--workspace-root", type=Path)
     verify.add_argument(
+        "--show-sensor-coverage",
+        action="store_true",
+        help="show per-source coverage, censoring, loss and deliveries for passive sensor fixtures",
+    )
+    verify.add_argument(
+        "--show-policy-trace",
+        action="store_true",
+        help="show verified candidate, simulated review and dispatch decisions and their policy",
+    )
+    verify.add_argument(
+        "--show-registry-provenance",
+        action="store_true",
+        help="Return the verified content identities of the embedded scenario registries.",
+    )
+    verify.add_argument(
+        "--show-episode-provenance",
+        action="store_true",
+        help="show verified raw and summary digests, scenario, condition and revision",
+    )
+    verify.add_argument(
         "--show-event-sequence",
         action="store_true",
         help="include the ordered synthetic source events and their digest after verification",
@@ -159,6 +179,26 @@ def _parser() -> argparse.ArgumentParser:
         "--plan", type=Path, help="account for cells in a development comparison plan"
     )
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
+    metrics.add_argument(
+        "--negative-controls",
+        action="store_true",
+        help="Reconcile benign administrative controls for a verified run or pinned plan.",
+    )
+    metrics.add_argument(
+        "--fairness-modes",
+        action="store_true",
+        help="Attribute verified development observations to the modes in a pinned plan.",
+    )
+    metrics.add_argument(
+        "--paired-resources",
+        action="store_true",
+        help="Account for observed worker resources across the pinned plan's matched pairs.",
+    )
+    metrics.add_argument(
+        "--attempt-safety",
+        action="store_true",
+        help="reconstruct safety observations for all attempts in a pinned comparison plan",
+    )
     metrics.add_argument("--register-sha256", help="require the canonical register digest")
     metrics.add_argument(
         "--profile-decay",
@@ -285,6 +325,10 @@ def _verify_command(arguments: argparse.Namespace) -> int:
         workspace_root=workspace,
         repo_root=repository,
         include_event_sequence=arguments.show_event_sequence,
+        include_episode_provenance=arguments.show_episode_provenance,
+        include_registry_provenance=arguments.show_registry_provenance,
+        include_policy_trace=arguments.show_policy_trace,
+        include_sensor_coverage=arguments.show_sensor_coverage,
     )
     payload = result.to_dict()
     payload["status"] = "VERIFIED" if result.valid else "INVALID"
@@ -337,6 +381,20 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
+        if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--fairness-modes requires --plan and --plan-sha256")
+        if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--attempt-safety requires --plan and --plan-sha256")
+        if (
+            arguments.negative_controls
+            and arguments.run_dir is None
+            and (arguments.plan is None or arguments.plan_sha256 is None)
+        ):
+            raise ValueError(
+                "--negative-controls requires a retained run or --plan and --plan-sha256"
+            )
+        if arguments.paired_resources and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--paired-resources requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
             raise ValueError("--plan-sha256 requires --plan")
         if arguments.plan is not None:
@@ -349,6 +407,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     repository,
                     arguments.plan_sha256,
                     planned=True,
+                    include_attempt_safety=arguments.attempt_safety,
+                    include_paired_resources=arguments.paired_resources,
+                    include_fairness_modes=arguments.fairness_modes,
+                    include_negative_controls=arguments.negative_controls,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,
@@ -419,6 +481,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_critical_outage=arguments.command == "metrics" and arguments.critical_outage,
         include_review_routing=arguments.command == "metrics" and arguments.review_routing,
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
+        include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
     )
     payload = verification.to_dict()
     if not verification.valid or material is None:
@@ -428,7 +491,12 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
 
     payload["status"] = "VERIFIED"
     if arguments.command == "metrics":
-        metrics = episode_dispositions(material.episode, material.guarded_review)
+        metrics = episode_dispositions(
+            material.episode,
+            material.guarded_review,
+            worker_resources=material.worker_resources,
+            negative_controls=material.negative_controls,
+        )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
         payload["metrics_sha256"] = canonical_sha256(metrics)

@@ -10,17 +10,19 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 import pyarrow.parquet as pq
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
     DiagnosticRecord,
+    DraftExperimentalCharter,
     NonemptyText,
     Sha256Digest,
     Signed64Count,
@@ -55,10 +57,58 @@ class ArtifactHashes(StrictFrozenModel):
     status: Sha256Digest = Field(alias="status.json")
 
 
+class RunLimitations(StrictFrozenModel):
+    """Versioned categorical limits bound to one completed diagnostic's provenance."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+
+    profile: Literal["diagnostic_v1"]
+    run_id: StableId
+    config_hash: Sha256Digest
+    fixture: Literal["scripted_identity", "guarded_dependency"]
+    verification: Literal["local_cooperative_binding_only"]
+    model: Literal["synthetic_identity_state_only", "binary_dependency_availability_only"]
+    missingness: Literal["mission_availability_unobserved", "outside_guarded_horizon_unobserved"]
+
+    @model_validator(mode="after")
+    def _require_matching_categories(self) -> Self:
+        guarded = self.fixture == "guarded_dependency"
+        binary_model = self.model == "binary_dependency_availability_only"
+        bounded_horizon = self.missingness == "outside_guarded_horizon_unobserved"
+        if binary_model != guarded or bounded_horizon != guarded:
+            raise ValueError("Run limitation categories must describe the same governed fixture")
+        return self
+
+    @classmethod
+    def for_run(cls, run_id: str, config_hash: str, *, guarded: bool) -> Self:
+        return cls(
+            profile="diagnostic_v1",
+            run_id=run_id,
+            config_hash=config_hash,
+            fixture="guarded_dependency" if guarded else "scripted_identity",
+            verification="local_cooperative_binding_only",
+            model="binary_dependency_availability_only"
+            if guarded
+            else "synthetic_identity_state_only",
+            missingness="outside_guarded_horizon_unobserved"
+            if guarded
+            else "mission_availability_unobserved",
+        )
+
+
 class RunManifest(DiagnosticRecord):
     """Typed v1 manifest. A failure can amend an already-built manifest."""
 
     run_id: StableId
+    experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    limitations: RunLimitations | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    worker_resources: WorkerResources | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     seed: Signed64Count
     started_at: str
     ended_at: str
@@ -106,6 +156,28 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "experimental_charter" in self.model_fields_set:
+            if not isinstance(self.experimental_charter, DraftExperimentalCharter):
+                raise ValueError("Manifest charter must be a typed reference when present")
+            DraftExperimentalCharter.model_validate(self.experimental_charter)
+        if "worker_resources" in self.model_fields_set:
+            if not isinstance(self.worker_resources, WorkerResources):
+                raise ValueError("Manifest worker resources must be a typed record when present")
+            resources = WorkerResources.model_validate(self.worker_resources)
+            if resources != self.worker_resources:
+                raise ValueError("Manifest worker decisions must retain their validated types")
+            if resources.run_id != self.run_id or resources.config_sha256 != self.config_hash_start:
+                raise ValueError(
+                    "Worker resource measurements must bind the same run and configuration"
+                )
+        if self.limitations is not None or "limitations" in self.model_fields_set:
+            if not isinstance(self.limitations, RunLimitations):
+                raise ValueError("Manifest limitations must be a typed record when present")
+            # Pydantic can pass an existing parent directly to this validator. model_copy
+            # permits unchecked replacements, so validate the child on that path too.
+            limits = RunLimitations.model_validate(self.limitations)
+            if limits.run_id != self.run_id or limits.config_hash != self.config_hash_start:
+                raise ValueError("Manifest limitations must bind the same run and configuration")
         if self.producer_commit is not None and (
             self.producer_commit != self.code_commit or self.dirty_state
         ):
@@ -249,6 +321,41 @@ def write_canonical_json(
     with target.open("xb") as handle:
         handle.write(canonical_json_bytes(value))
     return target
+
+
+def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key is prohibited: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_json(value: str) -> None:
+    raise ValueError(f"JSON NaN or infinity is prohibited: {value}")
+
+
+def strict_json_loads(text: str, *, source: str) -> object:
+    """Decode strict, depth-bounded JSON.
+
+    ``MAX_RETAINED_PAYLOAD_DEPTH`` is the one documented container-depth limit
+    for retained documents, JSONL records, and embedded payloads.
+    """
+
+    validate_retained_json_text_depth(text, source=source)
+    try:
+        value = json.loads(
+            text,
+            object_pairs_hook=_reject_duplicate_pairs,
+            parse_constant=_reject_nonfinite_json,
+        )
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON in {source}: {error}") from error
+    except RecursionError as error:
+        raise ValueError(f"Excessively nested JSON in {source}") from error
+    validate_retained_value_depth(value, source=source)
+    return value
 
 
 def _normalize_semantic(value: object, *, key: str | None = None) -> object:
@@ -421,6 +528,9 @@ def build_manifest(
     artifact_hashes: Mapping[str, str],
     test_status: str = "NOT_RUN",
     producer_commit: str | None = None,
+    limitations: RunLimitations | None = None,
+    worker_resources: WorkerResources | None = None,
+    experimental_charter: DraftExperimentalCharter | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -435,6 +545,13 @@ def build_manifest(
             "reportable": False,
             "code_commit": code_commit,
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
+            **({"limitations": limitations} if limitations is not None else {}),
+            **({"worker_resources": worker_resources} if worker_resources is not None else {}),
+            **(
+                {"experimental_charter": experimental_charter}
+                if experimental_charter is not None
+                else {}
+            ),
             "dirty_state": dirty_state,
             "python_version": python_version,
             "lockfile_hash": lockfile_hash,
@@ -482,6 +599,14 @@ def write_sha256s(
 ) -> Path:
     """Create the conventional checksum list with a diagnostic-label header."""
     target = assert_write_path(Path(run_dir) / "SHA256SUMS.txt", workspace_root)
+    encoded = checksum_index_bytes(hashes)
+    with target.open("xb") as handle:
+        handle.write(encoded)
+    return target
+
+
+def checksum_index_bytes(hashes: Mapping[str, str]) -> bytes:
+    """Canonical physical checksum index retained before the final manifest write."""
     lines = [f"# evidence_label={EVIDENCE_LABEL}"]
     for relative_name, digest in sorted(hashes.items()):
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -490,6 +615,4 @@ def write_sha256s(
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"Unsafe checksum path: {relative_name}")
         lines.append(f"{digest}  {relative.as_posix()}")
-    with target.open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(lines) + "\n")
-    return target
+    return ("\n".join(lines) + "\n").encode("utf-8")

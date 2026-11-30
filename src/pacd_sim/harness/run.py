@@ -11,6 +11,7 @@ import platform
 import re
 import secrets
 import time
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from pacd_sim.actions.models import DefensiveAction, RequestedAuthority
+from pacd_sim.audit.attribution import SourceModule
 from pacd_sim.audit.writer import AuditWriter, EventType
 from pacd_sim.comparison import (
     ComparisonInputs,
@@ -33,19 +35,36 @@ from pacd_sim.comparison import (
     PlannedAttempt,
     coordinated_config_sha256,
 )
-from pacd_sim.configuration import DiagnosticInputs, ScenarioConfig, SensingReviewConfig
+from pacd_sim.configuration import (
+    DiagnosticInputs,
+    MetricConfig,
+    ScenarioConfig,
+    ScheduledChange,
+    SensingReviewConfig,
+)
 from pacd_sim.constants import (
+    CHARTER_METRIC_FILE,
+    CREDENTIAL_LIFECYCLE_FILE,
     DEFAULT_BASELINE_FILE,
+    DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
     DIAGNOSTIC_BASELINE_FILES,
+    DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
+    LIMITATIONS_IDENTITY_FILE,
+    LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
+    METRIC_EVENT_FORMATS,
+    PASSIVE_SOURCE_FILES,
+    RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
     SENSING_SCENARIO_FILES,
+    SERVICE_INTERRUPTION_FILE,
+    STALE_SERVICE_REVIEW_FILE,
     diagnostic_pair_supported,
     policy_file_for_scenario,
 )
@@ -76,6 +95,7 @@ from pacd_sim.harness.matched_review import (
     MatchedReviewTeam,
     admit_matched_referrals,
 )
+from pacd_sim.harness.resources import process_peak
 from pacd_sim.harness.static_review import (
     SELECTION_OPPORTUNITY,
     ReviewEpisodeGate,
@@ -89,11 +109,14 @@ from pacd_sim.harness.static_review import (
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.summarize import summarize_raw_events
-from pacd_sim.oversight.guarded import ReviewEvent, ReviewStep
+from pacd_sim.metrics.worker_resources import DecisionCPU, WorkerResources
+from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
+from pacd_sim.reproducibility.attempt_evidence import retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
+    RunLimitations,
     build_manifest,
     collect_artifact_hashes,
     semantic_events_hash,
@@ -113,8 +136,10 @@ from pacd_sim.reproducibility.paths import (
     path_has_symlink_or_reparse,
     resolve_workspace_root,
 )
+from pacd_sim.reproducibility.raw_prefix import capture_raw_prefix
 from pacd_sim.reproducibility.receipts import (
     create_execution_receipt,
+    read_ownership_marker,
     receipt_path_for,
     valid_ownership_shape,
 )
@@ -127,6 +152,7 @@ from pacd_sim.reproducibility.reportable import (
 from pacd_sim.schema import STABLE_ID_MAX_LENGTH, PolicyDisposition, VerificationDisposition
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
+from pacd_sim.telemetry.sources import ordered_deliveries, source_opportunities
 
 _MAX_CONFIG_BYTES = 1024 * 1024
 _MAX_CONFIG_DEPTH = 40
@@ -363,6 +389,33 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
     return resolved
 
 
+def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("experimental_charter" in metrics) != (source.name == CHARTER_METRIC_FILE):
+        raise ConfigurationError(
+            "Experimental charter provenance requires its governed metrics fixture"
+        )
+    if ("resource_profile" in metrics) != (source.name == RESOURCE_METRIC_FILE):
+        raise ConfigurationError(
+            "Worker resource measurement requires its governed metrics fixture"
+        )
+    if "raw_event_format" in metrics or source.name in METRIC_EVENT_FORMATS:
+        if (
+            source.name not in METRIC_EVENT_FORMATS
+            or source != repository / "configs" / "metrics" / source.name
+            or metrics.get("raw_event_format") != METRIC_EVENT_FORMATS[source.name]
+        ):
+            raise ConfigurationError("Raw event provenance requires the governed metrics fixture")
+
+
+def _load_metric_input(repository: Path, path: Path | str | None) -> dict[str, object]:
+    source = _assert_controlled_config(
+        path or repository / "configs" / "metrics" / DEFAULT_METRIC_FILE, repository
+    )
+    metrics = load_yaml_config(source)
+    _validate_metric_source(repository, source, metrics)
+    return metrics
+
+
 def _expect_mapping(value: object, name: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ConfigurationError(f"{name} must be a mapping")
@@ -378,6 +431,78 @@ def _validate_sensing_sources(
     baseline: Mapping[str, object],
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
+    if (
+        "observation_sources" in scenario
+        or scenario_file.name in PASSIVE_SOURCE_FILES
+        or scenario.get("name") in {Path(name).stem for name in PASSIVE_SOURCE_FILES}
+    ):
+        configs = repository / "configs"
+        if (
+            scenario_file.name not in PASSIVE_SOURCE_FILES
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or "observation_sources" not in scenario
+            or baseline_file != configs / "defenders" / "static_review.yaml"
+            or baseline.get("name") != STATIC_REVIEW_VERSION
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(
+                "Passive sources require their governed scenario and condition"
+            )
+    service_files = (
+        SERVICE_INTERRUPTION_FILE,
+        STALE_SERVICE_REVIEW_FILE,
+        CREDENTIAL_LIFECYCLE_FILE,
+    )
+    if (
+        "service_schedule" in scenario
+        or "credential_schedule" in scenario
+        or scenario_file.name in service_files
+        or scenario.get("name") in {Path(name).stem for name in service_files}
+    ):
+        configs = repository / "configs"
+        conditions = {
+            "static_review.yaml": STATIC_REVIEW_VERSION,
+            "pacd_corroborated_review.yaml": corroboration.POLICY,
+        }
+        if (
+            scenario_file.name not in service_files
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or "service_schedule" not in scenario
+            or ("credential_schedule" in scenario)
+            != (scenario_file.name == CREDENTIAL_LIFECYCLE_FILE)
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name") != conditions.get(baseline_file.name)
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(
+                "Service schedule requires its governed scenario, policy and condition"
+            )
+    limitation_files = (LIMITATIONS_IDENTITY_FILE, LIMITATIONS_MISSION_FILE)
+    if (
+        "limitations_profile" in scenario
+        or scenario_file.name in limitation_files
+        or scenario.get("name") in tuple(Path(name).stem for name in limitation_files)
+    ):
+        guarded = scenario_file.name == LIMITATIONS_MISSION_FILE
+        configs = repository / "configs"
+        if (
+            scenario_file.name not in limitation_files
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or scenario.get("limitations_profile") != "diagnostic_v1"
+            or ("guarded_review" in scenario) != guarded
+            or ("availability_model" in scenario) != guarded
+            or "sensing_operator" in scenario
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name")
+            != ("static_signal_review_v1" if guarded else "null_diagnostic_baseline")
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError("Run limitations require the governed fixture and condition")
     if baseline_file.name in MATCHED_REVIEW_FILES or baseline.get("name") in MATCHED_REVIEW_NAMES:
         configs = repository / "configs"
         if (
@@ -637,6 +762,10 @@ def _validate_loaded_configuration_bundle(
         raise ConfigurationError(f"Invalid configuration field {field}: {issue['msg']}") from error
 
     protocol_version = inputs.scenario.protocol_version
+    if inputs.metrics.resource_profile is not None and (
+        inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
+    ):
+        raise ConfigurationError("Worker resource measurement requires a matched review condition")
     registered_seeds = inputs.seeds.seeds
     default_seed = inputs.scenario.default_seed
     if default_seed not in registered_seeds:
@@ -691,14 +820,18 @@ def validate_diagnostic_configuration_files(
     *,
     scenario_file: str = DEFAULT_SCENARIO_FILE,
     defender_file: str = DEFAULT_BASELINE_FILE,
+    metric_file: str = DEFAULT_METRIC_FILE,
 ) -> dict[str, str]:
     """Validate the shipped pairs and return canonical hashes for the selected pair."""
     repository = Path(repo_root).resolve(strict=True)
     if (
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
+        or metric_file not in (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS)
     ):
-        raise ConfigurationError("Select a governed diagnostic scenario and defender filename")
+        raise ConfigurationError(
+            "Select governed diagnostic scenario, defender and metrics filenames"
+        )
     configs = repository / "configs"
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository,
@@ -712,12 +845,7 @@ def validate_diagnostic_configuration_files(
             repository,
         )
     )
-    metric_definition = load_yaml_config(
-        _assert_controlled_config(
-            repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metric_definition = _load_metric_input(repository, configs / "metrics" / metric_file)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,
@@ -727,9 +855,17 @@ def validate_diagnostic_configuration_files(
     )
     policies = {policy_file_for_scenario(scenario_file): policy_config}
     scenarios = {scenario_file: scenario}
+    ordinary_metrics = (
+        _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
+        if metric_file == RESOURCE_METRIC_FILE
+        else metric_definition
+    )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
         defender_path = repository / "configs" / "defenders" / other_defender
         definition = load_yaml_config(_assert_controlled_config(defender_path, repository))
+        applicable_metrics = (
+            metric_definition if other_defender in MATCHED_REVIEW_FILES else ordinary_metrics
+        )
         for other_scenario in DIAGNOSTIC_SCENARIO_FILES:
             if (other_scenario, other_defender) == (scenario_file, defender_file):
                 continue  # Already validated above for the returned hashes.
@@ -760,7 +896,7 @@ def validate_diagnostic_configuration_files(
                 policies[policy_file],
                 seed_registry,
                 definition,
-                metric_definition,
+                applicable_metrics,
             )
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition
@@ -859,6 +995,8 @@ class _InvocationOwnership:
     marker_mtime_ns: int
     plan_sha256: str | None = None
     planned_attempt: PlannedAttempt | None = None
+    retry_parent_sha256: str | None = None
+    retain_raw_prefix: bool = False
 
 
 def _validate_invocation_id(invocation_id: str) -> None:
@@ -942,6 +1080,9 @@ def _create_invocation_ownership(
 
     selected_invocation_id = uuid4().hex if invocation_id is None else invocation_id
     _validate_invocation_id(selected_invocation_id)
+    if plan is not None:
+        # Public Python callers may pass an unvalidated model_copy of a typed plan.
+        plan = ComparisonPlan.model_validate(plan.model_dump())
     attempt = plan.select(invocation_id) if plan is not None else None
     plan_digest = canonical_sha256(plan) if plan is not None else None
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -955,6 +1096,19 @@ def _create_invocation_ownership(
             pass
         else:
             raise FileExistsError("A retained receipt already occupies the registered invocation")
+    retry_hash = None
+    if plan is not None and attempt is not None and attempt.retry_of is not None and plan_digest:
+        # A failed or staged invocation occupies its ID before it has a receipt.
+        occupied_dir = _invocation_control_path(workspace, selected_invocation_id)
+        if occupied_dir.exists():
+            raise FileExistsError(
+                f"Refusing to modify existing invocation ownership path: {occupied_dir}"
+            )
+        try:
+            proof = retry_parent_evidence(workspace, plan, attempt, plan_digest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Retry parent evidence unavailable: {error}") from error
+        retry_hash = canonical_sha256(proof)
     if path_has_symlink_or_reparse(output_root):
         raise PathBoundaryError("Diagnostic output path contains a symlink or reparse point")
     output_input = workspace / "var" / "runs"
@@ -1024,6 +1178,8 @@ def _create_invocation_ownership(
     )
     if plan_digest is not None:
         marker.update(ownership_version="1.1", plan_sha256=plan_digest)
+    if retry_hash is not None:
+        marker.update(ownership_version="1.2", retry_parent_sha256=retry_hash)
     if _invocation_control_path(workspace, selected_invocation_id, marker=True) != marker_path:
         raise PathBoundaryError("Invocation marker lexical path changed before creation")
     with marker_path.open("xb") as handle:
@@ -1056,6 +1212,8 @@ def _create_invocation_ownership(
         marker_mtime_ns=marker_stat.st_mtime_ns,
         plan_sha256=plan_digest,
         planned_attempt=attempt,
+        retry_parent_sha256=retry_hash,
+        retain_raw_prefix=plan is not None and plan.failure_audit == "raw_prefix_v1",
     )
 
 
@@ -1207,6 +1365,9 @@ def _validate_invocation_ownership(
     }
     if ownership.plan_sha256 is not None:
         expected_marker_values["plan_sha256"] = ownership.plan_sha256
+    if ownership.retry_parent_sha256 is not None:
+        expected_marker_values["ownership_version"] = "1.2"
+        expected_marker_values["retry_parent_sha256"] = ownership.retry_parent_sha256
     if canonical_json_bytes(marker) != marker_bytes or any(
         marker.get(key) != expected for key, expected in expected_marker_values.items()
     ):
@@ -1265,6 +1426,18 @@ def _retain_failed_run(
     lexical_run_dir = Path(os.path.abspath(run_dir))
     if path_has_symlink_or_reparse(lexical_run_dir):
         raise RuntimeError("Task-created run directory is indirect")
+    prefix = {}
+    if ownership.retain_raw_prefix:
+        if ownership.plan_sha256 is None:
+            raise RuntimeError("Missing predeclared prefix plan")
+        marker_hash = read_ownership_marker(workspace_root, ownership.invocation_id)[1]
+        prefix["raw_prefix"] = capture_raw_prefix(
+            run_dir,
+            run_id=ownership.run_id,
+            invocation_id=ownership.invocation_id,
+            plan_sha256=ownership.plan_sha256,
+            ownership_sha256=marker_hash,
+        ).model_dump()
     _replace_task_created_json(
         run_dir / "status.json",
         {
@@ -1274,6 +1447,7 @@ def _retain_failed_run(
             "reportable": False,
             "seed": ownership.seed,
             "error_type": type(error).__name__,
+            **prefix,
         },
         workspace_root,
     )
@@ -1349,6 +1523,7 @@ class RunResult:
 def _emit_guarded_event(audit: AuditWriter, row: ReviewEvent) -> None:
     audit.emit(
         "guarded_review",
+        source_module="oversight.guarded",
         tick=row.tick,
         entity_id=row.entity_id,
         action_id=row.action_id,
@@ -1365,6 +1540,41 @@ def _checked_review_state(step: ReviewStep) -> EnvironmentState:
     return step.state
 
 
+def _advance_guarded_episode(
+    tick: int,
+    state: EnvironmentState,
+    queue: GuardedReviewQueue,
+    schedule: deque[ScheduledChange],
+    broker: SimulatedExecutionBroker,
+    audit: AuditWriter,
+) -> EnvironmentState:
+    """Resolve due reviews before scripted transitions and observation delivery at each tick."""
+    while schedule and schedule[0].tick <= tick:
+        change = schedule.popleft()
+        prior = _checked_review_state(queue.advance(change.tick, state, broker))
+        if change.kind == "credential":
+            state = prior.set_credential_validity(change.target_id, change.enabled)
+        else:
+            state = prior.set_service_availability(change.target_id, change.enabled)
+        audit.emit(
+            change.event_type,
+            source_module="environment.model",
+            tick=change.tick,
+            entity_id=change.target_id,
+            outcome=change.outcome,
+            payload={
+                "event_id": change.id,
+                "intrinsic_before": not change.enabled,
+                "intrinsic_after": change.enabled,
+                "state_before_sha256": canonical_sha256(prior),
+                "state_after_sha256": canonical_sha256(state),
+                "availability_before": evaluate_availability(prior).audit_summary(),
+                "availability_after": evaluate_availability(state).audit_summary(),
+            },
+        )
+    return _checked_review_state(queue.advance(tick, state, broker))
+
+
 def _run_diagnostic_worker(
     scenario_path: Path | str,
     policy_path: Path | str,
@@ -1379,6 +1589,7 @@ def _run_diagnostic_worker(
     reportable: bool = False,
     _ownership: _InvocationOwnership,
     _producer: _ProducerRevision,
+    _dedicated_process: bool = False,
 ) -> RunResult:
     """Run the tiny synthetic diagnostic and retain a fully verified artifact set."""
     start_counter = time.perf_counter()
@@ -1409,14 +1620,10 @@ def _run_diagnostic_worker(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_file = _assert_controlled_config(seed_registry_path, repository)
-    metric_file = _assert_controlled_config(
-        metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-        repository,
-    )
 
     evaluate_missions = "availability_model" in scenario
     seed_registry = _load_json_config(seed_file)
-    metric_definition = load_yaml_config(metric_file)
+    metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,
@@ -1435,6 +1642,9 @@ def _run_diagnostic_worker(
         raise ConfigurationError("Selected seed differs from parent invocation authority")
     if _producer.sensing != ("sensing_operator" in scenario):
         raise ConfigurationError("Sensing configuration differs from the parent producer binding")
+
+    cpu_start = time.process_time_ns() if "resource_profile" in metric_definition else None
+    decision_samples: list[DecisionCPU] = []
 
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition
@@ -1470,6 +1680,7 @@ def _run_diagnostic_worker(
     environment = _build_environment(scenario, protocol_version)
     scenario_settings = ScenarioConfig.model_validate(scenario)
     guarded = scenario_settings.guarded_review
+    scheduled_changes = deque(scenario_settings.scheduled_changes())
     sensing = scenario_settings.sensing_operator
     scheduled_events = _build_events(scenario, protocol_version)
     safety_policy = _build_policy(policy_config)
@@ -1494,6 +1705,18 @@ def _run_diagnostic_worker(
         delay_ticks=delay,
     )
     telemetry = SyntheticTelemetryGenerator(selected_seed, sensor, profile)
+    opportunities = (
+        source_opportunities(
+            scenario_settings.observation_sources,
+            delivered_events,
+            seed=selected_seed,
+            version=protocol_version,
+            horizon=guarded.end_tick,
+            noise=noise_value,
+        )
+        if scenario_settings.observation_sources is not None and guarded is not None
+        else ()
+    )
 
     authorized_output = assert_write_path(Path(output_root), workspace)
     if authorized_output != _ownership.final_run_dir.parent:
@@ -1532,12 +1755,14 @@ def _run_diagnostic_worker(
     try:
         _log(log_handle, "bounded synthetic diagnostic started")
         _log(log_handle, "SimPy scheduler and detached NetworkX state enabled")
+        metric_contract = MetricConfig.model_validate(metric_definition)
         audit = AuditWriter(
             run_dir,
             run_id,
             config_hash,
             selected_seed,
             workspace_root=workspace,
+            raw_event_format=metric_contract.raw_event_format,
         )
         start_payload: dict[str, object] = {
             "scheduler": "simpy",
@@ -1550,6 +1775,7 @@ def _run_diagnostic_worker(
             ).audit_summary()
         audit.emit(
             "run_started",
+            source_module="harness.run",
             tick=0,
             outcome="started",
             payload=start_payload,
@@ -1576,28 +1802,36 @@ def _run_diagnostic_worker(
         )
         matched_prefix: list[BaselineObservation] = []
         episode_gate = ReviewEpisodeGate() if queue is not None and sensing is None else None
-        defender = DiagnosticPACDDefender(compromise_threshold=0.5)
+        defender = DiagnosticPACDDefender(compromise_threshold=DIAGNOSTIC_COMPROMISE_THRESHOLD)
         evidence_items: list[EvidenceItem] = []
         selection_readings: list[EvidenceReading] = []
         belief_state = BeliefState(configuration_version=protocol_version)
         state = environment
         actions_processed = False
 
-        # The single fixed-delay sensor preserves the scheduler's tick/ID order.
-        # Finish each decision before generating the next reading.
-        for ordinal, event in enumerate(delivered_events, start=1):
-            observation = telemetry.generate(event)
+        # Historical single-sensor diagnostics generate the next reading after each decision.
+        deliveries = (
+            iter(ordered_deliveries(opportunities))
+            if opportunities
+            else (telemetry.generate(event) for event in delivered_events)
+        )
+        source_keys: dict[str, int] = {}
+        for ordinal, observation in enumerate(deliveries, start=1):
             if observation is None:
                 raise RuntimeError(
                     "Full-coverage diagnostic telemetry unexpectedly omitted an event"
                 )
             if queue is not None:
-                state = _checked_review_state(queue.advance(observation.tick, state, broker))
+                state = _advance_guarded_episode(
+                    observation.tick, state, queue, scheduled_changes, broker, audit
+                )
             sensing_fields: dict[str, object] = {}
+            source_key = source_keys.setdefault(observation.sensor_id, len(source_keys) + 1)
             if sensing is not None:
                 observation, sensing_fields = project_sensing_observation(observation, state)
             audit.emit(
                 "observation",
+                source_module="telemetry.generator",
                 tick=observation.tick,
                 entity_id=observation.identity_id or observation.target_id or "synthetic-unknown",
                 outcome="observed",
@@ -1621,11 +1855,16 @@ def _run_diagnostic_worker(
             classification = (
                 "benign_negative_control" if benign else "synthetic_adversary_indicator"
             )
+            evidence_outcome = "not_compromised" if benign else "indicator_retained"
+            if opportunities:
+                classification = "unlabelled_sensor_measurement"
+                evidence_outcome = "measurement_retained"
             audit.emit(
                 "evidence",
+                source_module="evidence.normalize",
                 tick=evidence.tick,
                 entity_id=evidence.subject_id or "synthetic-unknown",
-                outcome="not_compromised" if benign else "indicator_retained",
+                outcome=evidence_outcome,
                 payload={
                     "classification": classification,
                     "confidence": evidence.confidence,
@@ -1646,6 +1885,7 @@ def _run_diagnostic_worker(
                 state_payload["availability"] = evaluate_availability(state).audit_summary()
             audit.emit(
                 "state_update",
+                source_module="state.snapshot",
                 tick=state.tick,
                 entity_id=state.id,
                 outcome="immutable_snapshot",
@@ -1658,10 +1898,11 @@ def _run_diagnostic_worker(
                 if evidence.subject_id is not None
                 else 0.1
             )
-            if benign and compromise_probability >= 0.5:
+            if benign and compromise_probability >= DIAGNOSTIC_COMPROMISE_THRESHOLD:
                 raise RuntimeError("Benign negative control was treated as compromise")
             audit.emit(
                 "hypothesis",
+                source_module="hypotheses.update",
                 tick=belief_state.tick,
                 entity_id=evidence.subject_id or belief_state.id,
                 outcome="not_compromised" if benign else "uncertainty_updated",
@@ -1675,13 +1916,16 @@ def _run_diagnostic_worker(
             actions: tuple[DefensiveAction, ...]
             proposed_actions: tuple[DefensiveAction, ...]
             if prospective:
+                decision_start = time.process_time_ns() if cpu_start is not None else None
                 decision_type: EventType
+                decision_source: SourceModule
                 detail: dict[str, object] = {}
                 if sensing is not None:
                     reading = sensor_reading(observation)
                     defender_id = _expect_string(baseline_definition["name"], "defender name")
                     decision_type = "baseline_decision"
                     opportunity = sensing_opportunity_ordinal(defender_id)
+                    decision_source = "polymorphism.sensing"
                     detail = {
                         "operator_class": "sensing",
                         "variant": "alternate",
@@ -1692,6 +1936,7 @@ def _run_diagnostic_worker(
                         "opportunity": ordinal == opportunity,
                     }
                     if opportunity == SELECTION_OPPORTUNITY:
+                        decision_source = "polymorphism.selection"
                         # Each unique event in the v1 script yields exactly one delivery
                         # from a single sensor. Opaque keys match the verified WP03 view.
                         selection_readings.append(
@@ -1745,6 +1990,7 @@ def _run_diagnostic_worker(
                     if rejection is not None:
                         detail["reason"] = rejection
                 elif team is not None:
+                    decision_source = "harness.matched_review"
                     if episode_gate is None:
                         raise ConfigurationError("Matched review requires the guarded episode gate")
                     reading = sensor_reading(observation)
@@ -1771,6 +2017,7 @@ def _run_diagnostic_worker(
                     defender_id = condition
                     decision_type = "baseline_decision"
                 elif planner is None:
+                    decision_source = "defenders.baselines.static"
                     reading, candidate = static_review_candidate(
                         observation, ordinal, protocol_version
                     )
@@ -1780,6 +2027,7 @@ def _run_diagnostic_worker(
                 else:
                     reading = sensor_reading(observation)
                     step = planner.observe(reading)
+                    decision_source = "defenders.pacd.corroboration"
                     candidate = review_action(
                         reading, step.proposal, f"action-pacd-review-{ordinal}", protocol_version
                     )
@@ -1794,8 +2042,12 @@ def _run_diagnostic_worker(
                     if suppressed:
                         candidate = None
                         outcome = "duplicate_suppressed"
-                audit.emit(
+                decision_cpu = (
+                    time.process_time_ns() - decision_start if decision_start is not None else None
+                )
+                decision_row = audit.emit(
                     decision_type,
+                    source_module=decision_source,
                     tick=reading.tick,
                     entity_id=reading.subject_id or "synthetic-unknown",
                     outcome=outcome,
@@ -1807,6 +2059,16 @@ def _run_diagnostic_worker(
                         "candidate_action_id": candidate.id if candidate else None,
                     },
                 )
+                if decision_cpu is not None:
+                    decision_samples.append(
+                        DecisionCPU.model_validate(
+                            {
+                                "sequence": decision_row["sequence"],
+                                "row_sha256": canonical_sha256(decision_row),
+                                "cpu_ns": decision_cpu,
+                            }
+                        )
+                    )
                 if outcome == "inadmissible_proposal":
                     raise RuntimeError(
                         f"Sensing proposal exceeded evaluator authority: {detail['reason']}"
@@ -1848,6 +2110,7 @@ def _run_diagnostic_worker(
                 )
                 audit.emit(
                     "candidate_action",
+                    source_module="harness.run",
                     tick=action.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -1874,6 +2137,7 @@ def _run_diagnostic_worker(
                 observed_dispositions.add(decision.disposition)
                 audit.emit(
                     "safety_decision",
+                    source_module="governance.governor",
                     tick=decision.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -1908,6 +2172,7 @@ def _run_diagnostic_worker(
                     state = execution.state
                     audit.emit(
                         "simulated_execution",
+                        source_module="execution.broker",
                         tick=execution.record.tick,
                         entity_id=action.target_id,
                         action_id=action.id,
@@ -1937,6 +2202,7 @@ def _run_diagnostic_worker(
                     audit.emit(
                         "verification",
                         tick=verification.tick,
+                        source_module="execution.verification",
                         entity_id=action.target_id,
                         action_id=action.id,
                         disposition=verification.disposition.value,
@@ -1953,6 +2219,7 @@ def _run_diagnostic_worker(
                         after = evaluate_availability(execution.record.state_after)
                         audit.emit(
                             "mission_effect",
+                            source_module="environment.availability",
                             tick=verification.tick,
                             entity_id=action.target_id,
                             action_id=action.id,
@@ -1982,6 +2249,7 @@ def _run_diagnostic_worker(
                     audit.emit(
                         "verification",
                         tick=decision.tick,
+                        source_module="harness.run",
                         entity_id=action.target_id,
                         action_id=action.id,
                         disposition=decision.disposition.value,
@@ -1990,6 +2258,7 @@ def _run_diagnostic_worker(
                     )
                 audit.emit(
                     "audit",
+                    source_module="harness.run",
                     tick=decision.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -2009,6 +2278,7 @@ def _run_diagnostic_worker(
                             delivery=(ordinal, observation)
                             if guarded is not None and guarded.decision_brief is not None
                             else None,
+                            **({"source_key": source_key} if opportunities else {}),
                         )
                     )
                     state = _checked_review_state(queue.advance(action.tick, state, broker))
@@ -2026,10 +2296,22 @@ def _run_diagnostic_worker(
         if not prospective and not actions_processed:
             raise RuntimeError("Diagnostic adversary event did not exercise candidate actions")
         if queue is not None and guarded is not None:
-            state = _checked_review_state(queue.advance(guarded.end_tick, state, broker))
+            state = _advance_guarded_episode(
+                guarded.end_tick, state, queue, scheduled_changes, broker, audit
+            )
         final_tick = float(state.tick)
+        for item in opportunities:
+            audit.emit(
+                "sensor_opportunity",
+                source_module="telemetry.sources",
+                tick=final_tick,
+                entity_id=item.sensor_id,
+                outcome=item.status,
+                payload=item.audit_payload(),
+            )
         audit.emit(
             "manifest",
+            source_module="harness.run",
             tick=final_tick,
             outcome="artifact_generation_started",
             payload={
@@ -2050,6 +2332,23 @@ def _run_diagnostic_worker(
         summary_semantic_hash = semantic_summary_hash(
             run_dir / "derived" / "episode_summary.parquet"
         )
+        resources = None
+        if cpu_start is not None:
+            episode_cpu = time.process_time_ns() - cpu_start
+            peak_method, peak_bytes = process_peak(_dedicated_process)
+            resources = WorkerResources.model_validate(
+                {
+                    "profile": metric_definition["resource_profile"],
+                    "run_id": run_id,
+                    "config_sha256": config_hash,
+                    "condition": condition,
+                    "scope": "dedicated_worker" if _dedicated_process else "shared_test_process",
+                    "episode_cpu_ns": episode_cpu,
+                    "decisions": tuple(decision_samples),
+                    "peak_method": peak_method,
+                    "peak_resident_bytes": peak_bytes,
+                }
+            )
 
         config_hash_end = sha256_file(canonical_path)
         if config_hash_end != config_hash_start:
@@ -2094,10 +2393,17 @@ def _run_diagnostic_worker(
             code_commit=_producer.commit,
             dirty_state=_producer.dirty,
             producer_commit=_producer.commit if _producer.sensing else None,
+            limitations=(
+                RunLimitations.for_run(run_id, config_hash_start, guarded=guarded is not None)
+                if scenario_settings.limitations_profile is not None
+                else None
+            ),
             python_version=platform.python_version(),
             lockfile_hash=lock_hash,
             os_class=platform.system(),
             cpu_worker_count=1,
+            worker_resources=resources,
+            experimental_charter=metric_contract.experimental_charter,
             protocol_version=protocol_version,
             config_hash_start=config_hash_start,
             config_hash_end=config_hash_end,
@@ -2351,12 +2657,7 @@ def _prepare_invocation(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
-    metrics = load_yaml_config(
-        _assert_controlled_config(
-            metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metrics = _load_metric_input(repository, metric_path)
     protocol_version, registered = _validate_loaded_configuration_bundle(
         scenario,
         policy,
@@ -2399,12 +2700,7 @@ def _deny_reportable_without_invocation(
         repository, scenario_path, policy_path, baseline_path
     )
     seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
-    metric_definition = load_yaml_config(
-        _assert_controlled_config(
-            metric_path or repository / "configs" / "metrics" / "diagnostic_metrics.yaml",
-            repository,
-        )
-    )
+    metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
         policy_config,
@@ -2545,6 +2841,7 @@ def _diagnostic_process_entry(sender: Connection, request: _DiagnosticRequest) -
             reportable=request.reportable,
             _ownership=request.ownership,
             _producer=request.producer,
+            _dedicated_process=True,
         )
         sender.send({"ok": True, "result": result.to_dict()})
     except Exception as error:

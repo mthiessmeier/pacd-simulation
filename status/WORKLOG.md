@@ -1,5 +1,9 @@
 # PACD Environment Bootstrap — Work Log
 
+## R-MD-109 local pilot · November 29
+
+The owner approved local phase delivery, the run-limitations pilot and in-scope remediation. The [handoff](SESSION_HANDOFF.md) tracks the implementation and review corrections. The private packet `review/autonomous-phase-plan-20261129` retains the initial failures, public diagnostic identities, exact-head gates and both independent review histories.
+
 | Timestamp | Phase | Action | Target | Result | Evidence |
 |---|---|---|---|---|---|
 | 2026-08-22T23:53:26.5645677-04:00 | 0 | Read all package controls and verified declared file hashes/sizes | Supplied package | PASS | Package manifest verification output; status/SOURCE_AND_DOWNLOAD_HASHES.txt to retain hashes |

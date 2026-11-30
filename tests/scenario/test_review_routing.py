@@ -103,6 +103,12 @@ def test_routing_by_referral_through_the_review_horizon(
         assert len({row["action_id"] for row in escalations}) == 2
         assert {row["tick"] for row in escalations} == {2}
     lifecycle = Counter(row["outcome"] for row in events if row["event_type"] == "guarded_review")
+    policy = command("verify", run_dir, "--show-policy-trace")["policy_trace"]
+    assert policy["review_dispositions"] == terminal_counts
+    assert policy["reviewed_referral_count"] == denominator
+    assert len(policy["pending_requests_at_horizon"]) == terminal_counts.get(
+        "pending_at_horizon", 0
+    )
     assert lifecycle["pending"] == packages
     for outcome in ("approved", "denied", "expired", "capacity", "refused"):
         assert lifecycle[outcome] == terminal_counts.get(outcome, 0)

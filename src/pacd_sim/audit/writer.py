@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Final, Literal, TextIO, get_args
+from typing import Annotated, Final, Literal, Self, TextIO, get_args
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.audit.attribution import EVENT_SOURCES, SourceModule
+from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION, RawEventFormat
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
 from pacd_sim.reproducibility.manifest import validate_retained_json_text_depth
 from pacd_sim.reproducibility.paths import assert_write_path
@@ -38,6 +40,9 @@ EventType = Literal[
     "simulated_execution",
     "verification",
     "mission_effect",
+    "external_service_change",
+    "external_credential_change",
+    "sensor_opportunity",
     "audit",
     "manifest",
 ]
@@ -77,6 +82,47 @@ class AuditEvent(DiagnosticRecord):
         return value
 
 
+def parse_event_created_at(value: str) -> datetime:
+    """Require the writer's UTC ISO-8601 wire representation, including six fractional digits."""
+    if len(value) != 32 or not value.endswith("+00:00"):
+        raise ValueError("created_at must use UTC and six fractional digits")
+    parsed = datetime.fromisoformat(value)
+    if parsed.isoformat(timespec="microseconds") != value:
+        raise ValueError("created_at must be a canonical UTC timestamp")
+    return parsed
+
+
+class _TimedAuditEvent(AuditEvent):
+    """Common digest and emission time of opted-in raw formats."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    raw_event_format: str
+    configuration_hash: Sha256Digest
+    created_at: Annotated[str, Field(min_length=32, max_length=32)]
+
+    @model_validator(mode="after")
+    def _validate_provenance(self) -> Self:
+        if self.configuration_hash != self.config_hash:
+            raise ValueError("configuration_hash must equal config_hash")
+        parse_event_created_at(self.created_at)
+        return self
+
+
+class ProvenanceAuditEvent(_TimedAuditEvent):
+    raw_event_format: Literal["provenance_v1"]
+
+
+class AttributedAuditEvent(_TimedAuditEvent):
+    raw_event_format: Literal["attributed_v1"]
+    source_module: SourceModule
+
+    @model_validator(mode="after")
+    def _permitted_emitter(self) -> Self:
+        if self.source_module not in EVENT_SOURCES[self.event_type]:
+            raise ValueError("source_module is not permitted for this event type")
+        return self
+
+
 EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
     [
         pa.field("evidence_label", pa.string(), nullable=False),
@@ -100,6 +146,32 @@ EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+PROVENANCE_EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *EVENT_SCHEMA,
+        pa.field("raw_event_format", pa.string(), nullable=False),
+        pa.field("configuration_hash", pa.string(), nullable=False),
+        pa.field("created_at", pa.string(), nullable=False),
+    ],
+    metadata={**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"provenance_v1"},
+)
+
+
+ATTRIBUTED_EVENT_SCHEMA: Final[pa.Schema] = PROVENANCE_EVENT_SCHEMA.append(
+    pa.field("source_module", pa.string(), nullable=False)
+).with_metadata({**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"attributed_v1"})
+
+
+def event_schema(raw_event_format: object) -> pa.Schema:
+    if raw_event_format is None:
+        return EVENT_SCHEMA
+    if raw_event_format == "provenance_v1":
+        return PROVENANCE_EVENT_SCHEMA
+    if raw_event_format == "attributed_v1":
+        return ATTRIBUTED_EVENT_SCHEMA
+    raise ValueError("Unsupported raw_event_format")
+
+
 class AuditWriter:
     """Write JSONL immediately and consolidate the same rows to fixed Parquet."""
 
@@ -111,6 +183,7 @@ class AuditWriter:
         seed: int,
         *,
         workspace_root: Path | str,
+        raw_event_format: RawEventFormat | None = None,
     ) -> None:
         if not run_id or len(run_id) > 200:
             raise ValueError("run_id must contain 1-200 characters")
@@ -121,6 +194,8 @@ class AuditWriter:
         if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**63:
             raise ValueError("seed must be a nonnegative signed 64-bit integer")
 
+        self._schema = event_schema(raw_event_format)
+        self._raw_event_format = raw_event_format
         self._workspace_root = Path(workspace_root)
         self._run_dir = assert_write_path(run_dir, workspace_root)
         raw_dir = assert_write_path(self._run_dir / "raw", workspace_root)
@@ -150,29 +225,42 @@ class AuditWriter:
         disposition: str = "",
         outcome: str = "",
         payload: Mapping[str, object] | None = None,
+        source_module: SourceModule | None = None,
     ) -> dict[str, object]:
         """Append one validated event to the human-readable raw stream."""
         if self._closed:
             raise RuntimeError("AuditWriter is closed")
         payload_dict = dict(payload or {})
         payload_text = canonical_json_bytes(payload_dict).decode("utf-8")
-        record = AuditEvent.model_validate(
-            {
-                "evidence_label": EVIDENCE_LABEL,
-                "schema_version": SCHEMA_VERSION,
-                "run_id": self._run_id,
-                "sequence": self._sequence + 1,
-                "tick": tick,
-                "seed": self._seed,
-                "event_type": event_type,
-                "entity_id": entity_id,
-                "action_id": action_id,
-                "disposition": disposition,
-                "outcome": outcome,
-                "config_hash": self._config_hash,
-                "payload_json": payload_text,
-            }
-        )
+        fields: dict[str, object] = {
+            "evidence_label": EVIDENCE_LABEL,
+            "schema_version": SCHEMA_VERSION,
+            "run_id": self._run_id,
+            "sequence": self._sequence + 1,
+            "tick": tick,
+            "seed": self._seed,
+            "event_type": event_type,
+            "entity_id": entity_id,
+            "action_id": action_id,
+            "disposition": disposition,
+            "outcome": outcome,
+            "config_hash": self._config_hash,
+            "payload_json": payload_text,
+        }
+        if self._raw_event_format is None:
+            record = AuditEvent.model_validate(fields)
+        else:
+            fields.update(
+                raw_event_format=self._raw_event_format,
+                configuration_hash=self._config_hash,
+                created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
+            )
+            if self._raw_event_format == "attributed_v1":
+                record = AttributedAuditEvent.model_validate(
+                    dict(fields, source_module=source_module)
+                )
+            else:
+                record = ProvenanceAuditEvent.model_validate(fields)
         row = record.model_dump()
         self._jsonl.write(canonical_json_bytes(row).decode("utf-8") + "\n")
         self._jsonl.flush()
@@ -188,7 +276,7 @@ class AuditWriter:
         self._jsonl.close()
         if self.parquet_path.exists():
             raise FileExistsError(f"Refusing to overwrite raw event artifact: {self.parquet_path}")
-        table = pa.Table.from_pylist(self._rows, schema=EVENT_SCHEMA)
+        table = pa.Table.from_pylist(self._rows, schema=self._schema)
         pq.write_table(
             table,
             self.parquet_path,

@@ -18,7 +18,12 @@ def _spell(onset: int | None, restored: int | None, horizon: int) -> dict[str, i
 
 
 def mission_recovery(
-    mission_ids: Collection[str], snapshots: Sequence[MissionSnapshot], horizon: int
+    mission_ids: Collection[str],
+    snapshots: Sequence[MissionSnapshot],
+    horizon: int,
+    *,
+    includes_external_changes: bool = False,
+    includes_credential_changes: bool = False,
 ) -> dict[str, object]:
     """Track every loss and restoration of operational membership in replay order."""
     if not snapshots or snapshots[0][0] != 0:
@@ -55,7 +60,11 @@ def mission_recovery(
         "metric_id": "MIS-004",
         "clock_unit": "simulation_ticks",
         "horizon_ticks": horizon,
-        "transition_model": "guarded_defensive_execution_and_rollback",
+        "transition_model": "guarded_execution_rollback_and_scripted_dependency_changes"
+        if includes_credential_changes
+        else "guarded_execution_rollback_and_scripted_service_changes"
+        if includes_external_changes
+        else "guarded_defensive_execution_and_rollback",
         "per_mission": [
             {"mission_id": mission, "spells": spells[mission]} for mission in sorted(missions)
         ],

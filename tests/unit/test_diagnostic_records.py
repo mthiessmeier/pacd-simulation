@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -13,11 +14,17 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from pacd_sim.actions.models import DefensiveAction
-from pacd_sim.audit.writer import EVENT_SCHEMA, AuditEvent, AuditWriter
+from pacd_sim.audit.writer import (
+    EVENT_SCHEMA,
+    PROVENANCE_EVENT_SCHEMA,
+    AuditEvent,
+    AuditWriter,
+    ProvenanceAuditEvent,
+)
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.metrics.summarize import SUMMARY_SCHEMA, EpisodeRecord, MetricRecord
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.manifest import RunManifest, write_manifest
+from pacd_sim.reproducibility.manifest import RunManifest, semantic_events_hash, write_manifest
 
 
 def _event(**overrides: object) -> dict[str, object]:
@@ -37,6 +44,73 @@ def _event(**overrides: object) -> dict[str, object]:
         "payload_json": "{}",
         **overrides,
     }
+
+
+def test_created_at_changes_only_physical_event_identity(
+    isolated_workspace: IsolatedWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times = iter(datetime(2026, 1, 1, 0, 0, i, tzinfo=UTC) for i in (1, 2, 3, 4))
+
+    class Clock:
+        @staticmethod
+        def now(tz: object) -> datetime:
+            assert tz == UTC
+            return next(times)
+
+        fromisoformat = datetime.fromisoformat
+
+    monkeypatch.setattr("pacd_sim.audit.writer.datetime", Clock)
+    physical = []
+    semantic = []
+    for name in ("first", "second"):
+        destination = isolated_workspace.output_root / name
+        destination.mkdir()
+        with AuditWriter(
+            destination,
+            "same-run",
+            "0" * 64,
+            424242,
+            workspace_root=isolated_workspace.root,
+            raw_event_format="provenance_v1",
+        ) as writer:
+            with pytest.raises(ValueError):
+                writer.emit("invalid", tick=0)
+            row = writer.emit("audit", tick=1.0)
+        table = pq.read_table(writer.parquet_path)
+        assert table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
+        assert table.to_pylist() == [row] and row["sequence"] == 1
+        assert writer.jsonl_path.read_bytes() == canonical_json_bytes(row) + b"\n"
+        assert row["configuration_hash"] == row["config_hash"] == "0" * 64
+        physical.append((writer.jsonl_path.read_bytes(), writer.parquet_path.read_bytes()))
+        semantic.append(semantic_events_hash([row]))
+    assert all(a != b for a, b in zip(physical[0], physical[1], strict=True))
+    assert semantic[0] == semantic[1]
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [
+        ("configuration_hash", "1" * 64),
+        ("configuration_hash", "Z" * 64),
+        ("raw_event_format", "unknown"),
+        ("created_at", None),
+        ("created_at", "2026-01-01T12:00:00.000000-04:00"),
+        ("created_at", "2026-01-01T12:00:00+00:00"),
+        ("created_at", "2026-02-31T12:00:00.000000+00:00"),
+        ("created_at", "2026-01-01 12:00:00.000000+00:00"),
+    ],
+)
+def test_provenance_wire_rejects_invalid_fields(key: str, bad: object) -> None:
+    row = _event(
+        raw_event_format="provenance_v1",
+        configuration_hash="0" * 64,
+        created_at="2026-01-01T12:00:00.000000+00:00",
+    )
+    with pytest.raises(ValidationError):
+        ProvenanceAuditEvent.model_validate(row | {key: bad})
+    typed_copy = ProvenanceAuditEvent.model_validate(row).model_copy(update={key: bad})
+    with pytest.raises(ValidationError):
+        ProvenanceAuditEvent.model_validate(typed_copy)
 
 
 def test_wire_models_match_v1_artifacts(

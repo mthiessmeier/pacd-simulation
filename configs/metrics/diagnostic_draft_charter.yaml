@@ -1,0 +1,13 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+metrics:
+  - event_count
+  - approved_action_count
+  - prohibited_action_count
+comparative_claims: false
+raw_event_format: attributed_v1
+experimental_charter:
+  document_id: PACD-TR001-CHARTER-001
+  version: "0.1"
+  status: draft_for_phase_2_implementation
+  source_sha256: cadf451d12594359d5aee816cb788a83f21c4a59dbcb15f408dfe5ed0a8b08dc

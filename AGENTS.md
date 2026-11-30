@@ -2,7 +2,7 @@
 
 **Applies to:** Codex, Work with equivalent local permissions, and any automated coding agent operating in this repository.  
 **Owner and final decision authority:** Michael Thiessmeier  
-**Policy version:** 1.0  
+**Policy version:** 1.1 (local phase execution)
 **Status:** Mandatory execution control
 
 ## 1. Governing purpose
@@ -24,7 +24,7 @@ Apply, in order:
 
 Never silently reconcile conflicts. Record the conflict and escalate when it affects execution, evidence, architecture, or publication status.
 
-The current author instruction authorizes environment preparation now. It does not waive the frozen-protocol, fair-baseline, raw-record, sensitivity-analysis, negative-control, independent-reproduction, or bounded-claim requirements for reportable simulation.
+PACD-DEC-038 permits non-reportable simulator development. The owner approved the local harness and the R-MD-109 pilot, including local implementation, validation, independent reviews and remediation. Future approvals may group several related requirements and instances into one verifiable outcome. Record the actual instruction, scope, base and limits in `status/SESSION_HANDOFF.md`. The remaining roadmap requires subsequent authorization.
 
 ## 3. Absolute host-protection rules
 
@@ -224,4 +224,16 @@ Sanitize hostnames, usernames, tokens, serial numbers, and unrelated software de
 
 ## 14. Completion rule
 
-Do not claim completion merely because software starts. Completion requires every applicable acceptance test to pass, a clean branch, retained hashes and logs, an opened pull request, no merge, and an explicit list of remaining issues. Any unexecuted test must be labeled unexecuted.
+The bootstrap delivery rule requires a reviewed pull request. For phase-authorized work the local delivery boundary is a clean reviewable branch with applicable gates, retained hashes and logs, traceability, and explicit remaining issues. Label every unexecuted check. Independent exact-head review and owner disposition govern acceptance and merge. Open a PR or push only under express external-action authority.
+
+## 15. Phase-level engineering
+
+Use the [phase schedule](docs/AUTONOMOUS_PHASES.md), the [first work order](docs/work_orders/RUN_LIMITATIONS_PHASE.md) and the [current handoff](status/SESSION_HANDOFF.md). A phase is a bounded group of independently verifiable local commits. The ledger's original text, acceptance criteria, dependencies and reserved decisions still control requirement closure. Use one phase branch, with its own worktree under the workspace. Keep separate phase histories reviewable.
+
+1. At start or resume, read the current handoff, owner instruction, governing package and phase card. Verify Git root, base, branch, HEAD, dirty paths, open overlapping work, lock and applicable instructions. Reconcile earlier checkpoints against actual commits and retained evidence. Preserve unrelated or ambiguous changes.
+2. Pick the next unfinished milestone whose inputs and authority are present. Implement through its normal entry point. Add discriminating tests and run the scoped regression checks. Diagnose failures, retain the failing evidence, repair within scope and rerun. Inspect the entire diff for architectural, scientific, compatibility and safety effects.
+3. Record requirement IDs, the observed behavior, commands, evidence location, failures and residuals. Stage by path, inspect the staged diff and commit one coherent tested change. Continue immediately to the next eligible milestone. Routine local edits, test design, remedies, reversible design choices, worktrees and commits within the approved phase need no further human decision.
+4. Keep progress and the next concrete action in the handoff, consequential local choices in `status/DECISIONS.md`, commands in `status/COMMAND_LOG.md` or a linked private command log, and blocked decisions in `status/ESCALATIONS.md`. Preserve implementation identity separately from later evidence-only commits. Use the phase schedule's checkpoint and verification procedures.
+5. Stop at phase delivery, withdrawal of authority or a real boundary in §12. Escalate unresolved architectural conflicts, scientific assumptions, safety changes, destructive operations, unauthorized external actions and failures beyond the phase. Park a blocked milestone and pursue independent authorized work when the boundary permits. Never relax a test, denominator, scientific criterion, isolation check or gate to obtain a pass. A resource interruption requires a resumable checkpoint.
+
+Local milestone review is the builder's responsibility. Phase approval includes separate fresh-context behavior and compatibility reviews of the aggregate candidate, concurrent when practical, plus in-scope remediation. Both conclusions must apply to the delivered commit. Preserve any stronger independent-reproduction or review requirement in a specific criterion. A later phase, public transfer, repository administration, merge, reportability, freeze, human study and scope disposition each require their own applicable authority.

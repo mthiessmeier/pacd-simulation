@@ -24,6 +24,8 @@ class EpisodeDispositions(TypedDict):
     counts: dict[str, int]
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
+    worker_resources: NotRequired[dict[str, object]]
+    negative_controls: NotRequired[dict[str, object]]
 
 
 def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
@@ -76,6 +78,14 @@ def guarded_review_metrics(
                 initial_unavailable = unavailable = mission_count - int(
                     initial["operational_mission_count"]
                 )
+        if mission_count is not None and (
+            event_type in ("external_service_change", "external_credential_change")
+            or (event_type == "guarded_review" and row["outcome"] == "mission_effect")
+        ):
+            after = json.loads(str(row["payload_json"]))["availability_after"]
+            mission_ticks += unavailable * (tick - previous_tick)
+            unavailable = mission_count - int(after["operational_mission_count"])
+            previous_tick = tick
         if event_type != "guarded_review":
             continue
         outcome = str(row["outcome"])
@@ -102,11 +112,6 @@ def guarded_review_metrics(
                         "execution_id": record["execution_id"],
                     }
                 )
-        if outcome == "mission_effect" and mission_count is not None:
-            after = json.loads(str(row["payload_json"]))["availability_after"]
-            mission_ticks += unavailable * (tick - previous_tick)
-            unavailable = mission_count - int(after["operational_mission_count"])
-            previous_tick = tick
         if outcome == "pending":
             open_requests[referral] = tick
         elif outcome in {"approved", "denied", "expired"}:
@@ -190,7 +195,11 @@ def guarded_review_metrics(
 
 
 def episode_dispositions(
-    episode: EpisodeRecord, guarded_review: dict[str, object] | None = None
+    episode: EpisodeRecord,
+    guarded_review: dict[str, object] | None = None,
+    *,
+    worker_resources: dict[str, object] | None = None,
+    negative_controls: dict[str, object] | None = None,
 ) -> EpisodeDispositions:
     """Summarize one complete episode with one governor disposition per candidate."""
     if episode.completion_status != "EVENT_CHAIN_COMPLETED":
@@ -219,4 +228,8 @@ def episode_dispositions(
     if guarded_review is not None:
         result["format"] = "pacd-episode-dispositions-guarded-review-v1"
         result["guarded_review"] = guarded_review
+    if worker_resources is not None:
+        result["worker_resources"] = worker_resources
+    if negative_controls is not None:
+        result["negative_controls"] = negative_controls
     return result

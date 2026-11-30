@@ -1,7 +1,7 @@
 """Wire schemas for the five version 1.0 bootstrap diagnostic inputs."""
 
 from sys import float_info
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, NamedTuple, Self
 
 from pydantic import (
     AfterValidator,
@@ -14,9 +14,11 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from pacd_sim.actions.models import RequestedAuthority
+from pacd_sim.constants import RawEventFormat
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DiagnosticRecord,
+    DraftExperimentalCharter,
     NonemptyText,
     NonNegativeFloat,
     Probability,
@@ -73,6 +75,16 @@ class CredentialConfig(StrictFrozenModel):
 type EntityRows[T] = Annotated[tuple[T, ...], Field(max_length=100), BeforeValidator(_freeze_array)]
 
 
+class ObservationSource(StrictFrozenModel):
+    """A passive synthetic sensor, its declared event coverage and delivery model."""
+
+    kind: Literal["identity", "endpoint", "saas", "cloud_service", "deception", "mission"]
+    event_ids: EntityRows[AuditId]
+    delay_ticks: Annotated[int, Field(ge=0, le=100)]
+    delivery_probability: Probability
+    signal_mean: Probability
+
+
 class IdentityConfig(StrictFrozenModel):
     id: StableId
     role: StableId
@@ -89,9 +101,45 @@ class ServiceConfig(StrictFrozenModel):
     mission_id: StableId
 
 
+class ServiceChange(StrictFrozenModel):
+    """One evaluator-scheduled transition of a synthetic service's intrinsic availability."""
+
+    id: AuditId
+    service_id: AuditId
+    tick: Annotated[int, Field(ge=1, le=20_000)]
+    available: bool
+
+
 class MissionConfig(StrictFrozenModel):
     id: StableId
     criticality: Probability
+
+
+class CredentialChange(StrictFrozenModel):
+    """Scheduled validity of an opaque synthetic credential."""
+
+    id: AuditId
+    credential_id: AuditId
+    tick: Annotated[int, Field(ge=1, le=20_000)]
+    active: bool
+
+
+class ScheduledChange(NamedTuple):
+    tick: int
+    id: str
+    kind: Literal["service", "credential"]
+    target_id: str
+    enabled: bool
+
+    @property
+    def event_type(self) -> str:
+        return f"external_{self.kind}_change"
+
+    @property
+    def outcome(self) -> str:
+        if self.kind == "credential":
+            return "renewed" if self.enabled else "expired"
+        return "restored" if self.enabled else "interrupted"
 
 
 class DependencyConfig(StrictFrozenModel):
@@ -238,10 +286,16 @@ class PassiveProfileBeliefs(StrictFrozenModel):
 
 class ScenarioConfig(DiagnosticRecord):
     protocol_version: NonemptyText
+    limitations_profile: Literal["diagnostic_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     name: NonemptyText
     synthetic: Enabled
     default_seed: Signed64Count
     telemetry: TelemetryConfig
+    observation_sources: BoundedArray[ObservationSource] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     assets: EntityRows[AssetConfig] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -251,6 +305,12 @@ class ScenarioConfig(DiagnosticRecord):
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
     services: NonemptyArray[ServiceConfig]
+    service_schedule: BoundedArray[ServiceChange] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    credential_schedule: BoundedArray[CredentialChange] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     missions: NonemptyArray[MissionConfig]
     critical_mission_ids: NonemptyArray[StableId] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
@@ -280,6 +340,77 @@ class ScenarioConfig(DiagnosticRecord):
     def _unique_event_ids(self) -> Self:
         if len({event.id for event in self.events}) != len(self.events):
             raise ValueError("diagnostic event IDs must be unique")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_observation_sources(self) -> Self:
+        sources = self.observation_sources
+        if sources is None:
+            return self
+        if (
+            self.guarded_review is None
+            or self.sensing_operator is not None
+            or self.service_schedule is not None
+            or self.credential_schedule is not None
+            or self.limitations_profile is not None
+            or self.telemetry.delay_ticks != 0
+        ):
+            raise ValueError(
+                "observation sources require a passive guarded horizon and source delays"
+            )
+        if len({source.kind for source in sources}) != len(sources):
+            raise ValueError("observation source kinds must be unique")
+        if len(sources) * len(self.events) > 100:
+            raise ValueError("observation sources exceed the 100-opportunity episode bound")
+        events = {event.id for event in self.events}
+        for source in sources:
+            covered = set(source.event_ids)
+            if len(covered) != len(source.event_ids) or not covered.issubset(events):
+                raise ValueError("source coverage requires distinct configured event IDs")
+        return self
+
+    def scheduled_changes(self) -> tuple[ScheduledChange, ...]:
+        """Order by tick. At ties service transitions precede credential transitions."""
+        rows = [
+            ScheduledChange(s.tick, s.id, "service", s.service_id, s.available)
+            for s in self.service_schedule or ()
+        ]
+        rows.extend(
+            ScheduledChange(c.tick, c.id, "credential", c.credential_id, c.active)
+            for c in self.credential_schedule or ()
+        )
+        return tuple(sorted(rows, key=lambda row: row.tick))
+
+    @model_validator(mode="after")
+    def _validate_schedules(self) -> Self:
+        changes = self.scheduled_changes()
+        if not changes:
+            return self
+        if self.guarded_review is None or self.availability_model is None:
+            raise ValueError("scripted transitions require a guarded availability horizon")
+        if len(changes) > 100:
+            raise ValueError("at most 100 scripted transitions may share the episode")
+        for schedule in (self.service_schedule or (), self.credential_schedule or ()):
+            ticks = [change.tick for change in schedule]
+            if ticks != sorted(ticks):
+                raise ValueError("schedule must be ordered")
+        availability = {
+            "service": dict.fromkeys((service.id for service in self.services), True),
+            "credential": {c.id: c.active for c in self.credentials or ()},
+        }
+        event_ids = {event.id for event in self.events}
+        seen: set[tuple[int, str]] = set()
+        for change in changes:
+            if change.tick > self.guarded_review.end_tick:
+                raise ValueError("schedule exceeds the guarded horizon")
+            if change.id in event_ids or (change.tick, change.target_id) in seen:
+                raise ValueError("duplicate scheduled event or simultaneous change of one target")
+            active = availability[change.kind]
+            if change.target_id not in active or active[change.target_id] == change.enabled:
+                raise ValueError("schedule requires an intrinsic transition of a known target")
+            active[change.target_id] = change.enabled
+            event_ids.add(change.id)
+            seen.add((change.tick, change.target_id))
         return self
 
     @model_validator(mode="after")
@@ -318,6 +449,7 @@ class ScenarioConfig(DiagnosticRecord):
         return self
 
     @field_validator(
+        "limitations_profile",
         "assets",
         "credentials",
         "dependencies",
@@ -326,6 +458,9 @@ class ScenarioConfig(DiagnosticRecord):
         "sensing_operator",
         "profile_beliefs",
         "critical_mission_ids",
+        "service_schedule",
+        "credential_schedule",
+        "observation_sources",
         mode="before",
     )
     @classmethod
@@ -408,9 +543,29 @@ type ReviewConfig = Annotated[
 class MetricConfig(DiagnosticRecord):
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
+    experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    resource_profile: Literal["matched_worker_resources_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    raw_event_format: RawEventFormat | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("raw_event_format", "resource_profile")
+    @classmethod
+    def _require_format_when_present(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Omit optional measurement fields for legacy evidence")
+        return value
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
+        if "experimental_charter" in self.model_fields_set:
+            if not isinstance(self.experimental_charter, DraftExperimentalCharter):
+                raise ValueError("Metric charter must be a typed reference when present")
+            DraftExperimentalCharter.model_validate(self.experimental_charter)
         if len(self.metrics) != 3 or len(set(self.metrics)) != 3:
             raise ValueError("diagnostic metrics must list each governed metric exactly once")
         return self

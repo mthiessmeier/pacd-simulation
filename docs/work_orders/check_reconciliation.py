@@ -52,6 +52,36 @@ def check(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def check_phase_routes(schedule: str, rows: list[dict[str, str]]) -> None:
+    outstanding = {
+        row["requirement_id"]
+        for row in rows
+        if row["unit_category"] in {"implementation requirement", "acceptance/control requirement"}
+        and row["requirement_status"] in {"open", "partial", "not yet evidenced"}
+    }
+    routed: set[str] = set()
+    for line in schedule.splitlines():
+        if not re.match(r"^\| [A-Z]\. ", line):
+            continue
+        for group in line.split("|")[2].split():
+            match = re.fullmatch(r"(WO|TM|EC|FM|MD)([0-9,-]+)", group)
+            if match is None:
+                raise ValueError(f"Invalid phase routing group {group}")
+            for span in match[2].split(","):
+                bounds = re.fullmatch(r"(\d{3})(?:-(\d{3}))?", span)
+                if bounds is None:
+                    raise ValueError(f"Invalid requirement range {span}")
+                start = int(bounds[1])
+                end = int(bounds[2] or bounds[1])
+                check(start <= end, f"Reversed phase routing range {span}")
+                for number in range(start, end + 1):
+                    requirement = f"R-{match[1]}-{number:03}"
+                    check(requirement not in routed, f"Duplicate phase routing for {requirement}")
+                    routed.add(requirement)
+    check(routed == outstanding, f"Phase routing differs: {sorted(routed ^ outstanding)}")
+    print(f"{len(routed)} unique outstanding requirements routed exactly once")
+
+
 def main(package: Path) -> None:
     root = Path(__file__).resolve().parents[2]
     template = package / "08_SOURCE_UNIT_RECONCILIATION.csv"
@@ -144,6 +174,7 @@ def main(package: Path) -> None:
     )
     print("Unit categories", dict(Counter(r["unit_category"] for r in rows)))
     print("Unit states", dict(Counter(r["requirement_status"] for r in rows)))
+    check_phase_routes((root / "docs/AUTONOMOUS_PHASES.md").read_text(encoding="utf-8"), rows)
 
 
 if __name__ == "__main__":

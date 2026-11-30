@@ -1,12 +1,27 @@
 """Immutable bootstrap constants."""
 
-from typing import Final
+from types import MappingProxyType
+from typing import Final, Literal
 
 EVIDENCE_LABEL: Final = "NON_REPORTABLE_DIAGNOSTIC"
 SCHEMA_VERSION: Final = "1.0"
 DEFAULT_PROTOCOL_VERSION: Final = "BOOTSTRAP_DRAFT_v1"
 DEFAULT_SCENARIO_FILE: Final = "diagnostic_identity_smoke.yaml"
 DEFAULT_BASELINE_FILE: Final = "diagnostic_baseline.yaml"
+DEFAULT_METRIC_FILE: Final = "diagnostic_metrics.yaml"
+PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"
+ATTRIBUTED_METRIC_FILE: Final = "diagnostic_attributed_events.yaml"
+RESOURCE_METRIC_FILE: Final = "diagnostic_worker_resources.yaml"
+CHARTER_METRIC_FILE: Final = "diagnostic_draft_charter.yaml"
+type RawEventFormat = Literal["provenance_v1", "attributed_v1"]
+METRIC_EVENT_FORMATS: Final = MappingProxyType(
+    {
+        PROVENANCE_METRIC_FILE: "provenance_v1",
+        ATTRIBUTED_METRIC_FILE: "attributed_v1",
+        RESOURCE_METRIC_FILE: "attributed_v1",
+        CHARTER_METRIC_FILE: "attributed_v1",
+    }
+)
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"
 SELECTION_BASELINE_FILES: Final = ("sensing_contextual.yaml", "sensing_scheduled.yaml")
 SENSING_BASELINE_FILES: Final = (
@@ -32,6 +47,8 @@ SENSING_SCENARIO_FILES: Final = (
 )
 MATCHED_REVIEW_FILES: Final = ("review_coordinated.yaml", "review_independent.yaml")
 MATCHED_REVIEW_NAMES: Final = ("review_coordinated_v1", "review_independent_v1")
+MATCHED_SUBMISSION_ORDINAL: Final = 3
+DIAGNOSTIC_COMPROMISE_THRESHOLD: Final = 0.5
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
     "static_review.yaml",
@@ -73,6 +90,12 @@ SERVICE_TOPOLOGY_FILES: Final = (
     "diagnostic_service_topology_cloud_down.yaml",
 )
 COLLATERAL_DENIED_FILE: Final = "diagnostic_collateral_review_denied.yaml"
+LIMITATIONS_IDENTITY_FILE: Final = "diagnostic_limitations_identity.yaml"
+LIMITATIONS_MISSION_FILE: Final = "diagnostic_limitations_mission.yaml"
+SERVICE_INTERRUPTION_FILE: Final = "diagnostic_service_interruptions.yaml"
+STALE_SERVICE_REVIEW_FILE: Final = "diagnostic_service_interruptions_stale.yaml"
+CREDENTIAL_LIFECYCLE_FILE: Final = "diagnostic_credential_lifecycle.yaml"
+PASSIVE_SOURCE_FILES: Final = ("diagnostic_sensor_fabric.yaml", "diagnostic_sensor_outage.yaml")
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,
@@ -94,6 +117,12 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     COLLATERAL_DENIED_FILE,
     PROFILE_BELIEFS_FILE,
     PROFILE_DECAY_FILE,
+    LIMITATIONS_IDENTITY_FILE,
+    LIMITATIONS_MISSION_FILE,
+    SERVICE_INTERRUPTION_FILE,
+    STALE_SERVICE_REVIEW_FILE,
+    *PASSIVE_SOURCE_FILES,
+    CREDENTIAL_LIFECYCLE_FILE,
 )
 
 
@@ -104,6 +133,18 @@ def policy_file_for_scenario(scenario_file: str) -> str:
 
 
 def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
+    if scenario_file in PASSIVE_SOURCE_FILES:
+        return defender_file == "static_review.yaml"
+    if scenario_file in (
+        SERVICE_INTERRUPTION_FILE,
+        STALE_SERVICE_REVIEW_FILE,
+        CREDENTIAL_LIFECYCLE_FILE,
+    ):
+        return defender_file in {"static_review.yaml", "pacd_corroborated_review.yaml"}
+    if scenario_file == LIMITATIONS_IDENTITY_FILE:
+        return defender_file == DEFAULT_BASELINE_FILE
+    if scenario_file == LIMITATIONS_MISSION_FILE:
+        return defender_file == "static_review.yaml"
     if (
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES

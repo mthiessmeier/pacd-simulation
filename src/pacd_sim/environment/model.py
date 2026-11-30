@@ -189,6 +189,28 @@ class EnvironmentState(ConsequentialRecord):
         sessions = tuple(replacement if item.id == session_id else item for item in self.sessions)
         return self._revalidated(sessions=sessions)
 
+    def set_service_availability(self, service_id: str, available: bool) -> Self:
+        """Apply a scripted intrinsic service change, preserving all other state."""
+        service = next((item for item in self.services if item.id == service_id), None)
+        if service is None:
+            raise KeyError(f"unknown synthetic service: {service_id}")
+        if type(available) is not bool or service.available == available:
+            raise ValueError("expected a change of intrinsic service availability")
+        changed = service.model_copy(update={"available": available})
+        services = tuple(changed if item.id == service_id else item for item in self.services)
+        return self._revalidated(services=services)
+
+    def set_credential_validity(self, credential_id: str, active: bool) -> Self:
+        """Expire or renew one configured opaque credential in an immutable snapshot."""
+        credential = next((item for item in self.credentials if item.id == credential_id), None)
+        if credential is None:
+            raise KeyError(f"unknown synthetic credential: {credential_id}")
+        if type(active) is not bool or credential.active == active:
+            raise ValueError("expected a change of credential validity")
+        changed = credential.model_copy(update={"active": active})
+        credentials = tuple(changed if c.id == credential_id else c for c in self.credentials)
+        return self._revalidated(credentials=credentials)
+
     def restore_session(self, session: Session) -> Self:
         """Return a new state with a prior version of an existing session restored."""
 
@@ -227,6 +249,8 @@ class EnvironmentState(ConsequentialRecord):
         self,
         *,
         sessions: tuple[Session, ...] | None = None,
+        services: tuple[Service, ...] | None = None,
+        credentials: tuple[Credential, ...] | None = None,
         tick: int | None = None,
     ) -> Self:
         """Rebuild through Pydantic so relationship and provenance invariants rerun."""
@@ -240,8 +264,8 @@ class EnvironmentState(ConsequentialRecord):
             assets=self.assets,
             identities=self.identities,
             sessions=self.sessions if sessions is None else sessions,
-            credentials=self.credentials,
-            services=self.services,
+            credentials=self.credentials if credentials is None else credentials,
+            services=self.services if services is None else services,
             mission_functions=self.mission_functions,
             dependencies=self.dependencies,
         )

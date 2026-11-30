@@ -1,10 +1,24 @@
 # WP01 · Bind development comparison cells to retained invocations
 
+## Running a predeclared debugging retry
+
+For an explicit failure lineage, use `pacd-development-comparison-plan-v3` with the same governed cell inputs as the example below. Give each retry its own attempt and invocation IDs and set its `retry_of` field to the ID of an earlier attempt in the same cell. Omit the field on an original attempt. The same rule supports a chain of retries. Keep the plan and its canonical SHA-256 for both launch and reading.
+
+Launch the original with `pacd-sim diagnostic --plan PLAN --plan-sha256 PIN --invocation-id ORIGINAL`. After a retained failure or timeout, substitute the child's invocation ID to launch the retry. The harness checks the parent's ownership marker, terminal status and optional failure manifest before allocating the child. The child's marker binds their digests. Each run retains its own evidence directory.
+
+`pacd-sim metrics --plan PLAN --plan-sha256 PIN` reports one row per slot, including unlaunched attempts. A failed original and successful retry contribute one completion in two attempts. `retry_parent_evidence` identifies the terminal evidence used at launch. If that evidence changes, the registered reader withholds the child's metrics. `exclusion_stage` identifies where evidence stopped qualifying. A retained worker exception can leave its underlying failure location unknown. These records describe local diagnostic custody and preserve the scientific status of the development plan.
+
 The evaluator needs to know whether an episode belongs to the cell declared before launch. An accepted v1 register binds an attempt label, invocation ID and seed. A verified episode supplies its configuration retrospectively. Two cells can therefore request the same seed and still differ in scenario, condition, revision or intended comparison.
 
 ## Authority and inputs
 
 Michael’s November 21 continuation directs the next increment wherever authorized. DEC-038 permits Phase 2 development and calibration. WP01 implements the development subset of WO §§6.5 and 7, TM §4, FM §3 and MD §§8–11 within that authority. The August bootstrap starting instruction has been superseded by the accepted merge. Runtime and review start from `df33295469094a5ed9aa26fcc4b1fa1d019d3e5c` with implementation `d5a29699e14409bfd54d30c51117c81077639ee6`. Independent exact-head review and the owner's merge decision follow separately. [Increment 1 decision](../../status/PHASE2_INCREMENT1.md) · [Accepted implementation](https://github.com/mthiessmeier/pacd-simulation/pull/8#issuecomment-7068565861)
+
+## Safety observations for pinned attempts
+
+Use `pacd-sim metrics --plan PLAN.json --plan-sha256 PIN --attempt-safety` to inspect the safety events attributable to each registered slot. The report gives the observed count, the number of attempts with reconstructed raw evidence and the number still unresolved for each endpoint. Completed episodes keep their usual metrics. A failed or timed-out attempt with an independently reconstructed raw audit can contribute a safety event while its episode metrics remain unavailable.
+
+For a late failure the reader checks the owned terminal status, failed manifest, pinned inputs, original JSONL and Parquet byte digests, exact peer agreement and independent replay against the clean producer checkout. The derived summary has a separate purpose. Each returned event identifies its sequence, action, tick, entity, stage and exact raw-row digest. A missing or inconsistent safety record yields null counts and a reason. The record distinguishes an initial or dispatch prohibition, execution of a prohibited action and a failed rollback. The catastrophic-event count remains null until a governed episode measurement exists. Sector consequence thresholds require a separate protocol decision.
 
 ## Contract and entry points
 
@@ -79,6 +93,12 @@ The verifier compares the manifest with the clean checkout used to read the evid
 
 ### Measurement and acceptance
 
+For one verified diagnostic, `pacd-sim metrics RUN --negative-controls` identifies each configured benign administrative event once. It binds the delivered observation, normalized evidence, hypothesis and any prospective condition decision to their original audit sequence and row digest. A labelled control satisfies the existing diagnostic rule when its evidence and hypothesis retain the benign classification and its subject's compromise probability is below 0.5. The condition can still submit a referral. Each case shows that decision separately. The passive source fixtures deliberately deliver truth-neutral signals. Their lost, censored or delivered opportunities remain visible while the labelled control expectation stays unassessed.
+
+To retain interrupted raw events before manifest creation, put `"failure_audit": "raw_prefix_v1"` in a v3 plan before computing its pin. Launch the original diagnostic and read `metrics --plan PLAN --plan-sha256 PIN --attempt-safety` as above. At interruption the parent records the plan, ownership, inputs and both physical raw peer digests in the terminal status, or records why the evidence is unavailable. A retry binds that status digest.
+
+A valid prefix yields `reconstructed_raw_prefix`. Inspect `events` for sequence and row hashes, `prefix_counts` for the observed segment and `known_event_lower_bound` for attributable events across slots. Whole-episode endpoint counts remain null for a prefix. The reader checks physical JSONL and Parquet, decodes their agreement, reconstructs the emitted portion and checks its time bounds. For a late failure the retained producer checksum index also binds the original completed writer output before the parent amended the failed manifest. A missing or contradictory record withholds observations. These checks support local cooperating processes. Unexpected divergent behavior and sector-specific catastrophic consequences still require independent evidence and applicable definitions.
+
 The same receipt/content verifier supplies the observed inputs from its validated snapshot. The report exposes expected and observed identities, observed marker digest, row disposition and, where available, the retained evidence disposition. Mismatched plans, unplanned invocations and changed inputs withhold counts. Zero verified completions yields null observed counts. The completion denominator is every declared slot, including reserved but unused retries. The escalation denominator is candidate actions from eligible verified completions. Missing actions or safety outcomes from a failed episode remain unknown. WP12 owns separate failed-episode attribution and tail accounting.
 
 | Challenge | Required observation |
@@ -92,3 +112,8 @@ The same receipt/content verifier supplies the observed inputs from its validate
 | Compatibility and authority | Re-read without changes to stores, reproduce v1 output/diagnostic replay, exercise expected reportability denial with stores unchanged, then challenge the exact candidate independently. |
 
 Implementation touches `comparison.py`, `cli.py`, `harness/run.py`, `metrics/registered.py` and the existing receipt and verifier modules under `src/pacd_sim`. The targeted regression file is `tests/scenario/test_comparison_plan.py`. Run the established frozen suite, formatting, lint, typing, audit, coverage, safety and compatibility gates on the review head. Local cooperating-process evidence has the assurance limits of the accepted receipts. Membership hashes establish content identity. Trusted time, reportable preregistration, H6, hypothesis classification, guard changes and protocol freeze remain separate.
+For a pinned comparison plan, `pacd-sim metrics --plan PLAN --plan-sha256 PIN --negative-controls` retains a row for every enrolled attempt. A verified completion binds compact case records to their detailed per-run report. Other terminal, missing or invalid attempts have no observed classification. A clean producer checkout can still identify their declared benign events by exact commit, scenario name and ordered event-script digest. An unavailable script leaves the total unknown. The report distinguishes this case from a known empty script and retains the lower bound provided by all known scripts.
+
+## Comparison mode provenance
+
+`pacd-sim metrics --plan PLAN --plan-sha256 PIN --fairness-modes` identifies the enrolled development modes as `controlled_equivalence_v1` and `authentic_system_v1`. An attempt's declared ID is available before launch. Its verified ID requires a completed invocation, receipt, original plan binding and matching observed cell inputs. Each mode has its own counts and denominator. The controlled pair list uses the existing input and decision checks. The two matched reviewer conditions exercise different coordination rules with the same governed inputs. A system-level declaration records the intent to compare complete systems. These plan versions contain no structured record of intrinsic asymmetries, so the view reports that absence. Protocol freeze and scientific fairness disposition remain with the owner.
