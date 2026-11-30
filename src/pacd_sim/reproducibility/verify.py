@@ -19,6 +19,7 @@ from pacd_sim.constants import EVIDENCE_LABEL, MATCHED_REVIEW_NAMES
 from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
+from pacd_sim.harness.run import _build_policy
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
@@ -44,6 +45,7 @@ from pacd_sim.reproducibility.paths import (
     path_has_symlink_or_reparse,
     resolve_workspace_root,
 )
+from pacd_sim.reproducibility.policy_trace import PolicyTrace, verified_policy_trace
 from pacd_sim.reproducibility.receipts import (
     HISTORICAL_CONTROL_FILE_INODE_CONTINUITY_ASSURED,
     IDENTITY_ASSURANCE_SCOPE,
@@ -122,13 +124,15 @@ class VerificationResult:
     event_sequence: tuple[EventConfig, ...] | None = None
     limitations: RunLimitations | None = None
     episode_provenance: EpisodeProvenance | None = None
+    policy_trace: PolicyTrace | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
         value = {
             field.name: getattr(self, field.name)
             for field in fields(self)
-            if field.name not in {"event_sequence", "limitations", "episode_provenance"}
+            if field.name
+            not in {"event_sequence", "limitations", "episode_provenance", "policy_trace"}
         }
         value["run_dir"] = str(self.run_dir)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -136,6 +140,8 @@ class VerificationResult:
             value["limitations"] = self.limitations.model_dump()
         if self.episode_provenance is not None:
             value["episode_provenance"] = self.episode_provenance.model_dump()
+        if self.policy_trace is not None:
+            value["policy_trace"] = self.policy_trace.model_dump(mode="json")
         if self.event_sequence is not None:
             events = [
                 event.model_dump(mode="json", include={"id", "tick", "kind", "identity_id"})
@@ -400,6 +406,7 @@ def _verify_run_impl(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_policy_trace: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -978,6 +985,18 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if include_policy_trace:
+            definition = cast(dict[str, object], safety_policy)
+            result = replace(
+                result,
+                policy_trace=verified_policy_trace(
+                    raw_rows,
+                    root.name,
+                    cast(str, manifest["config_hash_start"]),
+                    definition,
+                    _build_policy(definition),
+                ),
+            )
         if include_episode_provenance:
             # Reuse the same authenticated documents and stable file snapshots as regeneration.
             # No new file belongs to the receipt and no post-verification read is necessary.
@@ -1145,6 +1164,7 @@ def verify_run_with_summary(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_policy_trace: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1174,6 +1194,7 @@ def verify_run_with_summary(
             repo_root=repo_root,
             include_event_sequence=include_event_sequence,
             include_episode_provenance=include_episode_provenance,
+            include_policy_trace=include_policy_trace,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_coordination_evidence=include_coordination_evidence,
@@ -1218,6 +1239,7 @@ def verify_run(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_policy_trace: bool = False,
 ) -> VerificationResult:
     """Return the public verification report without the optional regeneration material."""
     result, _ = verify_run_with_summary(
@@ -1226,5 +1248,6 @@ def verify_run(
         repo_root=repo_root,
         include_event_sequence=include_event_sequence,
         include_episode_provenance=include_episode_provenance,
+        include_policy_trace=include_policy_trace,
     )
     return result
