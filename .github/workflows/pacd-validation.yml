@@ -1,0 +1,44 @@
+name: PACD validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: PACD lint and types
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - run: uv lock --check
+      - run: uv sync --frozen --all-groups
+      - run: uv run --frozen --no-sync ruff format --check .
+      - run: uv run --frozen --no-sync ruff check .
+      - run: uv run --frozen --no-sync mypy src tests docs/application_demo/regenerate.py --no-incremental
+
+  unit:
+    name: PACD unit tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - run: uv sync --frozen --all-groups
+      - run: uv run --frozen --no-sync pytest -q -p no:cacheprovider tests/unit
