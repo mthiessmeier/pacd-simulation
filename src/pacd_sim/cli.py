@@ -20,7 +20,7 @@ from pacd_sim.defenders.observations import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import evidence_trace
 from pacd_sim.harness.run import ConfigurationError, run_diagnostic
-from pacd_sim.metrics.dispositions import episode_dispositions
+from pacd_sim.metrics.dispositions import episode_dispositions, with_recovery_distribution
 from pacd_sim.metrics.registered import load_register, registered_metrics
 from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.canonical import canonical_sha256
@@ -273,6 +273,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include time-integrated mission loss weighted by criticality for guarded episodes",
     )
     metrics.add_argument(
+        "--recovery-distribution",
+        action="store_true",
+        help="show mission recovery durations and censored bounds within a verified episode",
+    )
+    metrics.add_argument(
         "--mission-recovery",
         action="store_true",
         help="include per-mission outage and restoration times for guarded episodes",
@@ -451,6 +456,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_execution_outcomes=arguments.execution_outcomes,
                     include_terminal_evidence=arguments.terminal_evidence,
                     include_paired_resources=arguments.paired_resources,
+                    include_recovery_distribution=arguments.recovery_distribution,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
                     include_control_responses=arguments.control_responses,
@@ -495,6 +501,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 include_review_routing=arguments.review_routing,
                 include_approval_burden=arguments.approval_burden,
                 include_operational_burden=arguments.operational_burden,
+                include_recovery_distribution=arguments.recovery_distribution,
             )
             _emit_json(report)
             return 0
@@ -549,6 +556,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
             operational_burden=material.operational_burden,
             control_responses=material.control_responses,
         )
+        if arguments.recovery_distribution:
+            metrics = with_recovery_distribution(metrics)
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
         if arguments.terminal_evidence and material.attempt_safety is not None:

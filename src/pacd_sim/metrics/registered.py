@@ -20,9 +20,15 @@ from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
-from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
+from pacd_sim.metrics.dispositions import (
+    EpisodeDispositions,
+    episode_dispositions,
+    fraction,
+    with_recovery_distribution,
+)
 from pacd_sim.metrics.execution_outcomes import unresolved_execution_outcomes
 from pacd_sim.metrics.fairness_modes import fairness_modes, mode_binding
+from pacd_sim.metrics.recovery_distribution import planned_recovery_distributions
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
@@ -516,6 +522,7 @@ def registered_metrics(
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
     include_terminal_evidence: bool = False,
+    include_recovery_distribution: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
@@ -523,6 +530,8 @@ def registered_metrics(
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
+    if include_recovery_distribution and expected_digest is None:
+        raise ValueError("Recovery distributions require a pinned plan or register")
     if include_execution_outcomes and (not planned or expected_digest is None):
         raise ValueError("Execution outcomes require a pinned comparison plan")
     if include_terminal_evidence and (not planned or expected_digest is None):
@@ -599,6 +608,8 @@ def registered_metrics(
             pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
         metric = outcome.metrics
+        if metric is not None and include_recovery_distribution:
+            metric = with_recovery_distribution(metric)
         if metric is not None:
             counts.update(metric["counts"])
             definitions.add(outcome.metric_dictionary_sha256)
@@ -696,6 +707,8 @@ def registered_metrics(
             "fraction_of_candidate_actions",
         ),
     }
+    if include_recovery_distribution and isinstance(register, ComparisonPlan):
+        report["planned_recovery_distributions"] = planned_recovery_distributions(register, rows)
     pair_rows: list[dict[str, object]] = []
     if isinstance(register, ComparisonPlan) and register.worker_policy is not None:
         report["declared_worker_policy"] = register.worker_policy.model_dump()

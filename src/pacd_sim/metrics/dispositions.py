@@ -8,6 +8,8 @@ from typing import NotRequired, TypedDict, cast
 from pacd_sim.configuration import SensingOperatorConfig
 from pacd_sim.metrics.fractions import Fraction as Fraction
 from pacd_sim.metrics.fractions import fraction as fraction
+from pacd_sim.metrics.native_mission import NativeMission
+from pacd_sim.metrics.recovery_distribution import recovery_distribution
 from pacd_sim.metrics.summarize import (
     CalibrationEpisodeRecord,
     EpisodeRecord,
@@ -30,6 +32,7 @@ class EpisodeDispositions(TypedDict):
     sampled_burden: NotRequired[dict[str, object]]
     mission_model_sensitivity: NotRequired[dict[str, object]]
     mission_measurements: NotRequired[dict[str, object]]
+    recovery_distribution: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
     negative_controls: NotRequired[dict[str, object]]
     execution_outcomes: NotRequired[dict[str, object]]
@@ -192,6 +195,17 @@ def guarded_review_metrics(
             "mission_unavailability": mission,
         }
     return result
+
+
+def with_recovery_distribution(metrics: EpisodeDispositions) -> EpisodeDispositions:
+    """Add a descriptive distribution only for a verified native mission measurement."""
+    mission = metrics.get("mission_measurements")
+    if mission is None:
+        return metrics
+    return {
+        **metrics,
+        "recovery_distribution": recovery_distribution(NativeMission.model_validate(mission)),
+    }
 
 
 def episode_dispositions(
