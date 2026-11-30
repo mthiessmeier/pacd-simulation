@@ -24,6 +24,7 @@ from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.negative_controls import negative_control_status
+from pacd_sim.metrics.operational_burden import operational_burden
 from pacd_sim.metrics.resource_pairs import ResourceRuntime
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
@@ -216,6 +217,7 @@ class VerifiedSummary:
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
+    operational_burden: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
 
 
@@ -475,6 +477,7 @@ def _verify_run_impl(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
@@ -1208,6 +1211,7 @@ def _verify_run_impl(
                 if row["event_type"] == "observation"
             )
         guarded_review = None
+        queue_burden: dict[str, object] | None = None
         if isinstance(scenario, Mapping) and "guarded_review" in scenario:
             governed = ScenarioConfig.model_validate(scenario)
             guarded_review = guarded_review_metrics(
@@ -1262,19 +1266,23 @@ def _verify_run_impl(
                 guarded_review["mission_recovery"] = retained_validation.mission_recovery
             if include_critical_outage and retained_validation.critical_outage is not None:
                 guarded_review["critical_outage"] = retained_validation.critical_outage
-            if include_review_routing or include_approval_burden:
-                guarded_review.update(
-                    guarded_review_projections(
-                        raw_rows,
-                        include_review_routing=include_review_routing,
-                        include_approval_burden=include_approval_burden,
-                        override_policy=(
-                            governed.guarded_review.override_policy
-                            if governed.guarded_review is not None
-                            else None
-                        ),
-                    )
+            if include_review_routing or include_approval_burden or include_operational_burden:
+                projections = guarded_review_projections(
+                    raw_rows,
+                    include_review_routing=include_review_routing,
+                    include_approval_burden=include_approval_burden or include_operational_burden,
+                    override_policy=(
+                        governed.guarded_review.override_policy
+                        if governed.guarded_review is not None
+                        else None
+                    ),
                 )
+                if include_operational_burden:
+                    queue_burden = projections["approval_burden"]
+                    if not include_approval_burden:
+                        projections.pop("approval_burden")
+                        projections.pop("review_overrides", None)
+                guarded_review.update(projections)
             if include_sensing_freshness and isinstance(baseline_definition, Mapping):
                 condition = baseline_definition.get("name")
                 if condition in (CONTEXTUAL, SCHEDULED):
@@ -1282,6 +1290,18 @@ def _verify_run_impl(
                         raw_rows, condition
                     )
         return result, VerifiedSummary(
+            operational_burden=operational_burden(
+                raw_rows,
+                run_id=root.name,
+                config_sha256=str(manifest["config_hash_start"]),
+                raw_sha256=str(manifest["raw_semantic_hash"]),
+                matched_review=isinstance(baseline_definition, Mapping)
+                and baseline_definition.get("name") in MATCHED_REVIEW_NAMES,
+                approval_burden=queue_burden,
+                worker_resources=retained_validation.worker_resources,
+            )
+            if include_operational_burden
+            else None,
             negative_controls=negative_control_status(
                 ScenarioConfig.model_validate(scenario),
                 raw_rows,
@@ -1371,6 +1391,7 @@ def verify_run_with_summary(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
     include_execution_outcomes: bool = False,
     include_negative_controls: bool = False,
@@ -1407,6 +1428,7 @@ def verify_run_with_summary(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
             include_execution_outcomes=include_execution_outcomes,
             include_negative_controls=include_negative_controls,

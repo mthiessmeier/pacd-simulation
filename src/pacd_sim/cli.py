@@ -287,6 +287,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include admitted requests, waiting time, expiry and modeled review vetoes",
     )
     metrics.add_argument("--workspace-root", type=Path)
+    metrics.add_argument(
+        "--operational-burden",
+        action="store_true",
+        help="show submitted candidates, simulated review waits and retained worker measurements",
+    )
     return parser
 
 
@@ -447,6 +452,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_critical_outage=arguments.critical_outage,
                     include_review_routing=arguments.review_routing,
                     include_approval_burden=arguments.approval_burden,
+                    include_operational_burden=arguments.operational_burden,
                 )
             )
             return 0
@@ -471,6 +477,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 include_critical_outage=arguments.critical_outage,
                 include_review_routing=arguments.review_routing,
                 include_approval_burden=arguments.approval_burden,
+                include_operational_burden=arguments.operational_burden,
             )
             _emit_json(report)
             return 0
@@ -502,6 +509,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_critical_outage=arguments.command == "metrics" and arguments.critical_outage,
         include_review_routing=arguments.command == "metrics" and arguments.review_routing,
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
+        include_operational_burden=arguments.command == "metrics" and arguments.operational_burden,
         include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
         include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
     )
@@ -518,6 +526,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
             material.guarded_review,
             worker_resources=material.worker_resources,
             negative_controls=material.negative_controls,
+            operational_burden=material.operational_burden,
         )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
