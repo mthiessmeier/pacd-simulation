@@ -184,6 +184,17 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
             decision = evaluations[candidate]
             if (
                 payload.get("authorized_action_digest") != decision.action_sha256
+                or decision.state_sha256 is None
+                or payload.get("state_before_digest") != decision.state_sha256
+                or payload.get("authorized_state_digest") != decision.state_sha256
+                or payload.get("policy_decision_digest") != decision_digests[candidate]
+                or payload.get("policy_decision_id") != decision.decision_id
+                or payload.get("policy_digest") != decision.policy_sha256
+                or payload.get("execution_id") != f"execution-{action_id}"
+                or payload.get("target_id") != key[1]
+                or payload.get("adapter") != "simulated_only"
+                or payload.get("network_enabled") is not False
+                or outcome != "executed"
                 or (candidate, None) in dispatched
             ):
                 raise ValueError("Direct dispatch contradicts its original candidate authorization")
