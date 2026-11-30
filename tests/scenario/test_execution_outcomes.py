@@ -99,6 +99,20 @@ def test_interrupted_and_unallocated_are_distinct(
 ) -> None:
     ws = isolated_workspace
     plan, args = _prefix_plan(ws)
+    register = {
+        "format": "pacd-attempt-register-v1",
+        "attempts": [
+            {"attempt_id": a.attempt_id, "invocation_id": a.invocation_id, "seed": a.seed}
+            for a in plan.attempts
+        ],
+    }
+    register_path = ws.root / "outcomes-register.json"
+    register_path.write_bytes(canonical_json_bytes(register))
+    for options in ([], ["--register-sha256", canonical_sha256(register)]):
+        command(
+            "metrics", "--register", str(register_path), *options, "--execution-outcomes", code=2
+        )
+    command("metrics", "--plan", args[1], "--execution-outcomes", code=2)
     original = AuditWriter.emit
 
     def stop(writer: AuditWriter, event_type: str, **kwargs: Any) -> dict[str, object]:

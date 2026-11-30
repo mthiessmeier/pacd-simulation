@@ -393,6 +393,14 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
+        if (
+            arguments.execution_outcomes
+            and arguments.run_dir is None
+            and (arguments.plan is None or arguments.plan_sha256 is None)
+        ):
+            raise ValueError(
+                "--execution-outcomes requires a retained run or --plan and --plan-sha256"
+            )
         if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--fairness-modes requires --plan and --plan-sha256")
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
