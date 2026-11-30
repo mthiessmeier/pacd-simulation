@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Literal, cast
 
 from pacd_sim.governance.governor import SafetyPolicy
@@ -70,6 +71,18 @@ class PolicyObservations(StrictFrozenModel):
     facts: tuple[PolicyFact, ...]
 
 
+@dataclass(frozen=True)
+class AdmittedReview:
+    candidate: int
+    key: tuple[str, str]
+    action_id: str
+    action_digest: str
+    target_id: str
+    action_type: str
+    due_tick: int
+    policy_digest: str
+
+
 def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservations:
     if not rows or rows[-1]["event_type"] != "manifest":
         raise ValueError("A complete policy account requires one final terminal event")
@@ -77,9 +90,8 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
     candidate_digests: dict[int, str] = {}
     decision_digests: dict[int, str] = {}
     admission_by_candidate: set[int] = set()
-    admissions: dict[str, tuple[int, str]] = {}
+    admissions: dict[str, AdmittedReview] = {}
     evaluations: dict[int, DecisionReference] = {}
-    admitted_keys: dict[str, tuple[str, str]] = {}
     pending: dict[str, None] = {}
     resolutions: dict[str, str] = {}
     dispatched: set[tuple[int, str | None]] = set()
@@ -220,13 +232,25 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                     != f"reviewed-{operator}-{candidate_digests[candidate]}"
                 ):
                     raise ValueError("Reviewed action identity differs from the admitted referral")
-                admissions[request] = (candidate, admission["action"]["id"])
-                admitted_keys[request] = key
+                action = admission["action"]
+                if admission["due_tick"] != action.get("tick"):
+                    raise ValueError("Reviewed action tick differs from its admission")
+                admissions[request] = AdmittedReview(
+                    candidate,
+                    key,
+                    action["id"],
+                    admission["action_digest"],
+                    action["target_id"],
+                    action["action_type"],
+                    admission["due_tick"],
+                    admission["policy_digest"],
+                )
                 pending[request] = None
             if request is not None:
-                if admitted_keys.get(request) != key:
+                ref = admissions.get(request)
+                if ref is None or ref.key != key:
                     raise ValueError("Review request differs from its originating candidate")
-                candidate, action_id = admissions[request]
+                candidate, action_id = ref.candidate, ref.action_id
             if outcome in {"approved", "denied", "expired"}:
                 if request not in pending:
                     raise ValueError("Review resolution has no open referral")
@@ -240,14 +264,36 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 dispatched.add((candidate, request))
                 stage = "reviewed_dispatch"
                 actual = payload["policy_decision"]
-                if actual.get("action_id") != action_id:
+                admitted = admissions[request]
+                if (
+                    actual.get("action_id") != action_id
+                    or actual.get("action_digest") != admitted.action_digest
+                    or actual.get("action_type") != admitted.action_type
+                    or actual.get("target_id") != admitted.target_id
+                ):
                     raise ValueError("Dispatch does not identify its admitted reviewed action")
+                approved = (
+                    actual.get("policy_digest") == admitted.policy_digest
+                    and actual.get("disposition") == "APPROVE"
+                )
+                timely = tick == admitted.due_tick
+                if outcome == "executed" and not (approved and timely):
+                    raise ValueError(
+                        "Executed dispatch requires timely approval for the admitted action"
+                    )
                 if outcome == "unauthorized":
                     refusal = DispatchChecks(
                         timely=payload["timely"],
                         prestate_matches=payload["prestate_matches"],
                         dispatch_suspended=payload["dispatch_suspended"],
                     )
+                    if refusal.timely != timely or (
+                        approved
+                        and timely
+                        and refusal.prestate_matches
+                        and not refusal.dispatch_suspended
+                    ):
+                        raise ValueError("Recorded refusal has no consistent failed dispatch check")
                 decision = DecisionReference.model_validate(
                     {
                         "decision_id": actual["id"],
