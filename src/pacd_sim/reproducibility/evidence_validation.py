@@ -1535,6 +1535,11 @@ def _validate_raw_strings(raw_table: pa.Table, raw_schema: pa.Schema, errors: li
                 else {}
             ),
             **({"source_module": 64} if "source_module" in raw_schema.names else {}),
+            **(
+                {"scenario_id": 64, "condition_id": 64, "policy_version": 256, "code_commit": 40}
+                if "scenario_id" in raw_schema.names
+                else {}
+            ),
         },
         errors=errors,
     )
@@ -1808,6 +1813,17 @@ def _validate_raw_row_semantics(
     run_id = manifest.get("run_id")
     config_hash = canonical_sha256(canonical_config)
     raw_keys = frozenset(raw_schema.names)
+    definition_ids = {}
+    policy_version = ""
+    if "scenario_id" in raw_keys:
+        definition_ids = {
+            "scenario_id": canonical_sha256(canonical_config["scenario"]),
+            "condition_id": canonical_sha256(canonical_config["baseline_definition"]),
+            "code_commit": str(manifest["code_commit"]),
+        }
+        policy_version = _build_policy(
+            cast(Mapping[str, object], canonical_config["safety_policy"])
+        ).policy_version
     provenance = "created_at" in raw_keys
     if provenance:
         # The manifest interval was validated before Parquet preflight.
@@ -1843,6 +1859,9 @@ def _validate_raw_row_semantics(
                 raw_event_format=raw_schema.metadata[b"raw_event_format"].decode("ascii"),
                 configuration_hash=config_hash,
             )
+            if definition_ids:
+                expected_base.update(definition_ids)
+                expected_base["policy_version"] = policy_version if row.get("action_id") else ""
             try:
                 created = parse_event_created_at(cast(str, row["created_at"]))
                 if not started <= created <= ended:

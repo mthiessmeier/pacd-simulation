@@ -19,10 +19,13 @@ from pacd_sim.reproducibility.manifest import validate_retained_json_text_depth
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
     MAX_AUDIT_PAYLOAD_BYTES,
+    CommitDigest,
     DiagnosticRecord,
     NonNegativeFloat,
     Sha256Digest,
     Signed64Count,
+    StableId,
+    StrictFrozenModel,
     validate_audit_text,
 )
 
@@ -112,14 +115,41 @@ class ProvenanceAuditEvent(_TimedAuditEvent):
     raw_event_format: Literal["provenance_v1"]
 
 
-class AttributedAuditEvent(_TimedAuditEvent):
-    raw_event_format: Literal["attributed_v1"]
+class _SourcedAuditEvent(_TimedAuditEvent):
     source_module: SourceModule
 
     @model_validator(mode="after")
     def _permitted_emitter(self) -> Self:
         if self.source_module not in EVENT_SOURCES[self.event_type]:
             raise ValueError("source_module is not permitted for this event type")
+        return self
+
+
+class AttributedAuditEvent(_SourcedAuditEvent):
+    raw_event_format: Literal["attributed_v1"]
+
+
+class EventDefinitionBinding(StrictFrozenModel):
+    """Run-wide content identities of the two named definitions and effective policy version."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    scenario_id: Sha256Digest
+    condition_id: Sha256Digest
+    policy_version: StableId
+    code_commit: CommitDigest
+
+
+class DefinitionAuditEvent(_SourcedAuditEvent):
+    raw_event_format: Literal["definition_ids_v1"]
+    scenario_id: Sha256Digest
+    condition_id: Sha256Digest
+    policy_version: Annotated[str, Field(max_length=256)]
+    code_commit: CommitDigest
+
+    @model_validator(mode="after")
+    def _bind_action_policy(self) -> Self:
+        if bool(self.action_id) != bool(self.policy_version):
+            raise ValueError("Action rows require their governing policy version")
         return self
 
 
@@ -161,6 +191,17 @@ ATTRIBUTED_EVENT_SCHEMA: Final[pa.Schema] = PROVENANCE_EVENT_SCHEMA.append(
     pa.field("source_module", pa.string(), nullable=False)
 ).with_metadata({**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"attributed_v1"})
 
+DEFINITION_EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *ATTRIBUTED_EVENT_SCHEMA,
+        *(
+            pa.field(name, pa.string(), nullable=False)
+            for name in ("scenario_id", "condition_id", "policy_version", "code_commit")
+        ),
+    ],
+    metadata={**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"definition_ids_v1"},
+)
+
 
 def event_schema(raw_event_format: object) -> pa.Schema:
     if raw_event_format is None:
@@ -169,6 +210,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return PROVENANCE_EVENT_SCHEMA
     if raw_event_format == "attributed_v1":
         return ATTRIBUTED_EVENT_SCHEMA
+    if raw_event_format == "definition_ids_v1":
+        return DEFINITION_EVENT_SCHEMA
     raise ValueError("Unsupported raw_event_format")
 
 
@@ -184,6 +227,7 @@ class AuditWriter:
         *,
         workspace_root: Path | str,
         raw_event_format: RawEventFormat | None = None,
+        definition_binding: EventDefinitionBinding | None = None,
     ) -> None:
         if not run_id or len(run_id) > 200:
             raise ValueError("run_id must contain 1-200 characters")
@@ -195,6 +239,13 @@ class AuditWriter:
             raise ValueError("seed must be a nonnegative signed 64-bit integer")
 
         self._schema = event_schema(raw_event_format)
+        if (definition_binding is not None) != (raw_event_format == "definition_ids_v1"):
+            raise ValueError("The raw definition format requires its governed definition binding")
+        self._definitions = (
+            EventDefinitionBinding.model_validate(definition_binding)
+            if definition_binding is not None
+            else None
+        )
         self._raw_event_format = raw_event_format
         self._workspace_root = Path(workspace_root)
         self._run_dir = assert_write_path(run_dir, workspace_root)
@@ -255,7 +306,18 @@ class AuditWriter:
                 configuration_hash=self._config_hash,
                 created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
             )
-            if self._raw_event_format == "attributed_v1":
+            if self._definitions is not None:
+                record = DefinitionAuditEvent.model_validate(
+                    dict(
+                        fields,
+                        source_module=source_module,
+                        scenario_id=self._definitions.scenario_id,
+                        condition_id=self._definitions.condition_id,
+                        code_commit=self._definitions.code_commit,
+                        policy_version=self._definitions.policy_version if action_id else "",
+                    )
+                )
+            elif self._raw_event_format == "attributed_v1":
                 record = AttributedAuditEvent.model_validate(
                     dict(fields, source_module=source_module)
                 )

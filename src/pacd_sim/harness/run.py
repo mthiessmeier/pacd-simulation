@@ -28,7 +28,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from pacd_sim.actions.models import DefensiveAction, RequestedAuthority
 from pacd_sim.audit.attribution import SourceModule
-from pacd_sim.audit.writer import AuditWriter, EventType
+from pacd_sim.audit.writer import AuditWriter, EventDefinitionBinding, EventType
 from pacd_sim.comparison import (
     ComparisonInputs,
     ComparisonPlan,
@@ -1790,6 +1790,16 @@ def _run_diagnostic_worker(
             selected_seed,
             workspace_root=workspace,
             raw_event_format=metric_contract.raw_event_format,
+            definition_binding=(
+                EventDefinitionBinding(
+                    scenario_id=canonical_sha256(scenario),
+                    condition_id=canonical_sha256(baseline_definition),
+                    policy_version=safety_policy.policy_version,
+                    code_commit=_producer.commit,
+                )
+                if metric_contract.raw_event_format == "definition_ids_v1"
+                else None
+            ),
         )
         start_payload: dict[str, object] = {
             "scheduler": "simpy",

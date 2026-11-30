@@ -16,9 +16,11 @@ import pyarrow.parquet as pq
 
 from pacd_sim.audit.writer import (
     ATTRIBUTED_EVENT_SCHEMA,
+    DEFINITION_EVENT_SCHEMA,
     EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     AttributedAuditEvent,
+    DefinitionAuditEvent,
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
@@ -94,7 +96,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    if not (provenance or attributed) and (
+    identified = table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
+    if not (provenance or attributed or identified) and (
         table.schema.names != EVENT_SCHEMA.names
         or b"raw_event_format" in (table.schema.metadata or {})
     ):
@@ -102,10 +105,18 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     rows = [{str(key): value for key, value in row.items()} for row in table.to_pylist()]
     if not rows:
         raise ValueError("Raw event artifact is empty")
-    if attributed or provenance:
-        record_type = AttributedAuditEvent if attributed else ProvenanceAuditEvent
+    if attributed or provenance or identified:
+        record_type = (
+            DefinitionAuditEvent
+            if identified
+            else AttributedAuditEvent
+            if attributed
+            else ProvenanceAuditEvent
+        )
         for row in rows:
             record_type.model_validate(row)
+        if identified and len({(row["scenario_id"], row["condition_id"]) for row in rows}) != 1:
+            raise ValueError("Raw events mix scenario or condition definitions")
     if any(row.get("evidence_label") != EVIDENCE_LABEL for row in rows):
         raise ValueError("Raw events contain a missing or invalid evidence label")
 

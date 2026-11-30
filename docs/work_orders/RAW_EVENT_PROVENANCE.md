@@ -19,6 +19,10 @@ An independent replay can hash the exact bytes of `canonical_config.json`, compa
 
 ## Experimental charter identity
 
+### Versioned definition IDs in raw evidence
+
+R-MD-070, R-MD-071 and R-MD-075 use `--metrics configs/metrics/diagnostic_definition_events.yaml`. Both raw peers carry the canonical SHA-256 of the exact scenario and baseline definitions as `scenario_id` and `condition_id`, together with the original producer's `code_commit`. Their canonical documents include names and schema versions. On every row carrying an action ID, `policy_version` is the effective governor's version. Other rows carry an empty string. The policy trace separately binds actual decisions to the policy content, action and state. Verification reconstructs these fields from governed inputs and the producer binding, including in retained failed evidence. The selected format is `definition_ids_v1`.
+
 Select `--metrics configs/metrics/diagnostic_draft_charter.yaml` to include the TR001 charter reference in the manifest and use attributed raw events. The reference identifies the original document, version, draft status and SHA-256 of the source Markdown bytes. The supplied v1.0 handoff stores that document under `repository_snapshot/docs/reference/phase2-original-2026-08-23/PACD_Technical_Report_001_Experimental_Charter_Draft_v0.1.md`. Compare its file digest with `manifest.json` at `experimental_charter.source_sha256`. Ordinary verification checks the retained reference against the governed fixture. The protocol identifier and execution interlock keep their existing roles. This charter permits non-reportable development and calibration.
 
 ## Draft calculation identity

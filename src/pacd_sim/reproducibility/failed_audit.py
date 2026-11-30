@@ -255,6 +255,7 @@ def _reconstruct_prefix(
         raise FailedAuditUnavailable("failed_plan_inputs_mismatch")
     identity = {
         "run_id": run.run_id,
+        "code_commit": attempt.expected.code_commit,
         "seed": attempt.seed,
         "started_at": run.started_at,
         "ended_at": record.captured_at,

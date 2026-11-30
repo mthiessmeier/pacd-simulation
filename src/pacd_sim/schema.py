@@ -29,6 +29,7 @@ type OperatorCategory = Literal[
 type SyntheticSource = Literal["synthetic"]
 type Sha256Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$", max_length=64)]
 type Signed64Count = Annotated[int, Field(ge=0, lt=2**63)]
+type CommitDigest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{40}$", max_length=40)]
 
 
 def validate_audit_text(value: str) -> str:
