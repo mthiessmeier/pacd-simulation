@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -9,7 +10,8 @@ from typing import cast
 
 from pacd_sim.audit.writer import event_schema
 from pacd_sim.comparison import ComparisonInputs, PlannedAttempt
-from pacd_sim.metrics.attempt_safety import reconstructed_safety
+from pacd_sim.metrics.attempt_safety import reconstructed_safety, unresolved_safety
+from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.reproducibility.attempt_evidence import OwnedRun, TerminalEvidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import (
@@ -179,6 +181,7 @@ def _reconstruct_raw(
     identities: list[_StableParquetIdentity],
     *,
     prefix: bool,
+    terminal_error: dict[str, object] | None = None,
 ) -> tuple[tuple[dict[str, object], ...], str]:
     errors: list[str] = []
     peers = {}
@@ -232,11 +235,62 @@ def _reconstruct_raw(
         raise FailedAuditUnavailable("failed_raw_peers_disagree")
     _validate_raw_row_semantics(identity_fields, config, rows, expected, schema, errors)
     if errors:
-        raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+        # A stopped worker may record an exception at the scheduled recovery call. Preserve
+        # the original full-replay failure. Only the earlier rows can supply replayed outcomes.
+        if terminal_error is None or not prefix:
+            raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+        observed = _last_rollback_exception(rows[-1], expected[-1])
+        if observed is None:
+            raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+        # Check the final row envelope (including identities, source, tick and capture time)
+        # and its narrow error payload. The exception itself remains a worker observation.
+        observed_shape = expected[-1] | {"outcome": "rollback_failed", "payload": observed}
+        envelope_errors: list[str] = []
+        _validate_raw_row_semantics(
+            identity_fields, config, rows, [*expected[:-1], observed_shape], schema, envelope_errors
+        )
+        if envelope_errors:
+            raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+        terminal_error.update(
+            kind="worker_reported_rollback_exception",
+            sequence=rows[-1]["sequence"],
+            tick=rows[-1]["tick"],
+            audit_action_id=rows[-1]["action_id"],
+            entity_id=rows[-1]["entity_id"],
+            raw_row_sha256=canonical_sha256(rows[-1]),
+            **observed,
+        )
     raw_hash = semantic_events_hash(rows)
     if any(not _parquet_identity_is_stable(identity) for identity in identities):
         raise FailedAuditUnavailable("terminal_evidence_changed")
     return rows, raw_hash
+
+
+def _last_rollback_exception(
+    row: Mapping[str, object], scheduled: Mapping[str, object]
+) -> dict[str, object] | None:
+    if (scheduled.get("event_type"), scheduled.get("outcome")) != (
+        "guarded_review",
+        "rolled_back",
+    ) or row.get("outcome") != "rollback_failed":
+        return None
+    payload = json.loads(str(row["payload_json"]))
+    expected = cast(dict[str, object], scheduled["payload"])
+    recovery = cast(dict[str, object], expected["rollback"])
+    # A bounded Python exception type is recorded as text. It is never imported or executed.
+    if not isinstance(payload, dict) or not isinstance(name := payload.get("error_type"), str):
+        return None
+    if not (0 < len(name) <= 128 and name.isascii() and name.isidentifier()):
+        return None
+    observation = {
+        "error_type": name,
+        "request_digest": expected["request_digest"],
+        "execution_id": recovery["execution_id"],
+        "exact_prestate_restored": False,
+    }
+    return (
+        observation if canonical_json_bytes(payload) == canonical_json_bytes(observation) else None
+    )
 
 
 def _reconstruct_prefix(
@@ -279,6 +333,7 @@ def _reconstruct_prefix(
         "ended_at": record.captured_at,
     }
     hashes = {"raw/events.jsonl": record.jsonl_sha256, "raw/events.parquet": record.parquet_sha256}
+    terminal_error: dict[str, object] = {}
     rows, raw_hash = _reconstruct_raw(
         run,
         controlled,
@@ -287,21 +342,42 @@ def _reconstruct_prefix(
         hashes,
         [conf_identity, registry_identity],
         prefix=True,
+        terminal_error=terminal_error
+        if include_execution_outcomes and terminal.status == "FAILED"
+        else None,
     )
+    evidence: dict[str, object] = {
+        "scope": "parent_retained_reconstructed_raw_prefix",
+        "run_id": run.run_id,
+        "failure_status_sha256": terminal.status_sha256,
+        "ownership_sha256": record.ownership_sha256,
+        "plan_sha256": record.plan_sha256,
+        "captured_at": record.captured_at,
+        "jsonl_sha256": record.jsonl_sha256,
+        "parquet_sha256": record.parquet_sha256,
+        "raw_semantic_sha256": raw_hash,
+        "raw_row_count": len(rows),
+    }
+    if terminal_error:
+        evidence.update(
+            scope="parent_captured_worker_error_after_replayed_prefix",
+            replayed_row_count=len(rows) - 1,
+            replayed_prefix_semantic_sha256=semantic_events_hash(rows[:-1]),
+        )
+        verified = execution_outcomes(rows[:-1], evidence, prefix=True, rollback_enabled=True)
+        # An exception report cannot establish the resulting simulated state. Preserve all
+        # whole-episode and safety exclusions and expose its distinct source explicitly.
+        return unresolved_safety("failed_raw_replay_mismatch") | {
+            "execution_outcomes": {
+                **verified,
+                "scope": "replayed_prefix_with_worker_error",
+                "worker_error": terminal_error,
+                "rollback_effect_verified": False,
+            }
+        }
     return reconstructed_safety(
         rows,
-        {
-            "scope": "parent_retained_reconstructed_raw_prefix",
-            "run_id": run.run_id,
-            "failure_status_sha256": terminal.status_sha256,
-            "ownership_sha256": record.ownership_sha256,
-            "plan_sha256": record.plan_sha256,
-            "captured_at": record.captured_at,
-            "jsonl_sha256": record.jsonl_sha256,
-            "parquet_sha256": record.parquet_sha256,
-            "raw_semantic_sha256": raw_hash,
-            "raw_row_count": len(rows),
-        },
+        evidence,
         execution_scenario=cast(dict[str, object], controlled["scenario"])
         if include_execution_outcomes
         else None,
