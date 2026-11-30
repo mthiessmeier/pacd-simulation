@@ -136,9 +136,9 @@ def test_seed_registry_cannot_relabel_exposure_or_allocate_unregistered_values(
         value = json.loads(source.read_bytes())
         value["seeds"].append(730151937511)
         source.write_bytes(canonical_json_bytes(value))
-    for source in ("diagnostic_debug_seeds.json", "diagnostic_calibration_seeds.json"):
+    for filename in ("diagnostic_debug_seeds.json", "diagnostic_calibration_seeds.json"):
         denied = command(
-            "diagnostic", "--seeds", str(folder / source), "--seed", "730151937511", code=2
+            "diagnostic", "--seeds", str(folder / filename), "--seed", "730151937511", code=2
         )
         assert "original published seed registry" in denied["reason"]
     assert not (ws.root / "var/invocations").exists()
