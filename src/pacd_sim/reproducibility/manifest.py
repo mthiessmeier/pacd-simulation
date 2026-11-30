@@ -148,12 +148,14 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
-        if "limitations" in self.model_fields_set and (
-            self.limitations is None
-            or self.limitations.run_id != self.run_id
-            or self.limitations.config_hash != self.config_hash_start
-        ):
-            raise ValueError("Manifest limitations must bind the same run and configuration")
+        if self.limitations is not None or "limitations" in self.model_fields_set:
+            if not isinstance(self.limitations, RunLimitations):
+                raise ValueError("Manifest limitations must be a typed record when present")
+            # Pydantic can pass an existing parent directly to this validator. model_copy
+            # permits unchecked replacements, so validate the child on that path too.
+            limits = RunLimitations.model_validate(self.limitations)
+            if limits.run_id != self.run_id or limits.config_hash != self.config_hash_start:
+                raise ValueError("Manifest limitations must bind the same run and configuration")
         if self.producer_commit is not None and (
             self.producer_commit != self.code_commit or self.dirty_state
         ):

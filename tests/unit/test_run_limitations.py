@@ -24,6 +24,7 @@ def test_legacy_configuration_and_manifest_keep_exact_wire(diagnostic_runs: Diag
     manifest = RunManifest.model_validate_json(raw)
     assert manifest.limitations is None
     assert canonical_json_bytes(manifest) == raw
+    assert canonical_json_bytes(RunManifest.model_validate(manifest)) == raw
 
 
 def test_limitations_bind_the_parent_run_and_config(diagnostic_runs: DiagnosticRuns) -> None:
@@ -56,3 +57,10 @@ def test_limitation_categories_cannot_be_mixed(
     for mixed in (target.model_dump() | change, target.model_copy(update=change)):
         with pytest.raises(ValidationError, match="limitation categories"):
             RunManifest.model_validate(wire | {"limitations": mixed})
+    parent = RunManifest.model_validate(wire | {"limitations": target})
+    assert RunManifest.model_validate(parent).limitations == target
+    copied_parent = parent.model_copy(update={"limitations": target.model_copy(update=change)})
+    with pytest.raises(ValidationError, match="limitation categories"):
+        RunManifest.model_validate(copied_parent)
+    with pytest.raises(ValidationError, match="typed record"):
+        RunManifest.model_validate(parent.model_copy(update={"limitations": change}))
