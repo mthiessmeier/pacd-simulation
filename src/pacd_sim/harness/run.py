@@ -1042,6 +1042,12 @@ def _create_invocation_ownership(
             raise FileExistsError("A retained receipt already occupies the registered invocation")
     retry_hash = None
     if plan is not None and attempt is not None and attempt.retry_of is not None and plan_digest:
+        # A failed or staged invocation occupies its ID before it has a receipt.
+        occupied_dir = _invocation_control_path(workspace, selected_invocation_id)
+        if occupied_dir.exists():
+            raise FileExistsError(
+                f"Refusing to modify existing invocation ownership path: {occupied_dir}"
+            )
         try:
             proof = retry_parent_evidence(workspace, plan, attempt, plan_digest)
         except (OSError, ValueError) as error:

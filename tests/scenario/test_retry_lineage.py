@@ -138,6 +138,10 @@ def test_retry_chain_attests_each_generation_and_preserves_failures(
         "diagnostic", *args, "--invocation-id", plan.attempts[2].invocation_id, code=1
     )
     assert "already occupies" in duplicate["reason"]
+    unreceipted = command(
+        "diagnostic", *args, "--invocation-id", plan.attempts[1].invocation_id, code=1
+    )
+    assert "existing invocation ownership" in unreceipted["reason"]
     damaged = command("metrics", *args)
     assert damaged["completion_fraction"]["denominator"] == 3 and damaged["observed_counts"] is None
     assert all(r["metrics"] is None for r in damaged["attempts"])
