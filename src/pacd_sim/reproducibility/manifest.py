@@ -446,7 +446,7 @@ def _records_from_path(path: Path) -> list[dict[str, object]]:
                 header = next(reader, [])
                 if len(header) != len(set(header)) or "" in header:
                     raise ValueError("Summary CSV contains duplicate or empty column names")
-                result = []
+                result: list[dict[str, object]] = []
                 for values in reader:
                     if not values:
                         continue
