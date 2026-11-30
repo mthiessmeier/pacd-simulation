@@ -274,6 +274,8 @@ Identity, maintenance and repeated-reading fixtures are accepted; they do not co
 
 Start dependencies: WP00, WP11, WP12. Workstreams: SC-18, SC-04, SC-07, SC-08, SC-09, SC-14, SC-17. Sources: WO 6.5,7,11, EC 9,12–13, FM 5–6, MD 6–7.
 
+The [paired coordination seed sensitivity work order](work_orders/COORDINATION_SEED_SENSITIVITY_v1.0.md) specifies equal weighting of distinct development seeds and omission of one seed at a time within fixed matched conditions.
+
 Development seeds and deterministic replay exist. Broader calibration, ablation and sensitivity tooling requires requirement-level reconciliation.
 
 - Retain ablations without mission model, uncertainty, reversibility, orchestration, policy portfolio or oversight delay; one polymorphism class; degraded governor; inaccurate dependencies; unreliable rollback.

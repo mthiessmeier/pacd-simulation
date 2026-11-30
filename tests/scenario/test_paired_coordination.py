@@ -172,6 +172,37 @@ def test_verified_pairs_mixed_outcomes(
         "paired_coordination" not in ordinary
         and ordinary["status_counts"] == report["status_counts"]
     )
+    flag = "--coordination-seed-sensitivity"
+    sensitivity = command(*read, flag)
+    (group,) = sensitivity["paired_coordination"].pop("seed_sensitivity")["groups"]
+    assert sensitivity.pop("report_sha256") != report["report_sha256"]
+    assert sensitivity == {key: value for key, value in report.items() if key != "report_sha256"}
+    (seed,) = group["seeds"]
+    assert seed["matched_pair_count"] == 1 and len(seed["pair_ids"]) == 3
+    assert seed["endpoints"]["forwarded_referrals"]["difference"] == 1
+    assert group["endpoints"]["unavailable_mission_ticks"]["all_seeds"]["sum_difference"] == 0
+    command("metrics", left["run_dir"], flag, code=2)
+    command("metrics", "--register", str(reg), flag, code=2)
+    command(*read[:-2], flag, code=2)
+    command(*read[:-1], "0" * 64, flag, code=2)
+    legacy = {
+        **doc,
+        "format": "pacd-development-comparison-plan-v1",
+        "attempts": [
+            {k: v for k, v in row.items() if k != "coordination_pair"} for row in doc["attempts"]
+        ],
+    }
+    legacy_path = ws.root / "legacy-plan.json"
+    legacy_path.write_bytes(canonical_json_bytes(legacy))
+    command(
+        "metrics",
+        "--plan",
+        str(legacy_path),
+        "--plan-sha256",
+        canonical_sha256(legacy),
+        flag,
+        code=2,
+    )
     direct = command("metrics", left["run_dir"])
     assert "paired_coordination" not in direct
     assert (

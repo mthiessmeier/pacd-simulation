@@ -235,6 +235,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include admitted requests, waiting time, expiry and modeled review vetoes",
     )
+    metrics.add_argument(
+        "--coordination-seed-sensitivity",
+        action="store_true",
+        help="compare paired outcomes with each development seed omitted in turn (pinned v2 plan)",
+    )
     metrics.add_argument("--workspace-root", type=Path)
     return parser
 
@@ -337,6 +342,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
+        if arguments.coordination_seed_sensitivity and arguments.plan is None:
+            raise ValueError("--coordination-seed-sensitivity requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
             raise ValueError("--plan-sha256 requires --plan")
         if arguments.plan is not None:
@@ -349,6 +356,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     repository,
                     arguments.plan_sha256,
                     planned=True,
+                    include_coordination_seed_sensitivity=arguments.coordination_seed_sensitivity,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
                     include_action_diversity=arguments.action_diversity,
