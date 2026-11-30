@@ -4,9 +4,22 @@ import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import TypedDict, cast
 
 from pacd_sim.reproducibility.canonical import canonical_sha256
+
+
+class ObservedOutcomes(TypedDict):
+    format: str
+    scope: str
+    reason: None
+    known_execution_count: int
+    whole_episode_execution_count: int | None
+    verification_counts: dict[str, int]
+    rollback_counts: dict[str, int]
+    executions: list[dict[str, object]]
+    non_dispatch: list[dict[str, object]]
+    evidence: dict[str, object]
 
 
 def unresolved_execution_outcomes(reason: str) -> dict[str, object]:
@@ -29,6 +42,7 @@ class Dispatch:
     execution_id: str
     action_id: str
     referral_id: str
+    entity_id: str
     request_sha256: str | None
     sequence: int
     tick: float
@@ -51,9 +65,8 @@ def execution_outcomes(
     evidence: Mapping[str, object],
     *,
     prefix: bool,
-    rollback_enabled: bool,
-) -> dict[str, object]:
-    # These rows come from the verifier's ordered replay or the parent's reconstructed prefix.
+    rollback_enabled: bool | None,
+) -> ObservedOutcomes:
     executions: dict[tuple[str | None, str], Dispatch] = {}
     non_dispatch: list[dict[str, object]] = []
     refused: dict[tuple[str | None, str], str] = {}
@@ -102,6 +115,7 @@ def execution_outcomes(
                 execution_id,
                 governed,
                 action,
+                str(row["entity_id"]),
                 request,
                 cast(int, row["sequence"]),
                 cast(float, row["tick"]),
@@ -118,7 +132,11 @@ def execution_outcomes(
             continue
         nested = "rollback" if is_rollback else "verification"
         record = data.get(nested, data)
+        if not isinstance(record, dict):
+            raise ValueError("Execution outcome has no structured result")
         execution_id = record.get("execution_id")
+        if not isinstance(execution_id, str) or not execution_id:
+            raise ValueError("Execution outcome lacks an execution identifier")
         item = executions.get((request, execution_id))
         if item is None:
             # A refused broker result can itself be checked. It supplies no successful dispatch.
@@ -134,32 +152,63 @@ def execution_outcomes(
                 )
                 continue
             raise ValueError("Execution outcome lacks an attributable dispatch")
-        if item.referral_id != action or record.get("action_id", item.action_id) != item.action_id:
-            raise ValueError("Execution outcome is assigned to a different action")
+        if (
+            item.referral_id != action
+            or str(row["entity_id"]) != item.entity_id
+            or row["tick"] != item.tick
+            or record.get("action_id", item.action_id) != item.action_id
+            or (
+                nested in data
+                and (type(record.get("tick")) is not int or record["tick"] != item.tick)
+            )
+        ):
+            raise ValueError("Execution outcome differs from its original action, subject or tick")
         ref = _reference(row) | {
             "record_id": record.get("id", record.get("verification_id")),
             "error_type": data.get("error_type"),
         }
+        if nested in data or not reviewing:
+            if ref["record_id"] != f"{nested}-{item.execution_id}" or (
+                reviewing
+                and (
+                    record.get("source") != "synthetic" or record.get("action_id") != item.action_id
+                )
+            ):
+                raise ValueError("Execution outcome does not identify its original result")
+        elif outcome in {"verified", "rolled_back"} or not isinstance(ref["error_type"], str):
+            raise ValueError("Execution outcome lacks its observed result or error")
         if is_rollback:
-            if item.rollback is not None:
-                raise ValueError("Duplicate rollback result")
+            if item.rollback is not None or item.verification is None:
+                raise ValueError("Duplicate or out-of-order rollback result")
             restored = (
-                outcome == "rolled_back"
-                and data.get("exact_prestate_restored") is True
+                data.get("exact_prestate_restored") is True
+                and record.get("disposition") == "ROLLED_BACK"
                 and record.get("restored_state_digest") == item.prestate_sha256
             )
-            if (outcome == "rolled_back") != restored:
+            if type(data.get("exact_prestate_restored")) is not bool or (
+                (outcome == "rolled_back") != restored
+                or (outcome == "rollback_failed" and data["exact_prestate_restored"])
+            ):
                 raise ValueError("Rollback claim differs from the original execution state")
             item.rollback = ref | {"status": "restored" if restored else "failed"}
         else:
-            if item.verification is not None:
+            if item.verification is not None or item.rollback is not None:
                 raise ValueError("Duplicate execution verification")
             verified = (
-                outcome == "verified"
-                and record.get("state_hashes_valid") is True
+                record.get("state_hashes_valid") is True
                 and record.get("expected_effect_observed") is True
+                and (
+                    not reviewing
+                    or (
+                        record.get("disposition") == "VERIFIED"
+                        and data.get("dispatch_prestate_matches") is True
+                    )
+                )
             )
-            if (outcome == "verified") != verified:
+            if (
+                outcome not in {"verified", "verification_failed"}
+                or (outcome == "verified") != verified
+            ):
                 raise ValueError("Verification outcome contradicts its observed checks")
             item.verification = ref | {"status": "verified" if verified else "failed"}
     facts: list[dict[str, object]] = []
@@ -169,7 +218,7 @@ def execution_outcomes(
         missing = "not_observed_in_prefix" if prefix else "not_observed"
         rollback = item.rollback or {
             "status": missing
-            if item.request_sha256 and (prefix or rollback_enabled)
+            if item.request_sha256 and (prefix or rollback_enabled is not False)
             else "not_requested"
         }
         verification = item.verification or {"status": missing}

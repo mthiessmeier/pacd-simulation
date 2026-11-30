@@ -145,7 +145,9 @@ class EventDefinitionBinding(StrictFrozenModel):
 
 
 class DefinitionAuditEvent(_SourcedAuditEvent):
-    raw_event_format: Literal["definition_ids_v1", "episode_ids_v1", "episode_accounting_v1"]
+    raw_event_format: Literal[
+        "definition_ids_v1", "episode_ids_v1", "episode_accounting_v1", "episode_execution_v1"
+    ]
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
     policy_version: Annotated[str, Field(max_length=256)]
@@ -222,6 +224,9 @@ EPISODE_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
 ACCOUNTING_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
     {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_accounting_v1"}
 )
+EXECUTION_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
+    {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_execution_v1"}
+)
 
 
 def event_schema(raw_event_format: object) -> pa.Schema:
@@ -237,6 +242,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return EPISODE_EVENT_SCHEMA
     if raw_event_format == "episode_accounting_v1":
         return ACCOUNTING_EVENT_SCHEMA
+    if raw_event_format == "episode_execution_v1":
+        return EXECUTION_EVENT_SCHEMA
     raise ValueError("Unsupported raw_event_format")
 
 

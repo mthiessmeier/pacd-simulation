@@ -21,12 +21,14 @@ from pacd_sim.audit.writer import (
     DEFINITION_EVENT_SCHEMA,
     EPISODE_EVENT_SCHEMA,
     EVENT_SCHEMA,
+    EXECUTION_EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     AttributedAuditEvent,
     DefinitionAuditEvent,
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.manifest import (
     native_summary_preimage,
@@ -89,8 +91,8 @@ class IdentifiedEpisodeRecord(NativeEpisodeRecord):
     summary_format: Literal["episode_identity_v1"]
 
 
-class AccountingEpisodeRecord(NativeEpisodeRecord):
-    summary_format: Literal["episode_accounting_v1"]
+class PolicyEpisodeRecord(NativeEpisodeRecord):
+    summary_format: str
     run_id: StableId
     episode_id: Sha256Digest
     policy_facts_sha256: Sha256Digest
@@ -103,7 +105,23 @@ class AccountingEpisodeRecord(NativeEpisodeRecord):
     pending_at_horizon_count: Signed64Count
 
 
+class AccountingEpisodeRecord(PolicyEpisodeRecord):
+    summary_format: Literal["episode_accounting_v1"]
+
+
+class ExecutionEpisodeRecord(PolicyEpisodeRecord):
+    summary_format: Literal["episode_execution_v1"]
+    verification_failed_count: Signed64Count
+    verification_unobserved_count: Signed64Count
+    rollback_attempt_count: Signed64Count
+    rollback_restored_count: Signed64Count
+    rollback_failed_count: Signed64Count
+    execution_without_rollback_count: Signed64Count
+
+
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_execution_v1":
+        return ExecutionEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_accounting_v1":
         return AccountingEpisodeRecord.model_validate(row)
     if "summary_format" in row:
@@ -177,6 +195,19 @@ ACCOUNTING_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+EXECUTION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *ACCOUNTING_SUMMARY_SCHEMA,
+        *(
+            pa.field(key, pa.int64(), nullable=False)
+            for key in ExecutionEpisodeRecord.model_fields
+            if key not in ACCOUNTING_SUMMARY_SCHEMA.names
+        ),
+    ],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_execution_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -185,7 +216,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    accounting = table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
+    execution = table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
+    accounting = execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
     native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
     identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
     if not (provenance or attributed or identified) and (
@@ -336,6 +368,29 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 review_expired_count=observed.review_dispositions.get("expired", 0),
                 pending_at_horizon_count=len(observed.pending_requests_at_horizon),
             )
+        if execution:
+            joined = execution_outcomes(rows, {}, prefix=False, rollback_enabled=None)
+            verification, rollback = joined["verification_counts"], joined["rollback_counts"]
+            if (
+                joined["known_execution_count"] != summary["simulated_execution_count"]
+                or verification.get("verified", 0) != summary["verified_execution_count"]
+            ):
+                raise ValueError("Episode execution counts do not reconcile to their source events")
+            # A refused dispatch can also have an observed rollback result. Count that attempt
+            # without attributing a successful execution to the refused action.
+            refused = Counter(row["outcome"] for row in joined["non_dispatch"])
+            restored = rollback.get("restored", 0) + refused["rolled_back"]
+            failed = rollback.get("failed", 0) + refused["rollback_failed"]
+            summary.update(
+                summary_format="episode_execution_v1",
+                verification_failed_count=verification.get("failed", 0),
+                verification_unobserved_count=verification.get("not_observed", 0),
+                rollback_attempt_count=restored + failed,
+                rollback_restored_count=restored,
+                rollback_failed_count=failed,
+                execution_without_rollback_count=rollback.get("not_observed", 0)
+                + rollback.get("not_requested", 0),
+            )
         summary["summary_semantic_hash"] = canonical_sha256([native_summary_preimage(summary)])
     return summary
 
@@ -367,7 +422,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, AccountingEpisodeRecord):
+    if isinstance(episode, ExecutionEpisodeRecord):
+        ExecutionEpisodeRecord.model_validate(episode)
+        schema = EXECUTION_SUMMARY_SCHEMA
+    elif isinstance(episode, AccountingEpisodeRecord):
         AccountingEpisodeRecord.model_validate(episode)
         schema = ACCOUNTING_SUMMARY_SCHEMA
     elif isinstance(episode, IdentifiedEpisodeRecord):

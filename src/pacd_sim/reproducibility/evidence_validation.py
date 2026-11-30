@@ -84,6 +84,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
+    EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
     SUMMARY_SCHEMA,
 )
@@ -1628,6 +1629,7 @@ def _ingest_bounded_parquet(
     summary_schema = {
         b"episode_ids_v1": IDENTIFIED_SUMMARY_SCHEMA,
         b"episode_accounting_v1": ACCOUNTING_SUMMARY_SCHEMA,
+        b"episode_execution_v1": EXECUTION_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
@@ -1759,7 +1761,7 @@ def _ingest_bounded_parquet(
                     ),
                     **(
                         {"run_id": 256, "episode_id": 64, "policy_facts_sha256": 64}
-                        if summary_schema is ACCOUNTING_SUMMARY_SCHEMA
+                        if summary_schema in (ACCOUNTING_SUMMARY_SCHEMA, EXECUTION_SUMMARY_SCHEMA)
                         else {}
                     ),
                 },
