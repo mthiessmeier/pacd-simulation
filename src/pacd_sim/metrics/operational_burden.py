@@ -2,9 +2,15 @@
 
 import json
 from collections.abc import Mapping, Sequence
+from typing import Literal, Self, cast
 
+from pydantic import TypeAdapter, model_validator
+
+from pacd_sim.configuration import BaselineConfig, MatchedReviewConfig, ReviewConfig, ScenarioConfig
+from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.worker_resources import WorkerResources
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
+from pacd_sim.schema import Signed64Count, StrictFrozenModel
 
 
 def operational_burden(
@@ -94,3 +100,91 @@ def operational_burden(
             else None,
         },
     }
+
+
+class NativeBurden(StrictFrozenModel):
+    """Observed, raw-regenerable counts and time on the scenario clock."""
+
+    submitted_candidates: Signed64Count
+    diagnostic_probes: Signed64Count
+    specialist_offers: Signed64Count | None
+    admitted_requests: Signed64Count | None
+    pending_at_horizon: Signed64Count | None
+    observed_request_ticks: Signed64Count | None
+    resolved_wait_count: Signed64Count | None
+    resolved_wait_ticks: Signed64Count | None
+    observed_vetoes: Signed64Count | None
+    clock_unit: Literal["simulation_ticks"] = "simulation_ticks"
+    process_scope: Literal["not_recorded_in_this_raw_format"] = "not_recorded_in_this_raw_format"
+    episode_cpu_ns: None = None
+    peak_resident_bytes: None = None
+
+    @model_validator(mode="after")
+    def _reconcile_waits(self) -> Self:
+        pending, observed = self.pending_at_horizon, self.observed_request_ticks
+        count, wait = self.resolved_wait_count, self.resolved_wait_ticks
+        if self.admitted_requests is None:
+            if any(v is not None for v in (pending, observed, count, wait, self.observed_vetoes)):
+                raise ValueError("An unmodeled queue has no observed wait or veto counts")
+        elif (
+            pending is None
+            or observed is None
+            or count is None
+            or wait is None
+            or pending + count != self.admitted_requests
+            or wait > observed
+            or (not pending and wait != observed)
+            or (not count and wait != 0)
+            or (self.observed_vetoes is not None and self.observed_vetoes > count)
+        ):
+            raise ValueError("Episode queue counts and waits do not reconcile")
+        return self
+
+
+def native_burden_fields(rows: list[dict[str, object]], raw_sha256: str) -> str:
+    terminal = json.loads(str(rows[-1]["payload_json"]))
+    definition = terminal.get("evaluator_condition")
+    if canonical_sha256(definition) != rows[0]["condition_id"]:
+        raise ValueError("Evaluator condition differs from the original condition identity")
+    condition: BaselineConfig | ReviewConfig = TypeAdapter(
+        BaselineConfig | ReviewConfig
+    ).validate_python(definition)
+    # The native control reducer already matches this scenario to the original raw digest.
+    scenario = ScenarioConfig.model_validate(terminal["evaluator_scenario"])
+    queue = None
+    if scenario.guarded_review is not None:
+        queue = guarded_review_projections(
+            rows,
+            include_review_routing=False,
+            include_approval_burden=True,
+            override_policy=scenario.guarded_review.override_policy,
+        )["approval_burden"]
+    report = operational_burden(
+        rows,
+        run_id=str(rows[0]["run_id"]),
+        config_sha256=str(rows[0]["config_hash"]),
+        raw_sha256=raw_sha256,
+        matched_review=isinstance(condition, MatchedReviewConfig),
+        approval_burden=queue,
+        worker_resources=None,
+    )
+    proposals = cast(Mapping[str, object], report["proposals"])
+    observed_queue = cast(Mapping[str, object], report["simulated_review"])
+    requests = observed_queue["requests"]
+    return canonical_json(
+        NativeBurden.model_validate(
+            {
+                "submitted_candidates": proposals["submitted_candidate_count"],
+                "diagnostic_probes": proposals["diagnostic_probe_count"],
+                "specialist_offers": proposals["specialist_offer_count"],
+                "admitted_requests": observed_queue["request_count"],
+                "pending_at_horizon": sum(r["outcome"] == "pending_at_horizon" for r in requests)
+                if isinstance(requests, list)
+                else None,
+                "observed_request_ticks": observed_queue["observed_request_ticks"],
+                "resolved_wait_count": observed_queue["resolved_wait_denominator"],
+                "resolved_wait_ticks": observed_queue["resolved_wait_sum_ticks"],
+                "observed_vetoes": observed_queue["override_count"],
+            }
+        )
+    )

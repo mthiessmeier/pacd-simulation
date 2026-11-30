@@ -84,6 +84,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
+    BURDEN_SUMMARY_SCHEMA,
     CONTROL_SUMMARY_SCHEMA,
     EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
@@ -1316,7 +1317,15 @@ def _expected_event_rows(
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
                     "raw_event_format"
                 )
-                == "episode_controls_v1"
+                in ("episode_controls_v1", "episode_burden_v1")
+                else {}
+            ),
+            **(
+                {"evaluator_condition": baseline_definition}
+                if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
+                    "raw_event_format"
+                )
+                == "episode_burden_v1"
                 else {}
             ),
         },
@@ -1643,6 +1652,7 @@ def _ingest_bounded_parquet(
         b"episode_accounting_v1": ACCOUNTING_SUMMARY_SCHEMA,
         b"episode_execution_v1": EXECUTION_SUMMARY_SCHEMA,
         b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
+        b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
@@ -1779,6 +1789,7 @@ def _ingest_bounded_parquet(
                             ACCOUNTING_SUMMARY_SCHEMA,
                             EXECUTION_SUMMARY_SCHEMA,
                             CONTROL_SUMMARY_SCHEMA,
+                            BURDEN_SUMMARY_SCHEMA,
                         )
                         else {}
                     ),
@@ -1787,7 +1798,12 @@ def _ingest_bounded_parquet(
                             "benign_inventory_sha256": 64,
                             **{n: 291 for n in summary_schema.names if n.endswith("_indices")},
                         }
-                        if summary_schema is CONTROL_SUMMARY_SCHEMA
+                        if summary_schema in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA)
+                        else {}
+                    ),
+                    **(
+                        {"operational_burden_json": _MAX_SUMMARY_STRING_BYTES}
+                        if summary_schema is BURDEN_SUMMARY_SCHEMA
                         else {}
                     ),
                 },

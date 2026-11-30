@@ -633,6 +633,7 @@ def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
         "episode_accounting_v1",
         "episode_execution_v1",
         "episode_controls_v1",
+        "episode_burden_v1",
     ):
         run_id = fields.pop("run_id", None)
         if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
@@ -656,6 +657,7 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
             "episode_accounting_v1",
             "episode_execution_v1",
             "episode_controls_v1",
+            "episode_burden_v1",
         )
         for row in rows
     ):

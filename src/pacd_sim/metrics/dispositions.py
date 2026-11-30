@@ -6,14 +6,9 @@ from collections.abc import Iterable, Mapping
 from typing import NotRequired, TypedDict, cast
 
 from pacd_sim.configuration import SensingOperatorConfig
+from pacd_sim.metrics.fractions import Fraction as Fraction
+from pacd_sim.metrics.fractions import fraction as fraction
 from pacd_sim.metrics.summarize import EpisodeRecord
-
-
-class Fraction(TypedDict):
-    numerator: int
-    denominator: int
-    unit: str
-    value: float | None
 
 
 class EpisodeDispositions(TypedDict):
@@ -29,15 +24,6 @@ class EpisodeDispositions(TypedDict):
     execution_outcomes: NotRequired[dict[str, object]]
     operational_burden: NotRequired[dict[str, object]]
     control_responses: NotRequired[dict[str, object]]
-
-
-def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
-    return Fraction(
-        numerator=numerator,
-        denominator=denominator,
-        unit=unit,
-        value=numerator / denominator if denominator else None,
-    )
 
 
 def guarded_review_metrics(

@@ -151,6 +151,7 @@ class DefinitionAuditEvent(_SourcedAuditEvent):
         "episode_accounting_v1",
         "episode_execution_v1",
         "episode_controls_v1",
+        "episode_burden_v1",
     ]
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
@@ -234,6 +235,9 @@ EXECUTION_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata
 CONTROL_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
     {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_controls_v1"}
 )
+BURDEN_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
+    {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_burden_v1"}
+)
 
 
 def event_schema(raw_event_format: object) -> pa.Schema:
@@ -253,6 +257,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return EXECUTION_EVENT_SCHEMA
     if raw_event_format == "episode_controls_v1":
         return CONTROL_EVENT_SCHEMA
+    if raw_event_format == "episode_burden_v1":
+        return BURDEN_EVENT_SCHEMA
     raise ValueError("Unsupported raw_event_format")
 
 

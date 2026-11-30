@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TypedDict, cast
 
 from pacd_sim.configuration import ReviewOverridePolicy
-from pacd_sim.metrics.dispositions import fraction
+from pacd_sim.metrics.fractions import fraction
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.schema import PolicyDisposition
 

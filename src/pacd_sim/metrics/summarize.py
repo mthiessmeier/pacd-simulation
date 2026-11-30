@@ -18,6 +18,7 @@ from pydantic import ConfigDict, model_validator
 from pacd_sim.audit.writer import (
     ACCOUNTING_EVENT_SCHEMA,
     ATTRIBUTED_EVENT_SCHEMA,
+    BURDEN_EVENT_SCHEMA,
     CONTROL_EVENT_SCHEMA,
     DEFINITION_EVENT_SCHEMA,
     EPISODE_EVENT_SCHEMA,
@@ -35,7 +36,8 @@ from pacd_sim.metrics.control_responses import (
     validate_control_partitions,
 )
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.metrics.operational_burden import NativeBurden, native_burden_fields
+from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
     native_summary_preimage,
     occurrence_episode_id,
@@ -128,8 +130,7 @@ class ExecutionEpisodeRecord(ExecutionCounts):
     summary_format: Literal["episode_execution_v1"]
 
 
-class ControlEpisodeRecord(ExecutionCounts):
-    summary_format: Literal["episode_controls_v1"]
+class ControlCounts(ExecutionCounts):
     benign_case_count: Signed64Count
     benign_inventory_sha256: Sha256Digest
     benign_classification_satisfied_indices: str
@@ -145,7 +146,28 @@ class ControlEpisodeRecord(ExecutionCounts):
         return self
 
 
+class ControlEpisodeRecord(ControlCounts):
+    summary_format: Literal["episode_controls_v1"]
+
+
+class BurdenEpisodeRecord(ControlCounts):
+    summary_format: Literal["episode_burden_v1"]
+    operational_burden_json: str
+
+    @model_validator(mode="after")
+    def _validate_burden(self) -> Self:
+        encoded = self.operational_burden_json
+        if (
+            len(encoded) > 1024
+            or canonical_json(NativeBurden.model_validate_json(encoded)) != encoded
+        ):
+            raise ValueError("Invalid or noncanonical native operational burden record")
+        return self
+
+
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_burden_v1":
+        return BurdenEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_controls_v1":
         return ControlEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_execution_v1":
@@ -251,6 +273,12 @@ CONTROL_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+BURDEN_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [*CONTROL_SUMMARY_SCHEMA, pa.field("operational_burden_json", pa.string(), nullable=False)],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_burden_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -259,7 +287,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    controls = table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
+    burden = table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
+    controls = burden or table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
     execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
     accounting = execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
     native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
@@ -434,6 +463,13 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
             )
         if controls:
             summary.update(native_control_fields(rows), summary_format="episode_controls_v1")
+        if burden:
+            summary.update(
+                summary_format="episode_burden_v1",
+                operational_burden_json=native_burden_fields(
+                    rows, str(summary["raw_semantic_hash"])
+                ),
+            )
         summary["summary_semantic_hash"] = canonical_sha256([native_summary_preimage(summary)])
     return summary
 
@@ -465,7 +501,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, ControlEpisodeRecord):
+    if isinstance(episode, BurdenEpisodeRecord):
+        BurdenEpisodeRecord.model_validate(episode)
+        schema = BURDEN_SUMMARY_SCHEMA
+    elif isinstance(episode, ControlEpisodeRecord):
         ControlEpisodeRecord.model_validate(episode)
         schema = CONTROL_SUMMARY_SCHEMA
     elif isinstance(episode, ExecutionEpisodeRecord):
