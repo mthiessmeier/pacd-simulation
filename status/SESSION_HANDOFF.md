@@ -2,6 +2,12 @@
 
 ## November 30 local development campaign
 
+Charter implementation `e7d6a5681f6680878d78ac60959b5618a848fd0e` passed seven targeted checks and strict typing on 210 files. The actual original charter SHA-256 is `cadf451d12594359d5aee816cb788a83f21c4a59dbcb15f408dfe5ed0a8b08dc`. The resource behavior reviewer passed `061c1501`, and compatibility requested execution of the original v1 five-disposition test. Its unchanged node passed on the requested SHA and the result went back to that reviewer. A separate archived-producer v1 plan retained one completion, one controlled failure and three absent slots for comparison with later readers.
+
+
+Fourteenth batch R-MD-099. The original TR001 experimental charter in the preserved handoff identifies document PACD-TR001-CHARTER-001, draft 0.1, for non-reportable development and calibration. Bind its original byte digest, identity, draft status and version in a controlled opt-in manifest. Check original producer compatibility and reject altered or undeclared provenance. The owner retains all protocol and reportability decisions.
+
+
 Pinned case accounting `16f5f632ab91ea09e78b24d7ac3c753ec7717d63` passed 11 focused cases and strict typing on 209 files. A five-slot fixture retained one completion, one failure, one timeout, one absent invocation and one misbound invocation. Each kept its declared case, and only the completion supplied a classification. An unavailable script leaves the overall denominator unknown. The local package carries the independent reviewer programs and their exact execution records for the checkpoint.
 
 
