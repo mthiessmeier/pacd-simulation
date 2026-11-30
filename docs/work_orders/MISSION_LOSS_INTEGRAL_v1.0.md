@@ -32,3 +32,10 @@ pacd-sim metrics --register REGISTER_FILE --register-sha256 REGISTER_DIGEST --mi
 ```
 
 The weights and binary nominal reference are development assumptions. Graded mission states, frozen weights, harm calibration, attribution of particular causes and cross-condition reportable analysis retain their separate criteria. MIS-005, failed-episode safety and H6 remain open. Classification `NON_REPORTABLE_DIAGNOSTIC`. [Full implementation plan](../REMAINING_IMPLEMENTATION_PLAN.md)
+
+
+## Development control for incorrect mission data
+
+R-EC-095 and R-MD-054 / GEN-004 use `diagnostic_mission_model_error.yaml` with the exact governed service-interruption scenario and its eligible static or corroborated reviewing condition. The original reference inputs, custody and binary trajectory still govern every action. The verifier independently reconstructs each transition, including ordered transitions at a common tick. It evaluates four prespecified copies of the dependency or criticality model on those same states. The ordinary `metrics` view, its pinned plan and register show `mission_model_sensitivity` only for this enrollment. It records the study and reference hashes, per-observation reference and modeled membership, duration and weighted loss for each function, and signed exact error. These are sensitivity calculations conditional on the observed trajectory. No alternative model controls a decision.
+
+The static reference has two unavailable ticks for A and four for B. The four variants omit dependency A, emphasize A, emphasize B, or combine the omitted dependency with emphasis on B. Their loss fractions are 2/9, 5/18, 7/18 and 1/3 against the reference 1/3. In the final variant the component errors cancel in the aggregate. Malformed or unbound model declarations fail admission. See `tests/scenario/test_mission_model_error.py` for the independent arithmetic, trace conservation and malformed-input controls.

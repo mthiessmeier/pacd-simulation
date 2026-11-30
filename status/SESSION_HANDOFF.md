@@ -4,6 +4,8 @@
 
 Use the single private continuation packet `review/mission-campaign-20261130/DELIVERY.md` under the dedicated workspace. It holds the actual published SHA, regression and independent review records, unresolved finding, 15 pending recommendations and owner actions. The owner authorized this four-hour campaign, dedicated draft PR #45 and the separate workflow bootstrap PR #46. The owner retains simulator integration. PR #43 remains independent. Earlier entries are historical.
 
+The model-error control at 8d8ca96 evaluates four declared alternatives on an unchanged realized trajectory. The staged calibration profile at e59b52e records each synthetic forecast and its eligible or unavailable reference label. The status-only register correction at 615d71d accounts for a genuine prefixed failure under its own invocation marker while retaining the prospective plan boundary for raw evidence. The engineering campaign selected the diagnostic calibration rules. No owner freeze or new formal closure is recorded.
+
 The starting candidate was 337b6aef, with the previously accepted PR #44 already integrated. The three recorded dispositions in 0678931 remain the only new formal closures. The original failed limitations occurrence retains its failure status and missing receipt. af6e942 hardens recognition of completed raw chains. 0a93ece records native mission exposure and recovery. d72c8f5 records an independently bound, preterminal process measurement. R-MD-084 remains open for owner decision. R-MD-086 and R-MD-093 retain their recorded status through review. All runs are `NON_REPORTABLE_DIAGNOSTIC`.
 
 ## Current continuation after the November 30 dictionary campaign
