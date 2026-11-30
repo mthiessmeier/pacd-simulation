@@ -50,6 +50,17 @@ class StrictFrozenModel(BaseModel):
     )
 
 
+class DedicatedWorkerPolicy(StrictFrozenModel):
+    """Prospective limits for one dedicated diagnostic process per enrolled invocation."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    profile: Literal["dedicated_spawn_v1"]
+    wall_seconds: Annotated[int, Field(ge=1, le=300)]
+    start_method: Literal["spawn"]
+    terminate_grace_seconds: Annotated[int, Field(ge=5, le=5)]
+    kill_grace_seconds: Annotated[int, Field(ge=5, le=5)]
+
+
 class DraftExperimentalCharter(StrictFrozenModel):
     """Identity of the original TR001 draft used in the approved development handoff."""
 

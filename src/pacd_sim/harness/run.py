@@ -154,7 +154,12 @@ from pacd_sim.reproducibility.reportable import (
     git_is_dirty,
     validate_reportable_approval,
 )
-from pacd_sim.schema import STABLE_ID_MAX_LENGTH, PolicyDisposition, VerificationDisposition
+from pacd_sim.schema import (
+    STABLE_ID_MAX_LENGTH,
+    DedicatedWorkerPolicy,
+    PolicyDisposition,
+    VerificationDisposition,
+)
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
 from pacd_sim.telemetry.sources import ordered_deliveries, source_opportunities
@@ -1005,6 +1010,7 @@ class _InvocationOwnership:
     planned_attempt: PlannedAttempt | None = None
     retry_parent_sha256: str | None = None
     retain_raw_prefix: bool = False
+    worker_policy: DedicatedWorkerPolicy | None = None
 
 
 def _validate_invocation_id(invocation_id: str) -> None:
@@ -1083,6 +1089,7 @@ def _create_invocation_ownership(
     *,
     invocation_id: str | None = None,
     plan: ComparisonPlan | None = None,
+    dedicated_worker: bool = False,
 ) -> _InvocationOwnership:
     """Exclusively establish exact staging ownership before a worker starts."""
 
@@ -1091,6 +1098,9 @@ def _create_invocation_ownership(
     if plan is not None:
         # Public Python callers may pass an unvalidated model_copy of a typed plan.
         plan = ComparisonPlan.model_validate(plan.model_dump())
+    policy = plan.worker_policy if plan is not None else None
+    if policy is not None and not dedicated_worker:
+        raise ValueError("The enrolled worker policy requires a dedicated spawned worker")
     attempt = plan.select(invocation_id) if plan is not None else None
     plan_digest = canonical_sha256(plan) if plan is not None else None
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -1188,6 +1198,8 @@ def _create_invocation_ownership(
         marker.update(ownership_version="1.1", plan_sha256=plan_digest)
     if retry_hash is not None:
         marker.update(ownership_version="1.2", retry_parent_sha256=retry_hash)
+    if policy is not None:
+        marker.update(ownership_version="1.3", worker_policy=policy.model_dump())
     if _invocation_control_path(workspace, selected_invocation_id, marker=True) != marker_path:
         raise PathBoundaryError("Invocation marker lexical path changed before creation")
     with marker_path.open("xb") as handle:
@@ -1222,6 +1234,7 @@ def _create_invocation_ownership(
         planned_attempt=attempt,
         retry_parent_sha256=retry_hash,
         retain_raw_prefix=plan is not None and plan.failure_audit == "raw_prefix_v1",
+        worker_policy=policy,
     )
 
 
@@ -1376,6 +1389,10 @@ def _validate_invocation_ownership(
     if ownership.retry_parent_sha256 is not None:
         expected_marker_values["ownership_version"] = "1.2"
         expected_marker_values["retry_parent_sha256"] = ownership.retry_parent_sha256
+    if ownership.worker_policy is not None:
+        expected_marker_values.update(
+            ownership_version="1.3", worker_policy=ownership.worker_policy.model_dump()
+        )
     if canonical_json_bytes(marker) != marker_bytes or any(
         marker.get(key) != expected for key, expected in expected_marker_values.items()
     ):
@@ -1622,6 +1639,8 @@ def _run_diagnostic_worker(
             "Repository must be a direct child of the designated PACD workspace repo directory"
         )
     _validate_invocation_ownership(_ownership, workspace)
+    if _ownership.worker_policy is not None and not _dedicated_process:
+        raise ConfigurationError("The enrolled worker policy requires a dedicated spawned worker")
     _producer.recheck(repository)
 
     scenario, policy_config, baseline_definition = _load_condition_inputs(
@@ -2362,6 +2381,8 @@ def _run_diagnostic_worker(
         if config_hash_end != config_hash_start:
             raise RuntimeError("Canonical configuration changed during diagnostic execution")
         elapsed = time.perf_counter() - start_counter
+        if _ownership.worker_policy and elapsed >= _ownership.worker_policy.wall_seconds:
+            raise DiagnosticTimeoutError("Diagnostic exceeded the enrolled worker runtime boundary")
         if elapsed >= _MAX_DIAGNOSTIC_SECONDS:
             raise RuntimeError("Diagnostic exceeded the five-minute runtime boundary")
         _log(log_handle, "canonical configuration end hash matches start hash")
@@ -2912,7 +2933,7 @@ def _retain_timeout_evidence(workspace: Path, ownership: _InvocationOwnership) -
     _retain_interrupted_evidence(
         workspace,
         ownership,
-        DiagnosticTimeoutError("Diagnostic worker exceeded the five-minute runtime boundary"),
+        DiagnosticTimeoutError("Diagnostic worker exceeded its runtime boundary"),
     )
 
 
@@ -3011,6 +3032,7 @@ def run_diagnostic(
         selected_seed,
         invocation_id=invocation_id,
         plan=plan,
+        dedicated_worker=True,
     )
     request = _DiagnosticRequest(
         scenario_path=str(Path(scenario_path)),
@@ -3026,7 +3048,8 @@ def run_diagnostic(
         ownership=_worker_ownership(ownership),
         producer=producer,
     )
-    context = multiprocessing.get_context("spawn")
+    policy = ownership.worker_policy
+    context = multiprocessing.get_context(policy.start_method if policy else "spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
         target=_diagnostic_process_entry,
@@ -3045,28 +3068,30 @@ def run_diagnostic(
         _retain_parent_failure(workspace, ownership, start_error)
         raise
     sender.close()
-    process.join(_MAX_DIAGNOSTIC_SECONDS)
+    process.join(policy.wall_seconds if policy else _MAX_DIAGNOSTIC_SECONDS)
     if process.is_alive():
         process.terminate()
-        process.join(5.0)
+        process.join(policy.terminate_grace_seconds if policy else 5.0)
         if process.is_alive():
             process.kill()
-            process.join(5.0)
+            process.join(policy.kill_grace_seconds if policy else 5.0)
         receiver.close()
         if process.is_alive():
             raise DiagnosticTimeoutError(
-                "Diagnostic worker exceeded five minutes and could not be terminated"
+                "Diagnostic worker exceeded its runtime boundary and could not be terminated"
             )
         process.close()
         try:
             _retain_timeout_evidence(workspace, ownership)
         except (OSError, RuntimeError, ValueError) as retention_error:
             raise DiagnosticTimeoutError(
-                "Diagnostic worker was terminated at five minutes, but timeout evidence "
+                "Diagnostic worker was terminated at its runtime boundary, but timeout evidence "
                 f"retention failed: {type(retention_error).__name__}"
             ) from retention_error
         raise DiagnosticTimeoutError(
-            "Diagnostic worker was terminated at the five-minute runtime boundary"
+            "Diagnostic worker was terminated at the enrolled runtime boundary"
+            if policy
+            else "Diagnostic worker was terminated at the five-minute runtime boundary"
         )
     if not receiver.poll():
         exit_code = process.exitcode

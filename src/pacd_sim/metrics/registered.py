@@ -77,6 +77,7 @@ class Outcome:
     attempt_safety: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
     metric_dictionary_sha256: str | None = None
+    worker_policy_sha256: str | None = None
 
 
 def _final_outcome(
@@ -223,7 +224,7 @@ def _observe(
         return Outcome("INCOMPLETE", "no_registered_invocation_observed")
 
     marker, digest = read_ownership_marker(workspace, key)
-    if marker["ownership_version"] == "1.2" and (
+    if marker["ownership_version"] in {"1.2", "1.3"} and (
         plan is None or plan.format != "pacd-development-comparison-plan-v3"
     ):
         # An older plan or a plain register cannot declare or authenticate retry ancestry.
@@ -296,6 +297,11 @@ def _observe(
                 and plan.format == "pacd-development-comparison-plan-v3"
                 and plan_digest is not None
             ):
+                expected_policy = plan.worker_policy.model_dump() if plan.worker_policy else None
+                if expected_policy != marker.get("worker_policy"):
+                    return replace(
+                        outcome, status="INVALID", reason="worker_policy_mismatch", metrics=None
+                    )
                 try:
                     parent = retry_parent_evidence(workspace, plan, attempt, plan_digest)
                 except (OSError, ValueError):
@@ -329,6 +335,14 @@ def _observe(
             ):
                 return replace(
                     outcome, status="INVALID", reason="coordination_inputs_mismatch", metrics=None
+                )
+            if marker.get("worker_policy") is not None and outcome.status in {
+                "COMPLETED",
+                "FAILED",
+                "TIMED_OUT",
+            }:
+                outcome = replace(
+                    outcome, worker_policy_sha256=canonical_sha256(marker["worker_policy"])
                 )
         return outcome
     except (OSError, ValueError, RecursionError):
@@ -504,6 +518,8 @@ def registered_metrics(
                 exclusion_stage=_exclusion_stage(outcome),
                 retry_parent_evidence=outcome.retry_parent,
             )
+        if isinstance(register, ComparisonPlan) and register.worker_policy is not None:
+            binding["allocated_worker_policy_sha256"] = outcome.worker_policy_sha256
         if metric is not None and outcome.metric_dictionary_sha256 is not None:
             binding["metric_dictionary_sha256"] = outcome.metric_dictionary_sha256
         if include_attempt_safety:
@@ -543,6 +559,9 @@ def registered_metrics(
         ),
     }
     pair_rows: list[dict[str, object]] = []
+    if isinstance(register, ComparisonPlan) and register.worker_policy is not None:
+        report["declared_worker_policy"] = register.worker_policy.model_dump()
+        report["declared_worker_policy_sha256"] = canonical_sha256(register.worker_policy)
     identified = sorted(identity for identity in definitions if identity is not None)
     declared = (
         sorted(

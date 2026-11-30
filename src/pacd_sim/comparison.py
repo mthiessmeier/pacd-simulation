@@ -9,7 +9,7 @@ from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES, diagnostic_pair_supported
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.metric_definition import enrollment_definition
-from pacd_sim.schema import Sha256Digest, Signed64Count, StrictFrozenModel
+from pacd_sim.schema import DedicatedWorkerPolicy, Sha256Digest, Signed64Count, StrictFrozenModel
 
 type PlanId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
@@ -118,6 +118,16 @@ class ComparisonPlan(StrictFrozenModel):
     failure_audit: Literal["raw_prefix_v1"] | None = Field(
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
+    worker_policy: DedicatedWorkerPolicy | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("worker_policy", mode="before")
+    @classmethod
+    def _require_declared_worker_policy(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit worker_policy to retain the original worker contract")
+        return value
 
     @field_validator("failure_audit", mode="before")
     @classmethod
@@ -129,6 +139,8 @@ class ComparisonPlan(StrictFrozenModel):
     @model_validator(mode="after")
     def _consistent_cells(self) -> Self:
         validate_attempt_ids(self.attempts)
+        if self.worker_policy is not None and self.format != "pacd-development-comparison-plan-v3":
+            raise ValueError("A prospective worker policy requires a v3 plan")
         if self.failure_audit is not None and self.format != "pacd-development-comparison-plan-v3":
             raise ValueError("Predeclared failed raw prefix retention requires a v3 plan")
         cells: dict[str, tuple[str, ComparisonInputs, int]] = {}

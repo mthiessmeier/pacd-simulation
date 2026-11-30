@@ -180,6 +180,8 @@ def retry_parent_evidence(
         if (
             marker.get("plan_sha256") != plan_sha256
             or marker.get("retry_parent_sha256") != previous_hash
+            or marker.get("worker_policy")
+            != (plan.worker_policy.model_dump() if plan.worker_policy else None)
         ):
             raise ValueError("Retry parent does not bind the plan and its declared ancestry")
         run = owned_run(parent, workspace, marker)
