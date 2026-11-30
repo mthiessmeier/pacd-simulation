@@ -79,6 +79,58 @@ def test_native_case_partitions_and_original_inventory(
         c["event_id"] for c in view["cases"]
     ]
     assert all("evaluator_scenario" not in json.loads(r["payload_json"]) for r in lines[:-1])
+    if expected_cases == 4:
+        observed = [i for i, r in enumerate(lines) if r["event_type"] == "observation"]
+        first, third = observed[0], observed[2]
+
+        def altered_payload(i: int, field: str, value: object) -> list[dict[str, Any]]:
+            changed = deepcopy(lines)
+            item = json.loads(changed[i]["payload_json"])
+            item[field] = value
+            changed[i]["payload_json"] = canonical_json(item)
+            return changed
+
+        wrong_subject = deepcopy(lines)
+        wrong_subject[third + 3]["entity_id"] = "foreign"
+        wrong_events = deepcopy(lines)
+        one, three = (json.loads(lines[i]["payload_json"]) for i in (first, third))
+        one["event_id"], three["event_id"] = three["event_id"], one["event_id"]
+        for index, edited in ((first, one), (third, three)):
+            wrong_events[index]["payload_json"] = canonical_json(edited)
+        for bad in (
+            wrong_events,
+            wrong_subject,
+            altered_payload(
+                third, "event_id", json.loads(lines[first]["payload_json"])["event_id"]
+            ),
+            altered_payload(third, "event_kind", "unrelated"),
+            altered_payload(
+                third + 1,
+                "evidence_id",
+                json.loads(lines[first + 1]["payload_json"])["evidence_id"],
+            ),
+            altered_payload(
+                third + 4,
+                "observation_id",
+                json.loads(lines[first + 4]["payload_json"])["observation_id"],
+            ),
+            altered_payload(third + 4, "observation_sha256", "0" * 64),
+            altered_payload(third + 4, "evaluator_scenario", script),
+        ):
+            with pytest.raises(ValueError):
+                summary_from_raw_table(pa.Table.from_pylist(bad, schema=raw.schema))
+        effect = next(i for i, r in enumerate(lines) if r["outcome"] == "mission_effect")
+        continuity = json.loads(lines[effect]["payload_json"])["mission_continuity"]
+        for key, value in (
+            ("state_after_digest", "0" * 64),
+            ("stage", "rollback"),
+            ("mission_continuity", continuity | {"interrupted_mission_count": 0}),
+            ("mission_continuity", continuity | {"interrupted_mission_count": True}),
+        ):
+            with pytest.raises(ValueError):
+                summary_from_raw_table(
+                    pa.Table.from_pylist(altered_payload(effect, key, value), schema=raw.schema)
+                )
     csv_path = run / "derived/episode_summary.csv"
     with csv_path.open(encoding="utf8", newline="") as stream:
         (csv_row,) = csv.DictReader(stream)

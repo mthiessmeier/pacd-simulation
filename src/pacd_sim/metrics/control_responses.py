@@ -11,6 +11,7 @@ from pacd_sim.metrics.negative_controls import control_status_from_inventory
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.control_inventory import ControlInventory
 from pacd_sim.reproducibility.policy_trace import policy_observations
+from pacd_sim.reproducibility.reading_bindings import validate_reading_bindings
 
 
 @dataclass
@@ -32,6 +33,39 @@ class SubmittedResponse:
         if self.dispatched:
             return "mission_effect_unmeasured"
         return "pending_at_horizon" if self.pending else "no_dispatch"
+
+
+def _mission_counts(payload: dict[str, Any]) -> tuple[int, int]:
+    before, after = payload["availability_before"], payload["availability_after"]
+    continuity = payload["mission_continuity"]
+    continued, interrupted, restored, down = (
+        continuity[name]
+        for name in (
+            "continued_mission_count",
+            "interrupted_mission_count",
+            "restored_mission_count",
+            "unavailable_throughout_mission_count",
+        )
+    )
+    observed = (
+        before["mission_count"],
+        before["operational_mission_count"],
+        after["mission_count"],
+        after["operational_mission_count"],
+        continued,
+        interrupted,
+        restored,
+        down,
+    )
+    if (
+        any(type(n) is not int or n < 0 for n in observed)
+        or before["mission_count"] != after["mission_count"]
+        or continued + interrupted + restored + down != before["mission_count"]
+        or continued + interrupted != before["operational_mission_count"]
+        or continued + restored != after["operational_mission_count"]
+    ):
+        raise ValueError("Mission continuity counts contradict the before and after observations")
+    return interrupted, restored
 
 
 def _submitted_responses(rows: Sequence[Mapping[str, object]]) -> dict[int, SubmittedResponse]:
@@ -64,7 +98,11 @@ def _submitted_responses(rows: Sequence[Mapping[str, object]]) -> dict[int, Subm
 
     offered: dict[tuple[object, object], tuple[int, str]] = {}
     by_decision: dict[int, SubmittedResponse] = {}
-    dispatched: dict[tuple[object, object, object], SubmittedResponse] = {}
+    dispatched: dict[
+        tuple[object, object, object], tuple[SubmittedResponse, dict[str, Any], object]
+    ] = {}
+    restorations: dict[tuple[object, object, object], tuple[object, object]] = {}
+    measured = set()
     for i, row in enumerate(rows, 1):
         kind = row["event_type"]
         if kind in {"baseline_decision", "defender_decision"}:
@@ -81,23 +119,46 @@ def _submitted_responses(rows: Sequence[Mapping[str, object]]) -> dict[int, Subm
                 row["action_id"],
                 row["entity_id"],
                 payload.get("request_digest", payload["execution_id"]),
-            ] = dispatch_sequences[i]
+            ] = dispatch_sequences[i], payload, row["tick"]
+        elif kind == "guarded_review" and row["outcome"] == "rolled_back":
+            payload = json.loads(str(row["payload_json"]))
+            restorations[row["action_id"], row["entity_id"], payload["request_digest"]] = (
+                row["tick"],
+                payload["rollback"]["restored_state_digest"],
+            )
         elif kind == "mission_effect" or (
             kind == "guarded_review" and row["outcome"] == "mission_effect"
         ):
             payload = json.loads(str(row["payload_json"]))
             ref = payload.get("request_digest", payload.get("execution_id"))
-            origin_response = dispatched.get((row["action_id"], row["entity_id"], ref))
-            if origin_response is None:
+            key = (row["action_id"], row["entity_id"], ref)
+            dispatch = dispatched.get(key)
+            if dispatch is None:
                 raise ValueError("Mission effect does not identify its preceding dispatch")
-            continuity = payload["mission_continuity"]
+            origin_response, original, tick = dispatch
+            stage = payload.get("stage", "execution")
+            if stage == "execution":
+                transition = original["state_before_digest"], original["state_after_digest"]
+            elif stage == "rollback" and key in restorations:
+                tick, restored_state = restorations[key]
+                transition = original["state_after_digest"], restored_state
+            else:
+                raise ValueError("Mission effect lacks its original observed execution or rollback")
+            if (
+                (key, stage) in measured
+                or row["tick"] != tick
+                or transition != (payload["state_before_digest"], payload["state_after_digest"])
+            ):
+                raise ValueError("Mission effect does not reconcile to the original transition")
+            measured.add((key, stage))
+            interrupted, restored = _mission_counts(payload)
             origin_response.effects.append(
                 {
                     "sequence": i,
                     "tick": row["tick"],
-                    "stage": payload.get("stage", "execution"),
-                    "interrupted_missions": continuity["interrupted_mission_count"],
-                    "restored_missions": continuity["restored_mission_count"],
+                    "stage": stage,
+                    "interrupted_missions": interrupted,
+                    "restored_missions": restored,
                     "raw_row_sha256": canonical_sha256(row),
                 }
             )
@@ -191,11 +252,24 @@ def native_control_fields(rows: list[dict[str, object]]) -> dict[str, object]:
         r["event_type"] == "manifest" for r in rows[:-1]
     ):
         raise ValueError("Benign control inventory requires one final raw manifest event")
-    declaration = json.loads(str(rows[-1]["payload_json"])).get("evaluator_scenario")
+    terminal = json.loads(str(rows[-1]["payload_json"]))
+    expected_keys = {"event_chain_status", "manifest_format", "evaluator_scenario"}
+    if rows[-1]["raw_event_format"] == "episode_burden_v1":
+        expected_keys.add("evaluator_condition")
+    if (
+        rows[-1]["outcome"] != "artifact_generation_started"
+        or terminal.keys() != expected_keys
+        or terminal["event_chain_status"] != "COMPLETED"
+        or terminal["manifest_format"] != "canonical_json"
+    ):
+        raise ValueError("Invalid terminal evaluator event or declaration fields")
+    declaration = terminal["evaluator_scenario"]
     digest = canonical_sha256(declaration)
     if digest != rows[0]["scenario_id"]:
         raise ValueError("Evaluator scenario does not match the original scenario identity")
-    inventory = ControlInventory.from_scenario(ScenarioConfig.model_validate(declaration), digest)
+    scenario = ScenarioConfig.model_validate(declaration)
+    validate_reading_bindings(scenario, rows)
+    inventory = ControlInventory.from_scenario(scenario, digest)
     status = control_status_from_inventory(
         inventory,
         tuple(rows),
