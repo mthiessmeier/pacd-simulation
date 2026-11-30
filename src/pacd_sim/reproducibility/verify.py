@@ -8,7 +8,7 @@ import os
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import cast
 
@@ -142,13 +142,13 @@ class VerificationResult:
     episode_provenance: EpisodeProvenance | None = None
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
-    source_conflict: dict[str, object] | None = None
     registry_provenance: RegistryProvenance | None = None
     metric_dictionary: MetricDefinitionIdentity | None = None
     seed_identity: RunSeedIdentity | None = None
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
     fixture_scope: FixtureScope | None = None
+    source_conflict: dict[str, object] | None = field(default=None, kw_only=True)
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -219,16 +219,16 @@ class VerifiedSummary:
     parquet_sha256: str
     observations: tuple[BaselineObservation, ...] = ()
     comparison_inputs: ComparisonInputs | None = None
-    loss_input: MatchedLossInput | None = None
     guarded_review: dict[str, object] | None = None
     evidence_readings: tuple[EvidenceReading, ...] = ()
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
-    mission_model_sensitivity: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
     operational_burden: dict[str, object] | None = None
     control_responses: dict[str, object] | None = None
+    mission_model_sensitivity: dict[str, object] | None = field(default=None, kw_only=True)
+    loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:

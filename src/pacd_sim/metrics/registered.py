@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Self, cast
 
@@ -92,8 +92,8 @@ class Outcome:
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
     fixture_scope: FixtureScope | None = None
-    loss_input: MatchedLossInput | None = None
     terminal_source: dict[str, object] | None = None
+    loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
 
 
 def _final_outcome(

@@ -9,7 +9,7 @@ import platform
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
@@ -1388,7 +1388,6 @@ class RetainedEvidenceValidation:
     document_identities: Mapping[str, _StableParquetIdentity] | None = None
     document_ingestion_failed: bool = False
     parquet_ingestion_failed: bool = False
-    mission_model_sensitivity: dict[str, object] | None = None
     mission_collateral: dict[str, object] | None = None
     mission_impact: dict[str, object] | None = None
     mission_recovery: dict[str, object] | None = None
@@ -1397,6 +1396,7 @@ class RetainedEvidenceValidation:
     profile_reliability: dict[str, object] | None = None
     user_service_friction: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
+    mission_model_sensitivity: dict[str, object] | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
