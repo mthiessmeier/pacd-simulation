@@ -26,6 +26,7 @@ from pacd_sim.audit.writer import (
     event_schema,
     parse_event_created_at,
 )
+from pacd_sim.comparison import condition_contract
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import (
     DEFAULT_METRIC_FILE,
@@ -103,7 +104,11 @@ from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 from pacd_sim.reproducibility.source_replay import expected_source_records
-from pacd_sim.schema import MAX_AUDIT_PAYLOAD_BYTES, PolicyDisposition
+from pacd_sim.schema import (
+    MAX_AUDIT_PAYLOAD_BYTES,
+    PolicyDisposition,
+    RunModeBinding,
+)
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
 
@@ -475,6 +480,11 @@ def _validate_document_shapes(
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "comparison_profile" in governed_metrics:
+        manifest_keys = manifest_keys | {"mode_binding"}
+        binding = RunModeBinding.model_validate(manifest.get("mode_binding"))
+        if binding.contract != condition_contract(expected_config):
+            errors.append("Manifest mode contract differs from the governed condition")
     if "registry_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"registry_identity"}
         if (

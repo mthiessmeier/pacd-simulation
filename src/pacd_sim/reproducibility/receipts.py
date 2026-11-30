@@ -737,6 +737,11 @@ def verify_execution_receipt(
             "staging_inode": receipt.get("owned_directory_inode"),
             "staging_path": str(expected_staging),
         }
+        mode = manifest.get("mode_binding")
+        if isinstance(mode, Mapping):
+            marker_expected["plan_sha256"] = mode.get("plan_sha256")
+            if mode.get("invocation_id") != invocation_id:
+                errors.append("Manifest mode binding differs from the original invocation")
         for key, expected_value in marker_expected.items():
             if marker.get(key) != expected_value:
                 errors.append(f"Invocation ownership marker {key} does not bind this run")

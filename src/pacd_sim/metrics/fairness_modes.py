@@ -33,8 +33,31 @@ def fairness_modes(
     plan_sha256: str,
 ) -> dict[str, object]:
     groups: dict[str, list[dict[str, object]]] = {mode: [] for mode in MODE_IDENTIFIERS}
+    enrolled_contracts = []
+    compared: dict[tuple[str, str, int, str], set[tuple[str, str, str]]] = {}
     for attempt, row in zip(attempts, rows, strict=True):
         groups[attempt.comparison_mode].append(row)
+        contract = attempt.expected.condition_contract
+        if attempt.comparison_mode == "system_level":
+            observed = row.get("mode_binding") if row["status"] == "COMPLETED" else None
+            enrolled_contracts.append(
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "invocation_id": attempt.invocation_id,
+                    "declared": contract.model_dump() if contract is not None else None,
+                    "observed": observed,
+                }
+            )
+            if contract is not None and observed is not None:
+                key = (
+                    contract.comparison_context_sha256,
+                    attempt.expected.code_commit,
+                    attempt.seed,
+                    attempt.expected.seed_registry_sha256,
+                )
+                compared.setdefault(key, set()).add(
+                    (contract.condition, contract.actions, contract.observations)
+                )
     modes = []
     for mode, slots in groups.items():
         observed = [
@@ -57,7 +80,7 @@ def fairness_modes(
         )
     # The existing pair validator permits only two controlled conditions; reuse its eligibility.
     controlled = [{"pair_id": pair["pair_id"], "status": pair["status"]} for pair in pairs]
-    return {
+    result: dict[str, object] = {
         "format": "pacd-development-fairness-modes-v1",
         "plan_sha256": plan_sha256,
         "modes": modes,
@@ -65,3 +88,28 @@ def fairness_modes(
         "eligible_controlled_pairs": sum(pair["status"] == "matched" for pair in controlled),
         "system_level_asymmetry_record": "not_collected_in_this_plan_format",
     }
+    if any(slot["declared"] is not None for slot in enrolled_contracts):
+        result["system_level_asymmetry_record"] = {
+            "profile": "condition_contract_v1",
+            "slots": enrolled_contracts,
+            "comparisons": [
+                {
+                    "comparison_context_sha256": key[0],
+                    "code_commit": key[1],
+                    "seed": key[2],
+                    "seed_registry_sha256": key[3],
+                    "conditions": [
+                        {"name": name, "actions": actions, "observations": obs}
+                        for name, actions, obs in sorted(members)
+                    ],
+                    "differing_fields": [
+                        field
+                        for field, pos in (("actions", 1), ("observations", 2))
+                        if len({m[pos] for m in members}) > 1
+                    ],
+                }
+                for key, members in sorted(compared.items())
+                if len(members) > 1
+            ],
+        }
+    return result

@@ -62,6 +62,34 @@ class DedicatedWorkerPolicy(StrictFrozenModel):
     kill_grace_seconds: Annotated[int, Field(ge=5, le=5)]
 
 
+class ConditionContract(StrictFrozenModel):
+    """Declared baseline access, distinguished from observed runtime outcomes."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    condition: StableId
+    definition_sha256: Sha256Digest
+    comparison_context_sha256: Sha256Digest
+    observations: Literal["synthetic_only"]
+    actions: Literal["none", "require_human_review"]
+
+
+class RunModeBinding(StrictFrozenModel):
+    model_config = ConfigDict(revalidate_instances="always")
+    profile: Literal["condition_contract_v1"]
+    mode: Literal["controlled", "system_level"]
+    plan_sha256: Sha256Digest
+    invocation_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    attempt_id: StableId
+    contract: ConditionContract
+
+    @model_validator(mode="after")
+    def _typed_contract(self) -> Self:
+        if not isinstance(self.contract, ConditionContract):
+            raise ValueError("Mode binding requires the typed condition contract")
+        ConditionContract.model_validate(self.contract)
+        return self
+
+
 class DevelopmentSeedStream(StrictFrozenModel):
     """Governed allocation identity for the existing, publicly exposed diagnostic seeds."""
 
@@ -71,7 +99,9 @@ class DevelopmentSeedStream(StrictFrozenModel):
     allocation_stream: Literal["debug_v1", "calibration_v1"]
     generator_binding: Literal["shared_numeric_seed_v1"]
     prior_exposure: Literal["public_development_registry"]
-    exposure_registry_sha256: Literal["b0fcdad5ae664958afddb79f950d4a812d7dc066a218bee3245444e83d57c312"]
+    exposure_registry_sha256: Literal[
+        "b0fcdad5ae664958afddb79f950d4a812d7dc066a218bee3245444e83d57c312"
+    ]
 
     @model_validator(mode="after")
     def _bind_class(self) -> Self:

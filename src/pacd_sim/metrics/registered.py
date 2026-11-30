@@ -48,7 +48,7 @@ from pacd_sim.reproducibility.receipts import (
 )
 from pacd_sim.reproducibility.registered_scripts import declared_scripts
 from pacd_sim.reproducibility.verify import verify_run_with_summary
-from pacd_sim.schema import RunSeedIdentity, StrictFrozenModel
+from pacd_sim.schema import RunModeBinding, RunSeedIdentity, StrictFrozenModel
 
 
 class AttemptRegister(StrictFrozenModel):
@@ -79,6 +79,7 @@ class Outcome:
     metric_dictionary_sha256: str | None = None
     worker_policy_sha256: str | None = None
     seed_identity: RunSeedIdentity | None = None
+    mode_binding: RunModeBinding | None = None
 
 
 def _final_outcome(
@@ -88,6 +89,7 @@ def _final_outcome(
     workspace: Path,
     repo: Path,
     *,
+    plan_sha256: str | None,
     prefix_binding: tuple[str, str] | None,
     include_switching_frequency: bool,
     include_switching_cost: bool,
@@ -145,6 +147,7 @@ def _final_outcome(
                 ),
                 observed=summary.comparison_inputs,
                 seed_identity=verified.seed_identity,
+                mode_binding=verified.mode_binding,
                 metric_dictionary_sha256=(
                     canonical_sha256(verified.metric_dictionary)
                     if verified.metric_dictionary is not None
@@ -156,7 +159,9 @@ def _final_outcome(
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
-    failure = unreceipted_terminal(run, attempt, prefix_binding=prefix_binding)
+    failure = unreceipted_terminal(
+        run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+    )
     safety = None
     if include_attempt_safety and isinstance(attempt, PlannedAttempt):
         if failure.status in {"FAILED", "TIMED_OUT"} and (
@@ -178,7 +183,12 @@ def _final_outcome(
                 safety = unresolved_safety("failed_raw_audit_unverified")
         else:
             safety = unresolved_safety("no_bound_failed_raw_audit")
-        if unreceipted_terminal(run, attempt, prefix_binding=prefix_binding) != failure:
+        if (
+            unreceipted_terminal(
+                run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+            )
+            != failure
+        ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
     return Outcome(failure.status, failure.reason, run.run_id, attempt_safety=safety)
 
@@ -248,6 +258,7 @@ def _observe(
                 receipt,
                 workspace,
                 repo,
+                plan_sha256=plan_digest,
                 prefix_binding=(plan_digest, digest)
                 if plan is not None and plan.failure_audit and plan_digest is not None
                 else None,
@@ -324,6 +335,14 @@ def _observe(
             ):
                 return replace(
                     outcome, status="INVALID", reason="cell_inputs_mismatch", metrics=None
+                )
+            if (
+                outcome.status == "COMPLETED"
+                and plan_digest
+                and outcome.mode_binding != attempt.native_mode(plan_digest)
+            ):
+                return replace(
+                    outcome, status="INVALID", reason="native_mode_binding_mismatch", metrics=None
                 )
             pair = attempt.coordination_pair
             evidence = outcome.coordination_evidence
@@ -526,6 +545,8 @@ def registered_metrics(
             binding["metric_dictionary_sha256"] = outcome.metric_dictionary_sha256
         if metric is not None and outcome.seed_identity is not None:
             binding["seed_identity"] = outcome.seed_identity.model_dump()
+        if metric is not None and outcome.mode_binding is not None:
+            binding["mode_binding"] = outcome.mode_binding.model_dump()
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety

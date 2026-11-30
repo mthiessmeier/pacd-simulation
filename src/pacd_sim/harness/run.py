@@ -33,6 +33,7 @@ from pacd_sim.comparison import (
     ComparisonInputs,
     ComparisonPlan,
     PlannedAttempt,
+    condition_contract,
     coordinated_config_sha256,
 )
 from pacd_sim.configuration import (
@@ -61,6 +62,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
+    MODE_METRIC_FILE,
     PASSIVE_SOURCE_FILES,
     REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
@@ -420,7 +422,9 @@ def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]
             _assert_controlled_config(repository / "configs/seeds" / DEFAULT_SEED_FILE, repository)
         )
         if canonical_sha256(base) != stream.exposure_registry_sha256:
-            raise ConfigurationError("Public exposure requires the original published seed registry")
+            raise ConfigurationError(
+                "Public exposure requires the original published seed registry"
+            )
         if stream.seed_class != DEVELOPMENT_SEED_FILES[source.name] or registry.get(
             "seeds"
         ) != base.get("seeds"):
@@ -431,6 +435,8 @@ def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("comparison_profile" in metrics) != (source.name == MODE_METRIC_FILE):
+        raise ConfigurationError("A comparison contract requires the governed mode fixture")
     if ("registry_profile" in metrics) != (source.name == REGISTRY_METRIC_FILE):
         raise ConfigurationError(
             "Manifest registry identities require the governed metrics fixture"
@@ -953,6 +959,15 @@ def validate_diagnostic_configuration_files(
         "seed_registry_hash": canonical_sha256(seed_registry),
         "baseline_definition_hash": canonical_sha256(baseline_definition),
         "metric_definition_hash": canonical_sha256(metric_definition),
+        **(
+            {
+                "comparison_context_sha256": condition_contract(
+                    canonical_config
+                ).comparison_context_sha256
+            }
+            if "comparison_profile" in metric_definition
+            else {}
+        ),
         **enrollment_definition(metric_definition),
     }
 
@@ -2474,6 +2489,13 @@ def _run_diagnostic_worker(
             cpu_worker_count=1,
             worker_resources=resources,
             experimental_charter=metric_contract.experimental_charter,
+            mode_binding=(
+                _ownership.planned_attempt.native_mode(_ownership.plan_sha256)
+                if metric_contract.comparison_profile
+                and _ownership.planned_attempt
+                and _ownership.plan_sha256
+                else None
+            ),
             registry_identity=(
                 ManifestRegistryIdentity.bind(scenario)
                 if metric_contract.registry_profile
@@ -2766,6 +2788,10 @@ def _prepare_invocation(
     if selected not in registered:
         raise ConfigurationError("Selected seed is not present in the controlled seed registry")
     producer = _ProducerRevision.capture(repository, sensing="sensing_operator" in scenario)
+    if "comparison_profile" in metrics and planned_attempt is None:
+        raise ConfigurationError(
+            "The comparison contract requires a prospectively enrolled v3 plan"
+        )
     if producer.dirty and (producer.sensing or planned_attempt is not None):
         raise ConfigurationError(
             "Planned and sensing diagnostics require a clean producer checkout"

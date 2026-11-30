@@ -24,6 +24,7 @@ DICTIONARY_METRIC_FILE: Final = "diagnostic_draft_dictionary.yaml"
 DEFINITION_EVENT_FILE: Final = "diagnostic_definition_events.yaml"
 EPISODE_SUMMARY_FILE: Final = "diagnostic_episode_identity.yaml"
 REGISTRY_METRIC_FILE: Final = "diagnostic_embedded_registries.yaml"
+MODE_METRIC_FILE: Final = "diagnostic_comparison_contracts.yaml"
 type RawEventFormat = Literal[
     "provenance_v1", "attributed_v1", "definition_ids_v1", "episode_ids_v1"
 ]
@@ -38,6 +39,7 @@ METRIC_EVENT_FORMATS: Final = MappingProxyType(
         DEFINITION_EVENT_FILE: "definition_ids_v1",
         EPISODE_SUMMARY_FILE: "episode_ids_v1",
         REGISTRY_METRIC_FILE: "episode_ids_v1",
+        MODE_METRIC_FILE: "episode_ids_v1",
     }
 )
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"

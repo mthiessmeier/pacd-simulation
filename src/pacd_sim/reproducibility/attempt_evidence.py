@@ -100,7 +100,11 @@ class TerminalEvidence:
 
 
 def unreceipted_terminal(
-    run: OwnedRun, attempt: RegisteredAttempt, *, prefix_binding: tuple[str, str] | None = None
+    run: OwnedRun,
+    attempt: RegisteredAttempt,
+    *,
+    plan_sha256: str | None = None,
+    prefix_binding: tuple[str, str] | None = None,
 ) -> TerminalEvidence:
     status_path = run.final / "status.json"
     manifest_path = run.final / "manifest.json"
@@ -161,7 +165,13 @@ def unreceipted_terminal(
             or manifest.failure_type != error
             or (
                 isinstance(attempt, PlannedAttempt)
-                and manifest.seed_registry_hash != attempt.expected.seed_registry_sha256
+                and (
+                    manifest.seed_registry_hash != attempt.expected.seed_registry_sha256
+                    or (
+                        plan_sha256 is not None
+                        and manifest.mode_binding != attempt.native_mode(plan_sha256)
+                    )
+                )
             )
         ):
             return TerminalEvidence("INVALID", "conflicting_failure_manifest")
@@ -202,7 +212,9 @@ def retry_parent_evidence(
         ):
             raise ValueError("Retry requires a retained failed or timed-out parent")
         prefix_binding = (plan_sha256, marker_hash) if plan.failure_audit else None
-        failure = unreceipted_terminal(run, parent, prefix_binding=prefix_binding)
+        failure = unreceipted_terminal(
+            run, parent, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+        )
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
         if (
@@ -210,7 +222,10 @@ def retry_parent_evidence(
             or direct_stat(receipt) is not None
             or directory_present(run.staging, run.identity)
             or not directory_present(run.final, run.identity)
-            or unreceipted_terminal(run, parent, prefix_binding=prefix_binding) != failure
+            or unreceipted_terminal(
+                run, parent, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+            )
+            != failure
         ):
             raise ValueError("Retry parent evidence changed during observation")
         proof = {

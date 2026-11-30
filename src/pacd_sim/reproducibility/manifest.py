@@ -24,9 +24,11 @@ from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
+    ConditionContract,
     DiagnosticRecord,
     DraftExperimentalCharter,
     NonemptyText,
+    RunModeBinding,
     RunSeedIdentity,
     Sha256Digest,
     Signed64Count,
@@ -110,6 +112,9 @@ class RunManifest(DiagnosticRecord):
     metric_dictionary: MetricDefinitionIdentity | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    mode_binding: RunModeBinding | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     registry_identity: ManifestRegistryIdentity | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -169,6 +174,17 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "mode_binding" in self.model_fields_set:
+            if not isinstance(self.mode_binding, RunModeBinding) or not isinstance(
+                self.mode_binding.contract, ConditionContract
+            ):
+                raise ValueError("Manifest comparison mode must retain its typed binding")
+            mode = RunModeBinding.model_validate(self.mode_binding)
+            if (
+                mode.contract.definition_sha256 != self.baseline_definition_hash
+                or not self.run_id.endswith("-" + mode.invocation_id)
+            ):
+                raise ValueError("Manifest mode must bind the enrolled condition and invocation")
         if "seed_identity" in self.model_fields_set:
             if not isinstance(self.seed_identity, RunSeedIdentity):
                 raise ValueError("A manifest seed identity must be a typed development allocation")
@@ -628,6 +644,7 @@ def build_manifest(
     experimental_charter: DraftExperimentalCharter | None = None,
     metric_dictionary: MetricDefinitionIdentity | None = None,
     registry_identity: ManifestRegistryIdentity | None = None,
+    mode_binding: RunModeBinding | None = None,
     seed_identity: RunSeedIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
@@ -647,6 +664,7 @@ def build_manifest(
             **({"worker_resources": worker_resources} if worker_resources is not None else {}),
             **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
             **({"registry_identity": registry_identity} if registry_identity is not None else {}),
+            **({"mode_binding": mode_binding} if mode_binding is not None else {}),
             **({"seed_identity": seed_identity} if seed_identity is not None else {}),
             **(
                 {"experimental_charter": experimental_charter}
