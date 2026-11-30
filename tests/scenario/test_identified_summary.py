@@ -31,6 +31,19 @@ def _digest(value: object) -> str:
     ).hexdigest()
 
 
+def test_unversioned_summary_collection_hash_is_format_independent(tmp_path: Path) -> None:
+    rows = [{"seed": 1, "event_count": 2}, {"seed": 3, "event_count": 4}]
+    csv_file = tmp_path / "legacy.csv"
+    csv_file.write_text("seed,event_count\n1,2\n3,4\n", encoding="utf-8")
+    parquet = tmp_path / "legacy.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), parquet)
+    assert (
+        semantic_summary_hash(csv_file)
+        == semantic_summary_hash(parquet)
+        == semantic_summary_hash(rows)
+    )
+
+
 def _run(ws: IsolatedWorkspace, command: Command) -> Path:
     return Path(
         command("diagnostic", "--metrics", str(ws.config_root / "metrics" / EPISODE_SUMMARY_FILE))[

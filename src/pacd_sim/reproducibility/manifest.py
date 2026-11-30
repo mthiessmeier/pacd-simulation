@@ -441,10 +441,27 @@ def _records_from_path(path: Path) -> list[dict[str, object]]:
         return jsonl_rows
     if suffix == ".csv":
         with path.open("r", encoding="utf-8", newline="") as handle:
-            return [
-                {str(key): _coerce_csv_scalar(str(key), value) for key, value in row.items()}
-                for row in csv.DictReader(handle)
-            ]
+            try:
+                reader = csv.reader(handle, strict=True)
+                header = next(reader, [])
+                if len(header) != len(set(header)) or "" in header:
+                    raise ValueError("Summary CSV contains duplicate or empty column names")
+                result = []
+                for values in reader:
+                    if not values:
+                        continue
+                    if len(values) != len(header):
+                        raise ValueError("Summary CSV row width differs from its header")
+                    if "summary_format" in header and (
+                        result or any(len(value.encode("utf-8")) > 1024 for value in values)
+                    ):
+                        raise ValueError("Identified summary CSV requires one bounded row")
+                    result.append(
+                        {k: _coerce_csv_scalar(k, v) for k, v in zip(header, values, strict=True)}
+                    )
+                return result
+            except csv.Error as error:
+                raise ValueError("Malformed summary CSV") from error
     if suffix == ".json":
         value = _load_bounded_json(
             path.read_text(encoding="utf-8"),
@@ -531,11 +548,7 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
     """Check a versioned row's self-digest and return the normalized summary identity."""
     if isinstance(summary, (Path, str)):
         path = Path(summary)
-        rows: list[Mapping[str, object]] = (
-            [read_episode_csv(path)]
-            if path.suffix.lower() == ".csv"
-            else list(_records_from_path(path))
-        )
+        rows: list[Mapping[str, object]] = list(_records_from_path(path))
     else:
         rows = list(summary)
     if any(row.get("summary_format") == "episode_identity_v1" for row in rows):
