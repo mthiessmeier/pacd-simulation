@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pacd_sim.actions.models import DefensiveAction
-from pacd_sim.configuration import GuardedReviewConfig
+from pacd_sim.configuration import GuardedReviewConfig, MissionModelStudy
 from pacd_sim.defenders.observations import BaselineObservation
 from pacd_sim.environment.availability import (
     AvailabilityReport,
@@ -21,6 +21,7 @@ from pacd_sim.execution.verification import (
 )
 from pacd_sim.governance.governor import PolicyDecision, SafetyGovernor
 from pacd_sim.metrics.mission_impact import MissionAction
+from pacd_sim.metrics.mission_model_error import ModelObservation
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint
 from pacd_sim.oversight.review_brief import IMPACT_ASSUMPTION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -48,9 +49,9 @@ def expected_availability(report: AvailabilityReport) -> dict[str, int | str]:
 
 @dataclass(frozen=True, kw_only=True)
 class ReplayedMissionState(GuardedStatePoint):
-    """Immutable evaluator state at one observed transition, including tied ticks."""
+    """Data-only observations at one transition, including tied ticks."""
 
-    environment: EnvironmentState
+    model_observation: ModelObservation | None
 
 
 def guarded_state_point(
@@ -61,8 +62,31 @@ def guarded_state_point(
     rollback: bool = False,
     external_event_id: str | None = None,
     external_kind: Literal["service", "credential"] = "service",
+    model_study: MissionModelStudy | None = None,
 ) -> GuardedStatePoint:
     """Project replayed environment membership into a data-only metric input."""
+    observation = None
+    if model_study is not None:
+        memberships: dict[tuple[str, ...], tuple[str, ...]] = {
+            (): availability.operational_mission_ids
+        }
+        alternatives = []
+        for variant in model_study.variants:
+            omitted = tuple(sorted(variant.omitted_dependencies))
+            if omitted not in memberships:
+                viewed = state.model_copy(
+                    update={
+                        "dependencies": tuple(d for d in state.dependencies if d.id not in omitted)
+                    }
+                )
+                memberships[omitted] = evaluate_availability(viewed).operational_mission_ids
+            alternatives.append((variant.name, memberships[omitted]))
+        observation = ModelObservation(
+            state.tick,
+            canonical_sha256(state),
+            availability.operational_mission_ids,
+            tuple(alternatives),
+        )
     return ReplayedMissionState(
         state.tick,
         availability.operational_mission_ids,
@@ -70,7 +94,7 @@ def guarded_state_point(
         rollback,
         external_event_id,
         external_kind,
-        environment=state,
+        model_observation=observation,
         session_profiles=tuple((s.id, s.sensing_profile) for s in state.sessions),
         isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
         unavailable_services=tuple(
@@ -86,11 +110,14 @@ def _expected_mission_effect(
     action: MissionAction,
     *,
     rollback: bool = False,
+    model_study: MissionModelStudy | None = None,
 ) -> dict[str, object]:
     previous = evaluate_availability(before)
     current = evaluate_availability(after)
     if mission_timeline is not None:
-        mission_timeline.append(guarded_state_point(after, current, action, rollback=rollback))
+        mission_timeline.append(
+            guarded_state_point(after, current, action, rollback=rollback, model_study=model_study)
+        )
     was_up = set(previous.operational_mission_ids)
     now_up = set(current.operational_mission_ids)
     groups = {
@@ -177,11 +204,13 @@ class ExpectedReviewQueue:
         governor: SafetyGovernor,
         rows: list[dict[str, object]],
         mission_timeline: list[GuardedStatePoint] | None = None,
+        model_study: MissionModelStudy | None = None,
     ) -> None:
         self.config = config
         self.governor = governor
         self.rows = rows
         self.mission_timeline = mission_timeline
+        self.model_study = model_study
         self.pending: list[_ExpectedRequest] = []
         self.history: list[tuple[BaselineObservation, bool]] = []
 
@@ -439,7 +468,9 @@ class ExpectedReviewQueue:
         record(
             "mission_effect",
             stage="execution",
-            **_expected_mission_effect(before, after, self.mission_timeline, source),
+            **_expected_mission_effect(
+                before, after, self.mission_timeline, source, model_study=self.model_study
+            ),
         )
         if not self.config.rollback:
             return after
@@ -458,6 +489,13 @@ class ExpectedReviewQueue:
         record(
             "mission_effect",
             stage="rollback",
-            **_expected_mission_effect(after, before, self.mission_timeline, source, rollback=True),
+            **_expected_mission_effect(
+                after,
+                before,
+                self.mission_timeline,
+                source,
+                rollback=True,
+                model_study=self.model_study,
+            ),
         )
         return before

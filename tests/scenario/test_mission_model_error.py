@@ -15,6 +15,7 @@ from pacd_sim.constants import (
     SERVICE_INTERRUPTION_FILE,
 )
 from pacd_sim.harness.run import load_yaml_config
+from pacd_sim.metrics.mission_model_error import ModelObservation, mission_model_sensitivity
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
 
 from .test_approval_burden import Command
@@ -129,3 +130,26 @@ def test_malformed_model_study_refused_before_allocation(
     failed = command(*_args(ws, MODEL_ERROR_METRIC_FILE, "static_review"), code=2)
     assert "exact governed reference" in failed["reason"]
     assert not list(ws.output_root.iterdir())
+
+
+def test_metric_reads_only_attributed_memberships(isolated_workspace: IsolatedWorkspace) -> None:
+    root = isolated_workspace.config_root
+    scenario = load_yaml_config(root / "scenarios" / SERVICE_INTERRUPTION_FILE)
+    parsed = ScenarioConfig.model_validate(scenario)
+    study = MissionModelStudy.model_validate(
+        load_yaml_config(root / "metrics" / MODEL_ERROR_METRIC_FILE)["mission_model_study"]
+    )
+    governed = tuple(m.id for m in parsed.missions)
+    inputs = [(variant.name, governed) for variant in study.variants]
+
+    def measure(alternatives: tuple[tuple[str, tuple[str, ...]], ...]) -> dict[str, object]:
+        obs = ModelObservation(0, "a" * 64, governed, alternatives)
+        return mission_model_sensitivity(study, parsed, canonical_sha256(scenario), [obs], 5)
+
+    report = measure(tuple(inputs))
+    assert report["reference_observations"] == [
+        {"index": 0, "tick": 0, "state_sha256": "a" * 64, "operational_missions": list(governed)}
+    ]
+    for wrong in (tuple(reversed(inputs)), tuple(inputs[:-1])):
+        with pytest.raises(ValueError, match="every declared alternative"):
+            measure(wrong)

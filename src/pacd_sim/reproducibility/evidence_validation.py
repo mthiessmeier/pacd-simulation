@@ -758,6 +758,7 @@ def _expected_event_rows(
     seed: int,
     *,
     mission_timeline: list[GuardedStatePoint] | None = None,
+    model_study: MissionModelStudy | None = None,
 ) -> list[dict[str, object]]:
     scenario = cast(dict[str, object], canonical_config["scenario"])
     baseline_definition = cast(dict[str, object], canonical_config["baseline_definition"])
@@ -830,7 +831,9 @@ def _expected_event_rows(
     initial_availability = evaluate_availability(environment) if guarded is not None else None
     if mission_timeline is not None and (evaluate_missions or initial_availability is not None):
         mission_timeline.append(
-            guarded_state_point(environment, evaluate_availability(environment))
+            guarded_state_point(
+                environment, evaluate_availability(environment), model_study=model_study
+            )
         )
     emit(
         "run_started",
@@ -854,7 +857,7 @@ def _expected_event_rows(
     actions_processed = False
     governor = SafetyGovernor(_build_policy(policy_config))
     queue = (
-        ExpectedReviewQueue(guarded, governor, rows, mission_timeline)
+        ExpectedReviewQueue(guarded, governor, rows, mission_timeline, model_study)
         if guarded is not None
         else None
     )
@@ -901,7 +904,11 @@ def _expected_event_rows(
             if mission_timeline is not None:
                 mission_timeline.append(
                     guarded_state_point(
-                        start, availability, external_event_id=change.id, external_kind=change.kind
+                        start,
+                        availability,
+                        external_event_id=change.id,
+                        external_kind=change.kind,
+                        model_study=model_study,
                     )
                 )
             upcoming = next(changes, None)
@@ -1254,7 +1261,9 @@ def _expected_event_rows(
                     before = evaluate_availability(before_state)
                     after = evaluate_availability(state)
                     if mission_timeline is not None:
-                        mission_timeline.append(guarded_state_point(state, after))
+                        mission_timeline.append(
+                            guarded_state_point(state, after, model_study=model_study)
+                        )
                     emit(
                         "mission_effect",
                         tick=decision.tick,
@@ -2352,7 +2361,7 @@ def validate_retained_evidence(
             or include_critical_outage
         ):
             expected_rows = _expected_event_rows(
-                expected_config, cast(int, seed), mission_timeline=timeline
+                expected_config, cast(int, seed), mission_timeline=timeline, model_study=study
             )
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
@@ -2428,14 +2437,22 @@ def validate_retained_evidence(
             )
         if study is not None:
             scenario = ScenarioConfig.model_validate(expected_config["scenario"])
-            states = [p.environment for p in timeline if isinstance(p, ReplayedMissionState)]
-            if not states or len(states) != len(timeline) or scenario.guarded_review is None:
+            observations = [
+                p.model_observation
+                for p in timeline
+                if isinstance(p, ReplayedMissionState) and p.model_observation is not None
+            ]
+            if (
+                not observations
+                or len(observations) != len(timeline)
+                or scenario.guarded_review is None
+            ):
                 raise ValueError("Model error series requires the complete evaluator state history")
             model_error = mission_model_sensitivity(
                 study,
                 scenario,
                 canonical_sha256(expected_config["scenario"]),
-                states,
+                observations,
                 scenario.guarded_review.end_tick,
             )
         if timeline:

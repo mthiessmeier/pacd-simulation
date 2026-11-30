@@ -1,54 +1,46 @@
 """Development model-error series on a fixed, independently verified state history."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 
-from pacd_sim.configuration import MissionModelStudy, MissionModelVariant, ScenarioConfig
-from pacd_sim.environment.availability import evaluate_availability
-from pacd_sim.environment.model import EnvironmentState
+from pacd_sim.configuration import MissionModelStudy, ScenarioConfig
 from pacd_sim.metrics.mission_impact import MissionSnapshot, mission_loss
 from pacd_sim.reproducibility.canonical import canonical_sha256
 
 
-def _project(
-    states: Sequence[EnvironmentState],
-    reference_weights: dict[str, float],
-    horizon: int,
-    variant: MissionModelVariant | None,
-) -> tuple[dict[str, object], list[MissionSnapshot]]:
-    omitted = set(variant.omitted_dependencies) if variant else set()
-    weights = reference_weights.copy()
-    if variant:
-        weights.update({w.mission_id: w.weight for w in variant.changed_weights})
-    snapshots: list[MissionSnapshot] = []
-    for state in states:
-        # Delete only governed edges in an evaluator-side copy. Intrinsic state,
-        # external changes, actions and the original graph remain bound to this tick.
-        viewed = (
-            state.model_copy(
-                update={"dependencies": tuple(d for d in state.dependencies if d.id not in omitted)}
-            )
-            if omitted
-            else state
-        )
-        snapshots.append((state.tick, evaluate_availability(viewed).operational_mission_ids))
-    return mission_loss(weights, snapshots, horizon), snapshots
+@dataclass(frozen=True)
+class ModelObservation:
+    """Read-only membership facts. Every alternative refers to this same observed tick."""
+
+    tick: int
+    state_sha256: str
+    reference: tuple[str, ...]
+    alternatives: tuple[tuple[str, tuple[str, ...]], ...]
 
 
 def mission_model_sensitivity(
     study: MissionModelStudy,
     scenario: ScenarioConfig,
     source_sha256: str,
-    states: Sequence[EnvironmentState],
+    observations: Sequence[ModelObservation],
     horizon: int,
 ) -> dict[str, object]:
     """Measure the stated alternatives without feeding their observations back to the simulation."""
     study.bind(scenario, source_sha256)
     weights = {m.id: m.criticality for m in scenario.missions}
-    reference, truth = _project(states, weights, horizon, None)
+    truth = [(point.tick, point.reference) for point in observations]
+    reference = mission_loss(weights, truth, horizon)
+    names = tuple(v.name for v in study.variants)
+    if not observations or any(
+        tuple(name for name, _ in p.alternatives) != names for p in observations
+    ):
+        raise ValueError("Each model observation must include every declared alternative in order")
     cases = []
-    for variant in study.variants:
-        loss, series = _project(states, weights, horizon, variant)
+    for index, variant in enumerate(study.variants):
+        variant_weights = weights | {w.mission_id: w.weight for w in variant.changed_weights}
+        series: list[MissionSnapshot] = [(p.tick, p.alternatives[index][1]) for p in observations]
+        loss = mission_loss(variant_weights, series, horizon)
         estimated = loss["loss_fraction_exact"]
         actual = reference["loss_fraction_exact"]
         difference = (
@@ -76,11 +68,11 @@ def mission_model_sensitivity(
         "reference_observations": [
             {
                 "index": i,
-                "tick": tick,
-                "state_sha256": canonical_sha256(state),
-                "operational_missions": list(missions),
+                "tick": point.tick,
+                "state_sha256": point.state_sha256,
+                "operational_missions": list(point.reference),
             }
-            for i, (state, (tick, missions)) in enumerate(zip(states, truth, strict=True))
+            for i, point in enumerate(observations)
         ],
         "variants": cases,
     }
