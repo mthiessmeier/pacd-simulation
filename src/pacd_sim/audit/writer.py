@@ -155,6 +155,14 @@ class DefinitionAuditEvent(_SourcedAuditEvent):
     def _bind_action_policy(self) -> Self:
         if bool(self.action_id) != bool(self.policy_version):
             raise ValueError("Action rows require their governing policy version")
+        payload = json.loads(self.payload_json)
+        decision = (
+            payload if self.event_type == "safety_decision" else payload.get("policy_decision")
+        )
+        if decision is not None and (
+            not isinstance(decision, dict) or decision.get("policy_version") != self.policy_version
+        ):
+            raise ValueError("Raw policy version differs from the retained decision")
         return self
 
 

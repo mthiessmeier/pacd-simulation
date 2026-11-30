@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from conftest import IsolatedWorkspace
@@ -11,6 +12,7 @@ from reproducibility.test_diagnostic_replay import _rewrite_raw_events_with_refr
 
 from pacd_sim.audit.writer import DEFINITION_EVENT_SCHEMA
 from pacd_sim.constants import DEFINITION_EVENT_FILE, STALE_SERVICE_REVIEW_FILE
+from pacd_sim.metrics.summarize import summary_from_raw_table
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 
 from .test_approval_burden import Command
@@ -72,6 +74,19 @@ def test_definition_identifiers_on_both_raw_peers(
         assert any(r["outcome"] == "unauthorized" and r["policy_version"] == version for r in rows)
     if baseline == "diagnostic_baseline.yaml":
         assert any(r["disposition"] == "PROHIBIT" and r["policy_version"] == version for r in rows)
+        for field, everywhere in (
+            ("code_commit", False),
+            ("policy_version", False),
+            ("policy_version", True),
+        ):
+            changed = [dict(r) for r in rows]
+            for r in changed:
+                if r["action_id"]:
+                    r[field] = "a" * 40 if field == "code_commit" else "mismatched_policy"
+                    if not everywhere:
+                        break
+            with pytest.raises(ValueError, match="mix|policy version"):
+                summary_from_raw_table(pa.Table.from_pylist(changed, schema=table.schema))
     repeat = command(*args)
     assert repeat["raw_semantic_hash"] == result["raw_semantic_hash"]
     assert repeat["summary_semantic_hash"] == result["summary_semantic_hash"]

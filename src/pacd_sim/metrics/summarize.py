@@ -176,6 +176,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 != 1
             ):
                 raise ValueError("Raw events mix run, scenario, condition or code identities")
+            if len({row["policy_version"] for row in rows if row["action_id"]}) > 1:
+                raise ValueError("Raw action events mix governing policy versions")
     if any(row.get("evidence_label") != EVIDENCE_LABEL for row in rows):
         raise ValueError("Raw events contain a missing or invalid evidence label")
 
