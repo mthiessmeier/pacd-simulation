@@ -41,6 +41,7 @@ EventType = Literal[
     "verification",
     "mission_effect",
     "external_service_change",
+    "external_credential_change",
     "sensor_opportunity",
     "audit",
     "manifest",

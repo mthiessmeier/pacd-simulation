@@ -4,6 +4,10 @@ The original charter calls for synthetic endpoints and service dependencies (EC-
 
 ## Scenario contract
 
+The scheduled diagnostic uses `configs/scenarios/diagnostic_credential_lifecycle.yaml` with `static_review.yaml` or `pacd_corroborated_review.yaml`. Launch with `pacd-sim diagnostic --scenario configs/scenarios/diagnostic_credential_lifecycle.yaml --baseline configs/defenders/static_review.yaml --metrics configs/metrics/diagnostic_attributed_events.yaml`. Read the returned directory with `pacd-sim metrics RUN --mission-collateral --mission-recovery --user-service-friction`.
+
+A credential's expiry and renewal change only its active state. Mission availability follows the declared positive dependencies. The fixture expires credential B at tick 1, interrupts service B at tick 2, renews the credential at tick 3 and restores the service at tick 4. The original credential expiry opens the entire three-tick outage. A second expiry at tick 7 remains open at the end of tick interval [7, 9). Each transition retains its own immutable state and audit identity. At a shared tick due reviews settle first, followed by service changes, credential changes and observation delivery. The verified metric lists each external cause in its source group and attributes the continuing loss once to its opening transition.
+
 An optional `assets` array holds rows with `id`, `kind` and Boolean `available`. An optional `credentials` array holds rows with `id`, an owning `identity_id` and Boolean `active`. Each array accepts zero to 100 rows. Every field in a supplied row is required. Unknown fields, non-Boolean states and explicit null arrays are invalid. Omitted arrays retain the historical canonical representation. An explicit empty array records the author's choice in the configuration hash and creates an empty population in state.
 
 Use the same immutable entity records, global ID and owner checks, dependency evaluator and verified readers as the rest of the simulator. A positive dependency propagates unavailability from upstream to downstream. Ownership alone has no availability effect. The credential record carries an identifier and simulated status only.

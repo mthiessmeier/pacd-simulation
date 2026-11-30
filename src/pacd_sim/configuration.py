@@ -1,7 +1,7 @@
 """Wire schemas for the five version 1.0 bootstrap diagnostic inputs."""
 
 from sys import float_info
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, NamedTuple, Self
 
 from pydantic import (
     AfterValidator,
@@ -112,6 +112,33 @@ class ServiceChange(StrictFrozenModel):
 class MissionConfig(StrictFrozenModel):
     id: StableId
     criticality: Probability
+
+
+class CredentialChange(StrictFrozenModel):
+    """Scheduled validity of an opaque synthetic credential."""
+
+    id: AuditId
+    credential_id: AuditId
+    tick: Annotated[int, Field(ge=1, le=20_000)]
+    active: bool
+
+
+class ScheduledChange(NamedTuple):
+    tick: int
+    id: str
+    kind: Literal["service", "credential"]
+    target_id: str
+    enabled: bool
+
+    @property
+    def event_type(self) -> str:
+        return f"external_{self.kind}_change"
+
+    @property
+    def outcome(self) -> str:
+        if self.kind == "credential":
+            return "renewed" if self.enabled else "expired"
+        return "restored" if self.enabled else "interrupted"
 
 
 class DependencyConfig(StrictFrozenModel):
@@ -280,6 +307,9 @@ class ScenarioConfig(DiagnosticRecord):
     service_schedule: BoundedArray[ServiceChange] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    credential_schedule: BoundedArray[CredentialChange] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     missions: NonemptyArray[MissionConfig]
     critical_mission_ids: NonemptyArray[StableId] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
@@ -320,6 +350,7 @@ class ScenarioConfig(DiagnosticRecord):
             self.guarded_review is None
             or self.sensing_operator is not None
             or self.service_schedule is not None
+            or self.credential_schedule is not None
             or self.limitations_profile is not None
             or self.telemetry.delay_ticks != 0
         ):
@@ -337,32 +368,48 @@ class ScenarioConfig(DiagnosticRecord):
                 raise ValueError("source coverage requires distinct configured event IDs")
         return self
 
+    def scheduled_changes(self) -> tuple[ScheduledChange, ...]:
+        """Order by tick. At ties service transitions precede credential transitions."""
+        rows = [
+            ScheduledChange(s.tick, s.id, "service", s.service_id, s.available)
+            for s in self.service_schedule or ()
+        ]
+        rows.extend(
+            ScheduledChange(c.tick, c.id, "credential", c.credential_id, c.active)
+            for c in self.credential_schedule or ()
+        )
+        return tuple(sorted(rows, key=lambda row: row.tick))
+
     @model_validator(mode="after")
-    def _validate_service_schedule(self) -> Self:
-        if self.service_schedule is None:
+    def _validate_schedules(self) -> Self:
+        changes = self.scheduled_changes()
+        if not changes:
             return self
         if self.guarded_review is None or self.availability_model is None:
-            raise ValueError("service schedule requires a guarded availability horizon")
-        available = dict.fromkeys((service.id for service in self.services), True)
+            raise ValueError("scripted transitions require a guarded availability horizon")
+        if len(changes) > 100:
+            raise ValueError("at most 100 scripted transitions may share the episode")
+        for schedule in (self.service_schedule or (), self.credential_schedule or ()):
+            ticks = [change.tick for change in schedule]
+            if ticks != sorted(ticks):
+                raise ValueError("schedule must be ordered")
+        availability = {
+            "service": dict.fromkeys((service.id for service in self.services), True),
+            "credential": {c.id: c.active for c in self.credentials or ()},
+        }
         event_ids = {event.id for event in self.events}
         seen: set[tuple[int, str]] = set()
-        previous_tick = 0
-        for change in self.service_schedule:
-            if not previous_tick <= change.tick <= self.guarded_review.end_tick:
-                raise ValueError("service schedule must be ordered within the guarded horizon")
-            if change.id in event_ids or (change.tick, change.service_id) in seen:
-                raise ValueError("duplicate service schedule event or simultaneous service change")
-            if (
-                change.service_id not in available
-                or change.available == available[change.service_id]
-            ):
-                raise ValueError(
-                    "service schedule requires an intrinsic transition of a known service"
-                )
-            available[change.service_id] = change.available
+        for change in changes:
+            if change.tick > self.guarded_review.end_tick:
+                raise ValueError("schedule exceeds the guarded horizon")
+            if change.id in event_ids or (change.tick, change.target_id) in seen:
+                raise ValueError("duplicate scheduled event or simultaneous change of one target")
+            active = availability[change.kind]
+            if change.target_id not in active or active[change.target_id] == change.enabled:
+                raise ValueError("schedule requires an intrinsic transition of a known target")
+            active[change.target_id] = change.enabled
             event_ids.add(change.id)
-            seen.add((change.tick, change.service_id))
-            previous_tick = change.tick
+            seen.add((change.tick, change.target_id))
         return self
 
     @model_validator(mode="after")
@@ -411,6 +458,7 @@ class ScenarioConfig(DiagnosticRecord):
         "profile_beliefs",
         "critical_mission_ids",
         "service_schedule",
+        "credential_schedule",
         "observation_sources",
         mode="before",
     )

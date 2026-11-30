@@ -39,10 +39,11 @@ from pacd_sim.configuration import (
     DiagnosticInputs,
     MetricConfig,
     ScenarioConfig,
+    ScheduledChange,
     SensingReviewConfig,
-    ServiceChange,
 )
 from pacd_sim.constants import (
+    CREDENTIAL_LIFECYCLE_FILE,
     DEFAULT_BASELINE_FILE,
     DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
@@ -435,9 +436,14 @@ def _validate_sensing_sources(
             raise ConfigurationError(
                 "Passive sources require their governed scenario and condition"
             )
-    service_files = (SERVICE_INTERRUPTION_FILE, STALE_SERVICE_REVIEW_FILE)
+    service_files = (
+        SERVICE_INTERRUPTION_FILE,
+        STALE_SERVICE_REVIEW_FILE,
+        CREDENTIAL_LIFECYCLE_FILE,
+    )
     if (
         "service_schedule" in scenario
+        or "credential_schedule" in scenario
         or scenario_file.name in service_files
         or scenario.get("name") in {Path(name).stem for name in service_files}
     ):
@@ -451,6 +457,8 @@ def _validate_sensing_sources(
             or scenario_file != configs / "scenarios" / scenario_file.name
             or scenario.get("name") != scenario_file.stem
             or "service_schedule" not in scenario
+            or ("credential_schedule" in scenario)
+            != (scenario_file.name == CREDENTIAL_LIFECYCLE_FILE)
             or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
             or baseline_file != configs / "defenders" / baseline_file.name
             or baseline.get("name") != conditions.get(baseline_file.name)
@@ -1511,25 +1519,28 @@ def _advance_guarded_episode(
     tick: int,
     state: EnvironmentState,
     queue: GuardedReviewQueue,
-    schedule: deque[ServiceChange],
+    schedule: deque[ScheduledChange],
     broker: SimulatedExecutionBroker,
     audit: AuditWriter,
 ) -> EnvironmentState:
-    """Resolve due reviews before service changes and observation delivery at the same tick."""
+    """Resolve due reviews before scripted transitions and observation delivery at each tick."""
     while schedule and schedule[0].tick <= tick:
         change = schedule.popleft()
         prior = _checked_review_state(queue.advance(change.tick, state, broker))
-        state = prior.set_service_availability(change.service_id, change.available)
+        if change.kind == "credential":
+            state = prior.set_credential_validity(change.target_id, change.enabled)
+        else:
+            state = prior.set_service_availability(change.target_id, change.enabled)
         audit.emit(
-            "external_service_change",
+            change.event_type,
             source_module="environment.model",
             tick=change.tick,
-            entity_id=change.service_id,
-            outcome="restored" if change.available else "interrupted",
+            entity_id=change.target_id,
+            outcome=change.outcome,
             payload={
                 "event_id": change.id,
-                "intrinsic_before": not change.available,
-                "intrinsic_after": change.available,
+                "intrinsic_before": not change.enabled,
+                "intrinsic_after": change.enabled,
                 "state_before_sha256": canonical_sha256(prior),
                 "state_after_sha256": canonical_sha256(state),
                 "availability_before": evaluate_availability(prior).audit_summary(),
@@ -1640,7 +1651,7 @@ def _run_diagnostic_worker(
     environment = _build_environment(scenario, protocol_version)
     scenario_settings = ScenarioConfig.model_validate(scenario)
     guarded = scenario_settings.guarded_review
-    service_changes = deque(scenario_settings.service_schedule or ())
+    scheduled_changes = deque(scenario_settings.scheduled_changes())
     sensing = scenario_settings.sensing_operator
     scheduled_events = _build_events(scenario, protocol_version)
     safety_policy = _build_policy(policy_config)
@@ -1782,7 +1793,7 @@ def _run_diagnostic_worker(
                 )
             if queue is not None:
                 state = _advance_guarded_episode(
-                    observation.tick, state, queue, service_changes, broker, audit
+                    observation.tick, state, queue, scheduled_changes, broker, audit
                 )
             sensing_fields: dict[str, object] = {}
             source_key = source_keys.setdefault(observation.sensor_id, len(source_keys) + 1)
@@ -2242,7 +2253,7 @@ def _run_diagnostic_worker(
             raise RuntimeError("Diagnostic adversary event did not exercise candidate actions")
         if queue is not None and guarded is not None:
             state = _advance_guarded_episode(
-                guarded.end_tick, state, queue, service_changes, broker, audit
+                guarded.end_tick, state, queue, scheduled_changes, broker, audit
             )
         final_tick = float(state.tick)
         for item in opportunities:

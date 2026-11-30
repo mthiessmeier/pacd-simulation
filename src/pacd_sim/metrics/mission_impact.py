@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain, pairwise
+from typing import Literal
 
 type MissionSnapshot = tuple[int, tuple[str, ...]]
 
@@ -167,6 +168,7 @@ class MissionPoint:
     action: MissionAction | None = None
     rollback: bool = False
     external_event_id: str | None = None
+    external_kind: Literal["service", "credential"] = "service"
 
 
 def mission_collateral(
@@ -179,6 +181,7 @@ def mission_collateral(
     ticks_by_action: dict[MissionAction, dict[str, int]] = {}
     rolled_back: set[MissionAction] = set()
     external_ticks: dict[str, dict[str, int]] = {}
+    external_groups: dict[str, list[str]] = {}
     owners: dict[str, MissionAction | str | None] = {}
     intervals = membership_intervals(weights, snapshots, horizon)
     for index, (point, (duration, up)) in enumerate(zip(timeline, intervals, strict=True)):
@@ -193,6 +196,7 @@ def mission_collateral(
             if not external or external in external_ticks:
                 raise ValueError("external changes require distinct event IDs")
             external_ticks[external] = {}
+            external_groups.setdefault(point.external_kind, []).append(external)
         if action is not None:
             if point.rollback:
                 if action not in ticks_by_action or action in rolled_back:
@@ -239,22 +243,19 @@ def mission_collateral(
         "attribution_model": "guarded_and_external_outage_onset_v1"
         if external_ticks
         else "guarded_outage_onset_v1",
-        **(
-            {
-                "scripted_service_events": [
-                    {
-                        "event_id": key,
-                        "unavailable_ticks_by_mission": dict(sorted(ticks.items())),
-                        "weighted_loss": float(
-                            sum((rates[m] * n for m, n in ticks.items()), Fraction())
-                        ),
-                    }
-                    for key, ticks in external_ticks.items()
-                ]
-            }
-            if external_ticks
-            else {}
-        ),
+        **{
+            f"scripted_{kind}_events": [
+                {
+                    "event_id": key,
+                    "unavailable_ticks_by_mission": dict(sorted(external_ticks[key].items())),
+                    "weighted_loss": float(
+                        sum((rates[m] * n for m, n in external_ticks[key].items()), Fraction())
+                    ),
+                }
+                for key in keys
+            ]
+            for kind, keys in external_groups.items()
+        },
         "clock_unit": "simulation_ticks",
         "horizon_ticks": horizon,
         "per_action": per_action,

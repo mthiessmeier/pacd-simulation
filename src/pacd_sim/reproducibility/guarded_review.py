@@ -1,6 +1,7 @@
 """Read-only projection of the governed review schedule and expected immutable transitions."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 from pacd_sim.actions.models import DefensiveAction
 from pacd_sim.configuration import GuardedReviewConfig
@@ -52,6 +53,7 @@ def guarded_state_point(
     *,
     rollback: bool = False,
     external_event_id: str | None = None,
+    external_kind: Literal["service", "credential"] = "service",
 ) -> GuardedStatePoint:
     """Project replayed environment membership into a data-only metric input."""
     return GuardedStatePoint(
@@ -60,6 +62,7 @@ def guarded_state_point(
         action,
         rollback,
         external_event_id,
+        external_kind,
         session_profiles=tuple((s.id, s.sensing_profile) for s in state.sessions),
         isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
         unavailable_services=tuple(

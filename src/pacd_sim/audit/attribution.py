@@ -46,6 +46,7 @@ EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
         "verification": ("execution.verification", "harness.run"),
         "mission_effect": ("environment.availability",),
         "external_service_change": ("environment.model",),
+        "external_credential_change": ("environment.model",),
         "audit": ("harness.run",),
         "manifest": ("harness.run",),
     }

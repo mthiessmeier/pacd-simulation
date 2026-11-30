@@ -77,7 +77,7 @@ def guarded_review_metrics(
                     initial["operational_mission_count"]
                 )
         if mission_count is not None and (
-            event_type == "external_service_change"
+            event_type in ("external_service_change", "external_credential_change")
             or (event_type == "guarded_review" and row["outcome"] == "mission_effect")
         ):
             after = json.loads(str(row["payload_json"]))["availability_after"]

@@ -751,7 +751,7 @@ def _expected_event_rows(
         else None
     )
     defender = DiagnosticPACDDefender(compromise_threshold=0.5)
-    changes = iter(scenario_config.service_schedule or ())
+    changes = iter(scenario_config.scheduled_changes())
     upcoming = next(changes, None)
 
     def advance(
@@ -761,26 +761,29 @@ def _expected_event_rows(
         while upcoming is not None and upcoming.tick <= target:
             change = upcoming
             prior = reviews.advance(change.tick, start)
-            services = {item.id: item for item in prior.services}
-            original = services[change.service_id]
-            if original.available == change.available:
-                raise ValueError("service schedule did not change intrinsic availability")
-            services[change.service_id] = type(original).model_validate(
-                original.model_dump() | {"available": change.available}
+            credential = change.kind == "credential"
+            collection, field = (
+                ("credentials", "active") if credential else ("services", "available")
             )
-            start = EnvironmentState.model_validate(
-                prior.model_dump() | {"services": tuple(services.values())}
-            )
+            snapshot = prior.model_dump()
+            entity = next(item for item in snapshot[collection] if item["id"] == change.target_id)
+            old_value = entity[field]
+            if old_value == change.enabled:
+                raise ValueError("schedule did not change intrinsic availability")
+            entity[field] = change.enabled
+            start = EnvironmentState.model_validate(snapshot)
             availability = evaluate_availability(start)
             emit(
-                "external_service_change",
+                "external_credential_change" if credential else "external_service_change",
                 tick=change.tick,
-                entity_id=original.id,
-                outcome="restored" if change.available else "interrupted",
+                entity_id=change.target_id,
+                outcome=("renewed" if change.enabled else "expired")
+                if credential
+                else ("restored" if change.enabled else "interrupted"),
                 payload={
                     "event_id": change.id,
-                    "intrinsic_before": original.available,
-                    "intrinsic_after": change.available,
+                    "intrinsic_before": old_value,
+                    "intrinsic_after": change.enabled,
                     "state_before_sha256": canonical_sha256(prior),
                     "state_after_sha256": canonical_sha256(start),
                     "availability_before": expected_availability(evaluate_availability(prior)),
@@ -789,7 +792,9 @@ def _expected_event_rows(
             )
             if mission_timeline is not None:
                 mission_timeline.append(
-                    guarded_state_point(start, availability, external_event_id=change.id)
+                    guarded_state_point(
+                        start, availability, external_event_id=change.id, external_kind=change.kind
+                    )
                 )
             upcoming = next(changes, None)
         return reviews.advance(target, start)
@@ -2082,6 +2087,7 @@ def validate_retained_evidence(
                         snapshots,
                         horizon,
                         includes_external_changes=scenario.service_schedule is not None,
+                        includes_credential_changes=scenario.credential_schedule is not None,
                     )
                 if include_critical_outage and scenario.critical_mission_ids is not None:
                     outage = critical_outage(
