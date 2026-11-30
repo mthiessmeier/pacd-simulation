@@ -37,6 +37,7 @@ from pacd_sim.metrics.control_responses import (
 )
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.metrics.operational_burden import NativeBurden, native_burden_fields
+from pacd_sim.metrics.terminal import terminal_marker_observed
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
     native_summary_preimage,
@@ -373,9 +374,7 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
             "seed": seed,
             "config_hash": config_hash,
             "completion_status": (
-                "EVENT_CHAIN_COMPLETED"
-                if any(row.get("event_type") == "manifest" for row in rows)
-                else "INCOMPLETE"
+                "EVENT_CHAIN_COMPLETED" if terminal_marker_observed(rows) else "INCOMPLETE"
             ),
             "event_count": len(rows),
             "observation_count": _event_count(rows, "observation"),

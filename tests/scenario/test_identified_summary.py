@@ -14,6 +14,7 @@ from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
 from pacd_sim.constants import EPISODE_SUMMARY_FILE
 from pacd_sim.metrics.summarize import (
     IDENTIFIED_SUMMARY_SCHEMA,
+    summarize_raw_events,
     summary_from_raw,
     write_episode_summary,
 )
@@ -49,6 +50,40 @@ def _run(ws: IsolatedWorkspace, command: Command) -> Path:
         command("diagnostic", "--metrics", str(ws.config_root / "metrics" / EPISODE_SUMMARY_FILE))[
             "run_dir"
         ]
+    )
+
+
+def test_physical_summary_requires_one_authentic_final_marker(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    root = _run(ws, command)
+    table = pq.read_table(root / "raw/events.parquet")
+    rows = table.to_pylist()
+    last = rows[-1]
+    payload = json.loads(last["payload_json"])
+    assert last["event_type"] == "manifest"
+    wrong_status = canonical_json_bytes(payload | {"event_chain_status": "INCOMPLETE"}).decode()
+    cases = {
+        "wrong-outcome": rows[:-1] + [last | {"outcome": "unknown"}],
+        "wrong-status": rows[:-1] + [last | {"payload_json": wrong_status}],
+        "early": rows + [rows[-2] | {"sequence": last["sequence"] + 1}],
+        "duplicate": rows + [last | {"sequence": last["sequence"] + 1}],
+        "gap": rows[:1] + rows[2:],
+    }
+    for name, changed in cases.items():
+        raw = ws.root / (name + ".parquet")
+        derived = ws.root / name
+        pq.write_table(pa.Table.from_pylist(changed, schema=table.schema), raw)
+        with pytest.raises(ValueError, match="terminal"):
+            summarize_raw_events(raw, derived, workspace_root=ws.root)
+        assert not derived.exists()
+    prefix = ws.root / "prefix.parquet"
+    pq.write_table(table.slice(0, len(rows) - 1), prefix)
+    assert summary_from_raw(prefix)["completion_status"] == "INCOMPLETE"
+    assert (
+        summary_from_raw(root / "raw/events.parquet")["completion_status"]
+        == "EVENT_CHAIN_COMPLETED"
     )
 
 
