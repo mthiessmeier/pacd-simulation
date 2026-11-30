@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, Self, cast
 
 from pydantic import model_validator
 
@@ -21,6 +21,7 @@ from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
 from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
+from pacd_sim.metrics.fairness_modes import fairness_modes, mode_binding
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
@@ -396,6 +397,7 @@ def registered_metrics(
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
     include_paired_resources: bool = False,
+    include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
@@ -404,6 +406,8 @@ def registered_metrics(
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
         raise ValueError("Registered negative controls require a pinned comparison plan")
+    if include_fairness_modes and (not planned or expected_digest is None):
+        raise ValueError("Fairness modes require a pinned comparison plan")
     if planned:
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
@@ -474,6 +478,10 @@ def registered_metrics(
                 "observed_plan_sha256": outcome.observed_plan_sha256,
                 "retained_status": outcome.retained_status,
             }
+            if include_fairness_modes:
+                binding["fairness_mode"] = mode_binding(
+                    attempt, outcome.status == "COMPLETED", digest
+                )
             if include_negative_controls:
                 expected = attempt.expected
                 slot = slot_controls(
@@ -524,11 +532,16 @@ def registered_metrics(
             "fraction_of_candidate_actions",
         ),
     }
+    pair_rows: list[dict[str, object]] = []
     if paired and isinstance(register, ComparisonPlan):
         report["format"] = "pacd-development-comparison-metrics-v2"
-        report["paired_coordination"] = paired_coordination_report(
+        coordination = paired_coordination_report(
             register.coordination_pairs(), pair_outcomes, include_resources=include_paired_resources
         )
+        report["paired_coordination"] = coordination
+        pair_rows = cast(list[dict[str, object]], coordination["pairs"])
+    if include_fairness_modes and isinstance(register, ComparisonPlan):
+        report["fairness_modes"] = fairness_modes(pair_rows, register.attempts, rows, digest)
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
     if include_negative_controls:

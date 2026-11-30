@@ -185,6 +185,11 @@ def _parser() -> argparse.ArgumentParser:
         help="Reconcile benign administrative controls for a verified run or pinned plan.",
     )
     metrics.add_argument(
+        "--fairness-modes",
+        action="store_true",
+        help="Attribute verified development observations to the modes in a pinned plan.",
+    )
+    metrics.add_argument(
         "--paired-resources",
         action="store_true",
         help="Account for observed worker resources across the pinned plan's matched pairs.",
@@ -376,6 +381,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     if arguments.command == "metrics":
+        if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--fairness-modes requires --plan and --plan-sha256")
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--attempt-safety requires --plan and --plan-sha256")
         if (
@@ -402,6 +409,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     planned=True,
                     include_attempt_safety=arguments.attempt_safety,
                     include_paired_resources=arguments.paired_resources,
+                    include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
                     include_switching_frequency=arguments.switching_frequency,
                     include_switching_cost=arguments.switching_cost,
