@@ -59,8 +59,7 @@ def test_owner_and_checks_are_independent_rulesets() -> None:
     assert "uv run --frozen --no-sync ruff format --check ." in commands["lint"]
     assert (
         "uv run --frozen --no-sync mypy src tests "
-        "docs/application_demo/regenerate.py --no-incremental"
-        in commands["lint"]
+        "docs/application_demo/regenerate.py --no-incremental" in commands["lint"]
     )
     assert (
         commands["unit"][-1] == "uv run --frozen --no-sync pytest -q -p no:cacheprovider tests/unit"
