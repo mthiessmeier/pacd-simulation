@@ -443,8 +443,15 @@ def _validate_document_shapes(
         manifest_keys = manifest_keys | {"failure_type"}
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
-    if "resource_profile" in cast(dict[str, object], expected_config["metric_definition"]):
+    governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "resource_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"worker_resources"}
+    if "experimental_charter" in governed_metrics:
+        manifest_keys = manifest_keys | {"experimental_charter"}
+        if manifest.get("experimental_charter") != governed_metrics["experimental_charter"]:
+            errors.append(
+                "Manifest experimental charter differs from the controlled draft identity"
+            )
     _exact_keys(manifest, manifest_keys, "manifest.json", errors)
 
     if canonical_config != expected_config:

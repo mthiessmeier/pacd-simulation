@@ -18,6 +18,7 @@ from pacd_sim.constants import RawEventFormat
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DiagnosticRecord,
+    DraftExperimentalCharter,
     NonemptyText,
     NonNegativeFloat,
     Probability,
@@ -542,6 +543,9 @@ type ReviewConfig = Annotated[
 class MetricConfig(DiagnosticRecord):
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
+    experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     resource_profile: Literal["matched_worker_resources_v1"] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -558,6 +562,8 @@ class MetricConfig(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
+        if "experimental_charter" in self.model_fields_set:
+            DraftExperimentalCharter.model_validate(self.experimental_charter)
         if len(self.metrics) != 3 or len(set(self.metrics)) != 3:
             raise ValueError("diagnostic metrics must list each governed metric exactly once")
         return self

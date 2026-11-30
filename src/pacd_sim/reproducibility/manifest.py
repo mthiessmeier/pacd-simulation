@@ -22,6 +22,7 @@ from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_s
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
     DiagnosticRecord,
+    DraftExperimentalCharter,
     NonemptyText,
     Sha256Digest,
     Signed64Count,
@@ -99,6 +100,9 @@ class RunManifest(DiagnosticRecord):
     """Typed v1 manifest. A failure can amend an already-built manifest."""
 
     run_id: StableId
+    experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     limitations: RunLimitations | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -152,6 +156,8 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "experimental_charter" in self.model_fields_set:
+            DraftExperimentalCharter.model_validate(self.experimental_charter)
         if "worker_resources" in self.model_fields_set:
             resources = WorkerResources.model_validate(self.worker_resources)
             if resources.run_id != self.run_id or resources.config_sha256 != self.config_hash_start:
@@ -518,6 +524,7 @@ def build_manifest(
     producer_commit: str | None = None,
     limitations: RunLimitations | None = None,
     worker_resources: WorkerResources | None = None,
+    experimental_charter: DraftExperimentalCharter | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -534,6 +541,11 @@ def build_manifest(
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
             **({"limitations": limitations} if limitations is not None else {}),
             **({"worker_resources": worker_resources} if worker_resources is not None else {}),
+            **(
+                {"experimental_charter": experimental_charter}
+                if experimental_charter is not None
+                else {}
+            ),
             "dirty_state": dirty_state,
             "python_version": python_version,
             "lockfile_hash": lockfile_hash,

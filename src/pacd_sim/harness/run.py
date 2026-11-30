@@ -43,6 +43,7 @@ from pacd_sim.configuration import (
     SensingReviewConfig,
 )
 from pacd_sim.constants import (
+    CHARTER_METRIC_FILE,
     CREDENTIAL_LIFECYCLE_FILE,
     DEFAULT_BASELINE_FILE,
     DEFAULT_METRIC_FILE,
@@ -389,6 +390,10 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("experimental_charter" in metrics) != (source.name == CHARTER_METRIC_FILE):
+        raise ConfigurationError(
+            "Experimental charter provenance requires its governed metrics fixture"
+        )
     if ("resource_profile" in metrics) != (source.name == RESOURCE_METRIC_FILE):
         raise ConfigurationError(
             "Worker resource measurement requires its governed metrics fixture"
@@ -1750,13 +1755,14 @@ def _run_diagnostic_worker(
     try:
         _log(log_handle, "bounded synthetic diagnostic started")
         _log(log_handle, "SimPy scheduler and detached NetworkX state enabled")
+        metric_contract = MetricConfig.model_validate(metric_definition)
         audit = AuditWriter(
             run_dir,
             run_id,
             config_hash,
             selected_seed,
             workspace_root=workspace,
-            raw_event_format=MetricConfig.model_validate(metric_definition).raw_event_format,
+            raw_event_format=metric_contract.raw_event_format,
         )
         start_payload: dict[str, object] = {
             "scheduler": "simpy",
@@ -2397,6 +2403,7 @@ def _run_diagnostic_worker(
             os_class=platform.system(),
             cpu_worker_count=1,
             worker_resources=resources,
+            experimental_charter=metric_contract.experimental_charter,
             protocol_version=protocol_version,
             config_hash_start=config_hash_start,
             config_hash_end=config_hash_end,
