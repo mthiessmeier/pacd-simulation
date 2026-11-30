@@ -279,3 +279,42 @@ def test_missing_prefix_is_explicit_and_retention_requires_the_new_plan_contract
         report["attempt_safety"]["endpoints"]["policy_prohibitions"]["known_event_lower_bound"]
         is None
     )
+
+
+def test_retrospective_register_authenticates_status_without_releasing_plan_prefix(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    plan, planned_args, run = _interrupt(ws, command)
+    original = command("metrics", *planned_args, "--attempt-safety")["attempts"][0]
+    assert (
+        original["status"] == "FAILED"
+        and original["attempt_safety"]["observation"] == "reconstructed_raw_prefix"
+    )
+    slots = [
+        {"attempt_id": a.attempt_id, "invocation_id": a.invocation_id, "seed": a.seed}
+        for a in plan.attempts
+    ]
+    register = {"format": "pacd-attempt-register-v1", "attempts": slots}
+    path = ws.root / "plain-register.json"
+    path.write_bytes(canonical_json_bytes(register))
+    args = ["metrics", "--register", str(path), "--register-sha256", canonical_sha256(register)]
+    plain = command(*args)["attempts"]
+    assert plain[0]["status"] == "FAILED" and plain[0]["reason"] == original["reason"]
+    assert plain[0]["metrics"] is None and "attempt_safety" not in plain[0]
+    assert len(plain) == len(slots) and all(row["status"] == "INCOMPLETE" for row in plain[1:])
+    status = run / "status.json"
+    stored = json.loads(status.read_bytes())
+    for key in ("plan_sha256", "ownership_sha256", "invocation_id", "run_id"):
+        alternate = "0" * len(stored["raw_prefix"][key])
+        status.write_bytes(
+            canonical_json_bytes(stored | {"raw_prefix": stored["raw_prefix"] | {key: alternate}})
+        )
+        bad = command(*args)["attempts"][0]
+        assert (bad["status"], bad["reason"], bad["metrics"]) == (
+            "INVALID",
+            "invalid_failure_prefix",
+            None,
+        )
+    status.write_bytes(canonical_json_bytes(stored))
+    assert command(*args)["attempts"] == plain

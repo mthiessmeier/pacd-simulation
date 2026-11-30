@@ -320,6 +320,8 @@ def _observe(
                 plan_sha256=plan_digest,
                 prefix_binding=(plan_digest, digest)
                 if plan is not None and plan.failure_audit and plan_digest is not None
+                else (str(marker["plan_sha256"]), digest)
+                if plan is None and marker["ownership_version"] == "1.1"
                 else None,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,

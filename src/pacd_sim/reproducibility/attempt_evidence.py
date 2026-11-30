@@ -126,7 +126,11 @@ def unreceipted_terminal(
     error = status.get("error_type")
     prefix = None
     extra = {"error_type"}
-    if prefix_binding is not None:
+    # A pinned plan can require a prefix. A retrospective register may authenticate
+    # the status extension against this actual marker, without releasing its raw data.
+    if prefix_binding is not None and (
+        isinstance(attempt, PlannedAttempt) or "raw_prefix" in status
+    ):
         extra.add("raw_prefix")
         try:
             prefix = PREFIX_RECORD.validate_python(status.get("raw_prefix"))
@@ -207,7 +211,13 @@ def unreceipted_terminal(
     kind: Literal["TIMED_OUT", "FAILED"] = (
         "TIMED_OUT" if error == "DiagnosticTimeoutError" else "FAILED"
     )
-    return TerminalEvidence(kind, error, canonical_sha256(status), manifest_hash, prefix)
+    return TerminalEvidence(
+        kind,
+        error,
+        canonical_sha256(status),
+        manifest_hash,
+        prefix if isinstance(attempt, PlannedAttempt) else None,
+    )
 
 
 def retry_parent_evidence(
