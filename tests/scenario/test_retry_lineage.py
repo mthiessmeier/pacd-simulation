@@ -189,6 +189,32 @@ def test_retry_binds_late_failed_manifest_and_prioritizes_an_occupied_receipt(
 
 
 @pytest.mark.scenario
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_plan_cannot_accept_an_unreceipted_retry_marker(
+    isolated_workspace: IsolatedWorkspace, command: Command, version: int
+) -> None:
+    ws = isolated_workspace
+    data = example(ws) if version == 1 else paired_plan(ws)
+    plan = ComparisonPlan.model_validate(data)
+    path = ws.root / "legacy-plan.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    args = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+    _fail(ws, plan, 0, RuntimeError("legacy failure"))
+    assert command("metrics", *args)["attempts"][0]["status"] == "FAILED"
+    marker = ws.root / "var/invocations" / plan.attempts[0].invocation_id / "ownership.json"
+    original = json.loads(marker.read_bytes())
+    marker.write_bytes(
+        canonical_json_bytes(
+            original | {"ownership_version": "1.2", "retry_parent_sha256": "c" * 64}
+        )
+    )
+    result = command("metrics", *args)
+    assert result["attempts"][0]["status"] == "INVALID"
+    assert result["attempts"][0]["reason"] == "invalid_invocation_evidence"
+    assert result["observed_counts"] is None
+
+
+@pytest.mark.scenario
 def test_invalid_completion_and_unallocated_slot_remain_distinct(
     isolated_workspace: IsolatedWorkspace, command: Command
 ) -> None:

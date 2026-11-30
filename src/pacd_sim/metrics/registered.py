@@ -171,6 +171,11 @@ def _observe(
         return Outcome("INCOMPLETE", "no_registered_invocation_observed")
 
     marker, digest = read_ownership_marker(workspace, key)
+    if marker["ownership_version"] == "1.2" and (
+        plan is None or plan.format != "pacd-development-comparison-plan-v3"
+    ):
+        # An older plan or a plain register cannot declare or authenticate retry ancestry.
+        return Outcome("INVALID", "invalid_invocation_evidence")
     observed_attempt = attempt
     if isinstance(attempt, PlannedAttempt):
         marker_seed = marker.get("seed")
