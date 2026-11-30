@@ -63,6 +63,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     MODE_METRIC_FILE,
+    MODEL_ERROR_METRIC_FILE,
     PASSIVE_SOURCE_FILES,
     PROCESS_METRIC_FILE,
     REGISTRY_METRIC_FILE,
@@ -462,6 +463,8 @@ def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str
         raise ConfigurationError(
             "Experimental charter provenance requires its governed metrics fixture"
         )
+    if ("mission_model_study" in metrics) != (source.name == MODEL_ERROR_METRIC_FILE):
+        raise ConfigurationError("Mission model error study requires its governed metric file")
     if ("resource_profile" in metrics) != (
         source.name in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE)
     ):
@@ -836,6 +839,8 @@ def _validate_loaded_configuration_bundle(
         inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
     ):
         raise ConfigurationError("Worker resource measurement requires a matched review condition")
+    if inputs.metrics.mission_model_study is not None:
+        inputs.metrics.mission_model_study.bind(inputs.scenario, canonical_sha256(scenario))
     registered_seeds = inputs.seeds.seeds
     default_seed = inputs.scenario.default_seed
     if default_seed not in registered_seeds:
@@ -924,7 +929,7 @@ def validate_diagnostic_configuration_files(
     scenarios = {scenario_file: scenario}
     ordinary_metrics = (
         _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
-        if metric_file in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE)
+        if metric_file in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE, MODEL_ERROR_METRIC_FILE)
         else metric_definition
     )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
@@ -963,7 +968,9 @@ def validate_diagnostic_configuration_files(
                 policies[policy_file],
                 seed_registry,
                 definition,
-                applicable_metrics,
+                ordinary_metrics
+                if metric_file == MODEL_ERROR_METRIC_FILE and other_scenario != scenario_file
+                else applicable_metrics,
             )
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition

@@ -20,6 +20,7 @@ class EpisodeDispositions(TypedDict):
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
     sampled_burden: NotRequired[dict[str, object]]
+    mission_model_sensitivity: NotRequired[dict[str, object]]
     mission_measurements: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
     negative_controls: NotRequired[dict[str, object]]
@@ -189,6 +190,7 @@ def episode_dispositions(
     episode: EpisodeRecord,
     guarded_review: dict[str, object] | None = None,
     *,
+    mission_model_sensitivity: dict[str, object] | None = None,
     worker_resources: dict[str, object] | None = None,
     negative_controls: dict[str, object] | None = None,
     operational_burden: dict[str, object] | None = None,
@@ -221,6 +223,8 @@ def episode_dispositions(
     if guarded_review is not None:
         result["format"] = "pacd-episode-dispositions-guarded-review-v1"
         result["guarded_review"] = guarded_review
+    if mission_model_sensitivity is not None:
+        result["mission_model_sensitivity"] = mission_model_sensitivity
     if isinstance(episode, ProcessEpisodeRecord):
         result["sampled_burden"] = json.loads(episode.operational_burden_json)
     if isinstance(episode, MissionEpisodeRecord):

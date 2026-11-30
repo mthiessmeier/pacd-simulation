@@ -46,6 +46,13 @@ def expected_availability(report: AvailabilityReport) -> dict[str, int | str]:
     }
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReplayedMissionState(GuardedStatePoint):
+    """Immutable evaluator state at one observed transition, including tied ticks."""
+
+    environment: EnvironmentState
+
+
 def guarded_state_point(
     state: EnvironmentState,
     availability: AvailabilityReport,
@@ -56,13 +63,14 @@ def guarded_state_point(
     external_kind: Literal["service", "credential"] = "service",
 ) -> GuardedStatePoint:
     """Project replayed environment membership into a data-only metric input."""
-    return GuardedStatePoint(
+    return ReplayedMissionState(
         state.tick,
         availability.operational_mission_ids,
         action,
         rollback,
         external_event_id,
         external_kind,
+        environment=state,
         session_profiles=tuple((s.id, s.sensing_profile) for s in state.sessions),
         isolated_sessions=tuple(session.id for session in state.sessions if session.isolated),
         unavailable_services=tuple(

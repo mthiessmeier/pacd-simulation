@@ -27,7 +27,7 @@ from pacd_sim.audit.writer import (
     parse_event_created_at,
 )
 from pacd_sim.comparison import condition_contract
-from pacd_sim.configuration import ScenarioConfig
+from pacd_sim.configuration import MissionModelStudy, ScenarioConfig
 from pacd_sim.constants import (
     DEFAULT_METRIC_FILE,
     DEFAULT_SEED_FILE,
@@ -82,6 +82,7 @@ from pacd_sim.metrics.mission_impact import (
     mission_collateral,
     mission_loss,
 )
+from pacd_sim.metrics.mission_model_error import mission_model_sensitivity
 from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.native_mission import NativeMission, native_mission
 from pacd_sim.metrics.process_sample import PreterminalProcess
@@ -102,6 +103,7 @@ from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_s
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.guarded_review import (
     ExpectedReviewQueue,
+    ReplayedMissionState,
     expected_availability,
     guarded_state_point,
 )
@@ -1371,6 +1373,7 @@ class RetainedEvidenceValidation:
     document_identities: Mapping[str, _StableParquetIdentity] | None = None
     document_ingestion_failed: bool = False
     parquet_ingestion_failed: bool = False
+    mission_model_sensitivity: dict[str, object] | None = None
     mission_collateral: dict[str, object] | None = None
     mission_impact: dict[str, object] | None = None
     mission_recovery: dict[str, object] | None = None
@@ -2194,6 +2197,7 @@ def validate_retained_evidence(
     document_identities: dict[str, _StableParquetIdentity] = {}
     document_ingestion_failed = False
     parquet_ingestion_failed = False
+    model_error = None
     reliability = None
     friction = None
     collateral = None
@@ -2275,9 +2279,16 @@ def validate_retained_evidence(
                 document_sha256=document_sha256,
                 document_identities=document_identities,
             )
+        metric_definition = cast(dict[str, object], expected_config["metric_definition"])
+        study = (
+            MissionModelStudy.model_validate(metric_definition["mission_model_study"])
+            if "mission_model_study" in metric_definition
+            else None
+        )
         timeline: list[GuardedStatePoint] = []
         if (
-            include_function_availability
+            study is not None
+            or include_function_availability
             or include_profile_reliability
             or include_user_service_friction
             or include_mission_collateral
@@ -2290,7 +2301,6 @@ def validate_retained_evidence(
             )
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
-        metric_definition = cast(dict[str, object], expected_config["metric_definition"])
         raw_schema = event_schema(metric_definition.get("raw_event_format"))
         ingestion = _ingest_bounded_parquet(
             artifacts,
@@ -2360,6 +2370,18 @@ def validate_retained_evidence(
                 summary_encoded_sha256=summary_encoded_sha256,
                 raw_file_identity=raw_file_identity,
                 summary_file_identity=summary_file_identity,
+            )
+        if study is not None:
+            scenario = ScenarioConfig.model_validate(expected_config["scenario"])
+            states = [p.environment for p in timeline if isinstance(p, ReplayedMissionState)]
+            if not states or len(states) != len(timeline) or scenario.guarded_review is None:
+                raise ValueError("Model error series requires the complete evaluator state history")
+            model_error = mission_model_sensitivity(
+                study,
+                scenario,
+                canonical_sha256(expected_config["scenario"]),
+                states,
+                scenario.guarded_review.end_tick,
             )
         if timeline:
             scenario = ScenarioConfig.model_validate(expected_config["scenario"])
@@ -2438,6 +2460,7 @@ def validate_retained_evidence(
         document_identities=document_identities,
         document_ingestion_failed=document_ingestion_failed,
         parquet_ingestion_failed=parquet_ingestion_failed,
+        mission_model_sensitivity=model_error,
         mission_collateral=collateral,
         profile_reliability=reliability,
         user_service_friction=friction,

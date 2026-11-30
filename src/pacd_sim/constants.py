@@ -27,6 +27,7 @@ ACCOUNTING_METRIC_FILE: Final = "diagnostic_episode_accounting.yaml"
 EXECUTION_METRIC_FILE: Final = "diagnostic_execution_outcomes.yaml"
 CONTROL_METRIC_FILE: Final = "diagnostic_control_responses.yaml"
 BURDEN_METRIC_FILE: Final = "diagnostic_episode_burden.yaml"
+MODEL_ERROR_METRIC_FILE: Final = "diagnostic_mission_model_error.yaml"
 PROCESS_METRIC_FILE: Final = "diagnostic_process_burden.yaml"
 MISSION_METRIC_FILE: Final = "diagnostic_episode_mission.yaml"
 PROCESS_FIELD_BYTES: Final = 4096
@@ -73,6 +74,7 @@ METRIC_EVENT_FORMATS: Final = MappingProxyType(
         CONTROL_METRIC_FILE: "episode_controls_v1",
         BURDEN_METRIC_FILE: "episode_burden_v1",
         MISSION_METRIC_FILE: "episode_mission_v1",
+        MODEL_ERROR_METRIC_FILE: "episode_mission_v1",
         PROCESS_METRIC_FILE: "episode_process_v1",
     }
 )

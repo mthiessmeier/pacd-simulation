@@ -217,6 +217,7 @@ class VerifiedSummary:
     evidence_readings: tuple[EvidenceReading, ...] = ()
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
+    mission_model_sensitivity: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
     operational_burden: dict[str, object] | None = None
@@ -1321,6 +1322,7 @@ def _verify_run_impl(
             else None,
             negative_controls=controls if include_negative_controls else None,
             worker_resources=retained_validation.worker_resources,
+            mission_model_sensitivity=retained_validation.mission_model_sensitivity,
             attempt_safety=reconstructed_safety(
                 raw_rows,
                 {

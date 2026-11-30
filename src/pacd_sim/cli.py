@@ -537,6 +537,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         metrics = episode_dispositions(
             material.episode,
             material.guarded_review,
+            mission_model_sensitivity=material.mission_model_sensitivity,
             worker_resources=material.worker_resources,
             negative_controls=material.negative_controls,
             operational_burden=material.operational_burden,

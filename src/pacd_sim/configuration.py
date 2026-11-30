@@ -24,6 +24,7 @@ from pacd_sim.schema import (
     NonemptyText,
     NonNegativeFloat,
     Probability,
+    Sha256Digest,
     Signed64Count,
     StableId,
     StrictFrozenModel,
@@ -542,7 +543,63 @@ type ReviewConfig = Annotated[
 ]
 
 
+class MissionWeightChange(StrictFrozenModel):
+    mission_id: StableId
+    weight: Probability
+
+
+class MissionModelVariant(StrictFrozenModel):
+    name: StableId
+    omitted_dependencies: Annotated[Array[StableId], Field(max_length=100)]
+    changed_weights: Annotated[Array[MissionWeightChange], Field(max_length=100)]
+
+    @model_validator(mode="after")
+    def _unique_changes(self) -> Self:
+        names = [w.mission_id for w in self.changed_weights]
+        if (not self.omitted_dependencies and not names) or (
+            len(set(self.omitted_dependencies)) != len(self.omitted_dependencies)
+            or len(set(names)) != len(names)
+        ):
+            raise ValueError("A model variant requires distinct explicit changes")
+        return self
+
+
+class MissionModelStudy(StrictFrozenModel):
+    format: Literal["diagnostic_mission_model_error_v1"]
+    truth_scenario_sha256: Sha256Digest
+    variants: BoundedArray[MissionModelVariant]
+
+    @model_validator(mode="after")
+    def _unique_variants(self) -> Self:
+        names = [v.name for v in self.variants]
+        if len(names) != len(set(names)) or "reference" in names:
+            raise ValueError("Model variant names must be unique and distinct from the reference")
+        return self
+
+    def bind(self, scenario: ScenarioConfig, source_sha256: str) -> None:
+        if (
+            source_sha256 != self.truth_scenario_sha256
+            or scenario.availability_model != "required_dependencies_v1"
+            or scenario.guarded_review is None
+        ):
+            raise ValueError("Mission model study requires its exact governed reference scenario")
+        edges = {d.id for d in scenario.dependencies or ()}
+        weights = {m.id: m.criticality for m in scenario.missions}
+        for variant in self.variants:
+            if not set(variant.omitted_dependencies).issubset(edges):
+                raise ValueError("Mission model variant references an unknown dependency")
+            for change in variant.changed_weights:
+                if change.mission_id not in weights or change.weight == weights[change.mission_id]:
+                    raise ValueError(
+                        "Model variant requires a changed weight on a known mission"
+                    )
+
+
 class MetricConfig(DiagnosticRecord):
+    mission_model_study: MissionModelStudy | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda v: v is None
+    )
+
     metric_dictionary: DraftMetricDictionary | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -582,6 +639,14 @@ class MetricConfig(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
+        if "mission_model_study" in self.model_fields_set:
+            if (
+                not isinstance(self.mission_model_study, MissionModelStudy)
+                or self.raw_event_format != "episode_mission_v1"
+            ):
+                raise ValueError(
+                    "Model error study requires governed mission evidence and a typed study"
+                )
         if "metric_dictionary" in self.model_fields_set:
             if not isinstance(self.metric_dictionary, DraftMetricDictionary):
                 raise ValueError("Metric dictionary must be a typed draft reference when present")

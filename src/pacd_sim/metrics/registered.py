@@ -157,6 +157,7 @@ def _final_outcome(
                 episode_dispositions(
                     summary.episode,
                     summary.guarded_review,
+                    mission_model_sensitivity=summary.mission_model_sensitivity,
                     worker_resources=summary.worker_resources,
                     operational_burden=summary.operational_burden,
                     control_responses=summary.control_responses,
