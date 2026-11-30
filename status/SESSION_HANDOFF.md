@@ -2,6 +2,12 @@
 
 ## November 30 local development campaign
 
+Registry projection `eeb0c45b048199a528c2ceb6c8baf11526295cbb` passed 22 scoped checks and strict typing on 211 files. Each isolated source edit changed its own registry digest. The integrated isolation gate caught the direct metrics import of the governed file loader. `0cf7ebb46fff0f86a59f21756ea009192ed3f5a8` moves that read into reproducibility. The original architecture test and nine related control/plan checks passed. The first attempt at the interim suite also lacked a parent scratch directory. Its 600 setup errors, 472 passes and separate isolation failure are retained for audit. The corrected head is subject to the complete gate. Both resource/paired reviewers now pass `061c1501ec4485bd5b2739beda5493c4aeb2512b`. Negative-control compatibility passed `b85be14f`. Behavior's original probe detected a changed physical receipt after equal semantic rows were rewritten. Its receipt control and subsequent contradictory rows are being exercised separately.
+
+
+Fifteenth batch R-MD-100. Derive separate content identities for the existing embedded scenario settings, topology, missions and abstract scripted adversary events from a receipt-verified configuration. Bind those identities to the full original scenario, ordered script, manifest and producer. Check an isolated change in each component, optional-field omission, cross-component event ordering and withheld output after custody failure.
+
+
 Charter implementation `e7d6a5681f6680878d78ac60959b5618a848fd0e` passed seven targeted checks and strict typing on 210 files. The actual original charter SHA-256 is `cadf451d12594359d5aee816cb788a83f21c4a59dbcb15f408dfe5ed0a8b08dc`. The resource behavior reviewer passed `061c1501`, and compatibility requested execution of the original v1 five-disposition test. Its unchanged node passed on the requested SHA and the result went back to that reviewer. A separate archived-producer v1 plan retained one completion, one controlled failure and three absent slots for comparison with later readers.
 
 
