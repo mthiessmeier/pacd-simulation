@@ -25,6 +25,7 @@ class EpisodeDispositions(TypedDict):
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
+    negative_controls: NotRequired[dict[str, object]]
 
 
 def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
@@ -198,6 +199,7 @@ def episode_dispositions(
     guarded_review: dict[str, object] | None = None,
     *,
     worker_resources: dict[str, object] | None = None,
+    negative_controls: dict[str, object] | None = None,
 ) -> EpisodeDispositions:
     """Summarize one complete episode with one governor disposition per candidate."""
     if episode.completion_status != "EVENT_CHAIN_COMPLETED":
@@ -228,4 +230,6 @@ def episode_dispositions(
         result["guarded_review"] = guarded_review
     if worker_resources is not None:
         result["worker_resources"] = worker_resources
+    if negative_controls is not None:
+        result["negative_controls"] = negative_controls
     return result

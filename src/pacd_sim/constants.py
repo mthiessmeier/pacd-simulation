@@ -46,6 +46,7 @@ SENSING_SCENARIO_FILES: Final = (
 MATCHED_REVIEW_FILES: Final = ("review_coordinated.yaml", "review_independent.yaml")
 MATCHED_REVIEW_NAMES: Final = ("review_coordinated_v1", "review_independent_v1")
 MATCHED_SUBMISSION_ORDINAL: Final = 3
+DIAGNOSTIC_COMPROMISE_THRESHOLD: Final = 0.5
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
     "static_review.yaml",

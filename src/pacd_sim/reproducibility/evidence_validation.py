@@ -30,6 +30,7 @@ from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import (
     DEFAULT_METRIC_FILE,
     DIAGNOSTIC_BASELINE_FILES,
+    DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
     MATCHED_REVIEW_NAMES,
@@ -753,7 +754,7 @@ def _expected_event_rows(
         if guarded is not None
         else None
     )
-    defender = DiagnosticPACDDefender(compromise_threshold=0.5)
+    defender = DiagnosticPACDDefender(compromise_threshold=DIAGNOSTIC_COMPROMISE_THRESHOLD)
     changes = iter(scenario_config.scheduled_changes())
     upcoming = next(changes, None)
 

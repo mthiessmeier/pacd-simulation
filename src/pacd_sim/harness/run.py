@@ -48,6 +48,7 @@ from pacd_sim.constants import (
     DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
     DIAGNOSTIC_BASELINE_FILES,
+    DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
     LIMITATIONS_IDENTITY_FILE,
@@ -1795,7 +1796,7 @@ def _run_diagnostic_worker(
         )
         matched_prefix: list[BaselineObservation] = []
         episode_gate = ReviewEpisodeGate() if queue is not None and sensing is None else None
-        defender = DiagnosticPACDDefender(compromise_threshold=0.5)
+        defender = DiagnosticPACDDefender(compromise_threshold=DIAGNOSTIC_COMPROMISE_THRESHOLD)
         evidence_items: list[EvidenceItem] = []
         selection_readings: list[EvidenceReading] = []
         belief_state = BeliefState(configuration_version=protocol_version)
@@ -1891,7 +1892,7 @@ def _run_diagnostic_worker(
                 if evidence.subject_id is not None
                 else 0.1
             )
-            if benign and compromise_probability >= 0.5:
+            if benign and compromise_probability >= DIAGNOSTIC_COMPROMISE_THRESHOLD:
                 raise RuntimeError("Benign negative control was treated as compromise")
             audit.emit(
                 "hypothesis",

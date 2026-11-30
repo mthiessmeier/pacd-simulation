@@ -175,6 +175,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     metrics.add_argument("--plan-sha256", help="require the canonical plan digest")
     metrics.add_argument(
+        "--negative-controls",
+        action="store_true",
+        help="Reconstruct benign administrative controls from verified episode evidence.",
+    )
+    metrics.add_argument(
         "--paired-resources",
         action="store_true",
         help="Account for observed worker resources across the pinned plan's matched pairs.",
@@ -367,6 +372,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     if arguments.command == "metrics":
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--attempt-safety requires --plan and --plan-sha256")
+        if arguments.negative_controls and arguments.run_dir is None:
+            raise ValueError("--negative-controls requires a retained run")
         if arguments.paired_resources and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--paired-resources requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
@@ -453,6 +460,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_critical_outage=arguments.command == "metrics" and arguments.critical_outage,
         include_review_routing=arguments.command == "metrics" and arguments.review_routing,
         include_approval_burden=arguments.command == "metrics" and arguments.approval_burden,
+        include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
     )
     payload = verification.to_dict()
     if not verification.valid or material is None:
@@ -463,7 +471,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     payload["status"] = "VERIFIED"
     if arguments.command == "metrics":
         metrics = episode_dispositions(
-            material.episode, material.guarded_review, worker_resources=material.worker_resources
+            material.episode,
+            material.guarded_review,
+            worker_resources=material.worker_resources,
+            negative_controls=material.negative_controls,
         )
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
