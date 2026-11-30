@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -132,9 +133,55 @@ def test_retry_chain_attests_each_generation_and_preserves_failures(
     assert [r["retry_parent_evidence"]["run_id"] for r in table["attempts"][1:]] == [a.name, b.name]
     assert (_member_hashes(a), _member_hashes(b)) == before
     (a / "status.json").write_bytes(b"{}")
+    duplicate = command(
+        "diagnostic", *args, "--invocation-id", plan.attempts[2].invocation_id, code=1
+    )
+    assert "already occupies" in duplicate["reason"]
     damaged = command("metrics", *args)
     assert damaged["completion_fraction"]["denominator"] == 3 and damaged["observed_counts"] is None
     assert all(r["metrics"] is None for r in damaged["attempts"])
+
+
+@pytest.mark.scenario
+def test_retry_binds_late_failed_manifest_and_prioritizes_an_occupied_receipt(
+    isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = isolated_workspace
+    plan, _ = _plan(ws)
+    data = plan.model_dump(mode="json")
+    parent, occupied, fresh = data["attempts"]
+    fresh["retry_of"] = parent["attempt_id"]
+    plan = ComparisonPlan.model_validate(data)
+    path = ws.root / "sibling-retries.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    args = ["--plan", str(path), "--plan-sha256", hashlib.sha256(path.read_bytes()).hexdigest()]
+    writer = harness.write_manifest
+
+    def late_failure(
+        run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
+    ) -> Path:
+        writer(run_dir, manifest, workspace_root=workspace_root)
+        raise RuntimeError("controlled failure after manifest creation")
+
+    with monkeypatch.context() as context:
+        context.setattr(harness, "write_manifest", late_failure)
+        command("diagnostic", *args, "--invocation-id", parent["invocation_id"], code=1)
+    failed = command("metrics", *args)["attempts"][0]
+    manifest_path = ws.output_root / failed["run_id"] / "manifest.json"
+    retained = manifest_path.read_bytes()
+    assert json.loads(retained)["completion_status"] == "FAILED"
+    command("diagnostic", *args, "--invocation-id", occupied["invocation_id"])
+    table = command("metrics", *args)
+    assert table["attempts"][1]["retry_parent_evidence"]["failure_manifest_sha256"] == (
+        hashlib.sha256(retained).hexdigest()
+    )
+    assert manifest_path.read_bytes() == retained
+    manifest_path.write_bytes(b"{}")
+    duplicate = command("diagnostic", *args, "--invocation-id", occupied["invocation_id"], code=1)
+    assert "already occupies" in duplicate["reason"]
+    new = command("diagnostic", *args, "--invocation-id", fresh["invocation_id"], code=2)
+    assert "Retry parent evidence unavailable" in new["reason"]
+    assert not (ws.root / "var/invocations" / fresh["invocation_id"]).exists()
 
 
 @pytest.mark.scenario

@@ -1032,13 +1032,6 @@ def _create_invocation_ownership(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("Diagnostic invocation seed is invalid")
     workspace = resolve_workspace_root(workspace_root)
-    retry_hash = None
-    if plan is not None and attempt is not None and attempt.retry_of is not None and plan_digest:
-        try:
-            proof = retry_parent_evidence(workspace, plan, attempt, plan_digest)
-        except (OSError, ValueError) as error:
-            raise ValueError(f"Retry parent evidence unavailable: {error}") from error
-        retry_hash = canonical_sha256(proof)
     if invocation_id is not None:
         receipt = receipt_path_for(workspace, selected_invocation_id)
         try:
@@ -1047,6 +1040,13 @@ def _create_invocation_ownership(
             pass
         else:
             raise FileExistsError("A retained receipt already occupies the registered invocation")
+    retry_hash = None
+    if plan is not None and attempt is not None and attempt.retry_of is not None and plan_digest:
+        try:
+            proof = retry_parent_evidence(workspace, plan, attempt, plan_digest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Retry parent evidence unavailable: {error}") from error
+        retry_hash = canonical_sha256(proof)
     if path_has_symlink_or_reparse(output_root):
         raise PathBoundaryError("Diagnostic output path contains a symlink or reparse point")
     output_input = workspace / "var" / "runs"
