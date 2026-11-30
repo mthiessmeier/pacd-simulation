@@ -45,6 +45,7 @@ from pacd_sim.reproducibility.manifest import (
     semantic_events_hash,
     semantic_summary_hash,
 )
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_existing_run_directory,
@@ -135,6 +136,7 @@ class VerificationResult:
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
     registry_provenance: RegistryProvenance | None = None
+    metric_dictionary: MetricDefinitionIdentity | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -147,11 +149,15 @@ class VerificationResult:
                 "limitations",
                 "episode_provenance",
                 "registry_provenance",
+                "metric_dictionary",
                 "policy_trace",
                 "sensor_coverage",
             }
         }
         value["run_dir"] = str(self.run_dir)
+        if self.valid and self.metric_dictionary is not None:
+            value["metric_dictionary"] = self.metric_dictionary.model_dump(mode="json")
+            value["metric_dictionary_sha256"] = canonical_sha256(self.metric_dictionary)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
         if self.limitations is not None:
             value["limitations"] = self.limitations.model_dump()
@@ -1017,6 +1023,13 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if "metric_dictionary" in manifest:
+            result = replace(
+                result,
+                metric_dictionary=MetricDefinitionIdentity.model_validate(
+                    manifest["metric_dictionary"]
+                ),
+            )
         if (
             include_sensor_coverage
             and isinstance(scenario, Mapping)

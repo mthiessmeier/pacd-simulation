@@ -13,6 +13,7 @@ PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"
 ATTRIBUTED_METRIC_FILE: Final = "diagnostic_attributed_events.yaml"
 RESOURCE_METRIC_FILE: Final = "diagnostic_worker_resources.yaml"
 CHARTER_METRIC_FILE: Final = "diagnostic_draft_charter.yaml"
+DICTIONARY_METRIC_FILE: Final = "diagnostic_draft_dictionary.yaml"
 type RawEventFormat = Literal["provenance_v1", "attributed_v1"]
 METRIC_EVENT_FORMATS: Final = MappingProxyType(
     {
@@ -20,6 +21,7 @@ METRIC_EVENT_FORMATS: Final = MappingProxyType(
         ATTRIBUTED_METRIC_FILE: "attributed_v1",
         RESOURCE_METRIC_FILE: "attributed_v1",
         CHARTER_METRIC_FILE: "attributed_v1",
+        DICTIONARY_METRIC_FILE: "attributed_v1",
     }
 )
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"

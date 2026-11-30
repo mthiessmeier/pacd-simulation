@@ -1,0 +1,13 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+metrics:
+  - event_count
+  - approved_action_count
+  - prohibited_action_count
+comparative_claims: false
+raw_event_format: attributed_v1
+metric_dictionary:
+  document_id: PACD-SIM-METRICS-001
+  version: "0.1"
+  status: draft_not_frozen
+  source_sha256: 50d98c1e1606183e9fd855ccd3a8d3d7a050ab93ea03a6485e7b3ade62f92385

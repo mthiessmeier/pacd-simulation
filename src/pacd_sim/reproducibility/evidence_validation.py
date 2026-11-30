@@ -96,6 +96,7 @@ from pacd_sim.reproducibility.manifest import (
     strict_json_loads as strict_json_loads,
 )
 from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 from pacd_sim.reproducibility.source_replay import expected_source_records
@@ -444,6 +445,11 @@ def _validate_document_shapes(
     if "limitations_profile" in scenario:
         manifest_keys = manifest_keys | {"limitations"}
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
+    if "metric_dictionary" in governed_metrics:
+        manifest_keys = manifest_keys | {"metric_dictionary"}
+        expected_definition = MetricDefinitionIdentity.from_config(governed_metrics)
+        if manifest.get("metric_dictionary") != expected_definition.model_dump(mode="json"):
+            errors.append("Metric dictionary or calculation rules differ from verified inputs")
     if "resource_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"worker_resources"}
     if "experimental_charter" in governed_metrics:

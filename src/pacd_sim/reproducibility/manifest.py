@@ -19,6 +19,7 @@ from pydantic.json_schema import SkipJsonSchema
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
     DiagnosticRecord,
@@ -103,6 +104,9 @@ class RunManifest(DiagnosticRecord):
     experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    metric_dictionary: MetricDefinitionIdentity | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     limitations: RunLimitations | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -156,6 +160,12 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "metric_dictionary" in self.model_fields_set:
+            if not isinstance(self.metric_dictionary, MetricDefinitionIdentity):
+                raise ValueError("Manifest metric dictionary must be a typed definition")
+            definition = MetricDefinitionIdentity.model_validate(self.metric_dictionary)
+            if definition.metric_input_sha256 != self.metric_definition_hash:
+                raise ValueError("Metric dictionary input differs from the governed metric input")
         if "experimental_charter" in self.model_fields_set:
             if not isinstance(self.experimental_charter, DraftExperimentalCharter):
                 raise ValueError("Manifest charter must be a typed reference when present")
@@ -531,6 +541,7 @@ def build_manifest(
     limitations: RunLimitations | None = None,
     worker_resources: WorkerResources | None = None,
     experimental_charter: DraftExperimentalCharter | None = None,
+    metric_dictionary: MetricDefinitionIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -547,6 +558,7 @@ def build_manifest(
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
             **({"limitations": limitations} if limitations is not None else {}),
             **({"worker_resources": worker_resources} if worker_resources is not None else {}),
+            **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
             **(
                 {"experimental_charter": experimental_charter}
                 if experimental_charter is not None

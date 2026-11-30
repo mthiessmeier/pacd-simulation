@@ -76,6 +76,7 @@ class Outcome:
     retry_parent: dict[str, object] | None = None
     attempt_safety: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
+    metric_dictionary_sha256: str | None = None
 
 
 def _final_outcome(
@@ -141,6 +142,11 @@ def _final_outcome(
                     worker_resources=summary.worker_resources,
                 ),
                 observed=summary.comparison_inputs,
+                metric_dictionary_sha256=(
+                    canonical_sha256(verified.metric_dictionary)
+                    if verified.metric_dictionary is not None
+                    else None
+                ),
                 coordination_evidence=summary.coordination_evidence,
                 attempt_safety=summary.attempt_safety,
                 negative_controls=summary.negative_controls,
@@ -432,6 +438,7 @@ def registered_metrics(
         else {}
     )
     control_slots: list[dict[str, object]] = []
+    definitions: set[str | None] = set()
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
@@ -469,6 +476,7 @@ def registered_metrics(
         metric = outcome.metrics
         if metric is not None:
             counts.update(metric["counts"])
+            definitions.add(outcome.metric_dictionary_sha256)
         binding: dict[str, object] = {}
         if isinstance(attempt, PlannedAttempt):
             binding = {
@@ -496,6 +504,8 @@ def registered_metrics(
                 exclusion_stage=_exclusion_stage(outcome),
                 retry_parent_evidence=outcome.retry_parent,
             )
+        if metric is not None and outcome.metric_dictionary_sha256 is not None:
+            binding["metric_dictionary_sha256"] = outcome.metric_dictionary_sha256
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety
@@ -533,23 +543,55 @@ def registered_metrics(
         ),
     }
     pair_rows: list[dict[str, object]] = []
+    identified = sorted(identity for identity in definitions if identity is not None)
+    mixed = len(definitions) > 1
+    if identified:
+        report["metric_definition_aggregation"] = {
+            "status": "withheld_incompatible_definitions" if mixed else "matched",
+            "verified_definition_sha256": identified,
+            "includes_unversioned_completion": None in definitions,
+        }
+    if mixed:
+        report["observed_counts"] = None
+        report["observed_escalation_fraction"] = None
     if paired and isinstance(register, ComparisonPlan):
         report["format"] = "pacd-development-comparison-metrics-v2"
-        coordination = paired_coordination_report(
-            register.coordination_pairs(), pair_outcomes, include_resources=include_paired_resources
-        )
-        report["paired_coordination"] = coordination
-        pair_rows = cast(list[dict[str, object]], coordination["pairs"])
+        report["paired_coordination"] = None
+        if not mixed:
+            coordination = paired_coordination_report(
+                register.coordination_pairs(),
+                pair_outcomes,
+                include_resources=include_paired_resources,
+            )
+            report["paired_coordination"] = coordination
+            pair_rows = cast(list[dict[str, object]], coordination["pairs"])
     if include_fairness_modes and isinstance(register, ComparisonPlan):
-        report["fairness_modes"] = fairness_modes(pair_rows, register.attempts, rows, digest)
+        report["fairness_modes"] = (
+            None if mixed else fairness_modes(pair_rows, register.attempts, rows, digest)
+        )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
+    # Failed or absent slots have no verified calculation identity. Retain their individual
+    # observations, but do not pool them with identified measurements in an all-slot endpoint.
+    all_slots_compatible = not mixed and (not identified or completed == len(rows))
+    if (
+        identified
+        and completed != len(rows)
+        and (include_negative_controls or include_attempt_safety)
+    ):
+        report["all_slot_metric_exclusion"] = "unverified_definition_for_noncompletion"
     if include_negative_controls:
-        report["negative_controls"] = control_denominators(control_slots)
+        report["negative_controls"] = (
+            control_denominators(control_slots) if all_slots_compatible else None
+        )
     if include_attempt_safety:
-        report["attempt_safety"] = safety_denominators(
-            rows,
-            include_prefix=isinstance(register, ComparisonPlan)
-            and register.failure_audit is not None,
+        report["attempt_safety"] = (
+            safety_denominators(
+                rows,
+                include_prefix=isinstance(register, ComparisonPlan)
+                and register.failure_audit is not None,
+            )
+            if all_slots_compatible
+            else None
         )
     return {**report, "report_sha256": canonical_sha256(report)}

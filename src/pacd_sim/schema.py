@@ -60,6 +60,16 @@ class DraftExperimentalCharter(StrictFrozenModel):
     source_sha256: Literal["cadf451d12594359d5aee816cb788a83f21c4a59dbcb15f408dfe5ed0a8b08dc"]
 
 
+class DraftMetricDictionary(StrictFrozenModel):
+    """Published identity of the development handoff's draft dictionary."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    document_id: Literal["PACD-SIM-METRICS-001"]
+    version: Literal["0.1"]
+    status: Literal["draft_not_frozen"]
+    source_sha256: Literal["50d98c1e1606183e9fd855ccd3a8d3d7a050ab93ea03a6485e7b3ade62f92385"]
+
+
 class DiagnosticRecord(StrictFrozenModel):
     """Provenance shared by the existing v1 diagnostic wire records."""
 

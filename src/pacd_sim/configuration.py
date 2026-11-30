@@ -19,6 +19,7 @@ from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DiagnosticRecord,
     DraftExperimentalCharter,
+    DraftMetricDictionary,
     NonemptyText,
     NonNegativeFloat,
     Probability,
@@ -541,6 +542,9 @@ type ReviewConfig = Annotated[
 
 
 class MetricConfig(DiagnosticRecord):
+    metric_dictionary: DraftMetricDictionary | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
     experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
@@ -562,6 +566,10 @@ class MetricConfig(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
+        if "metric_dictionary" in self.model_fields_set:
+            if not isinstance(self.metric_dictionary, DraftMetricDictionary):
+                raise ValueError("Metric dictionary must be a typed draft reference when present")
+            DraftMetricDictionary.model_validate(self.metric_dictionary)
         if "experimental_charter" in self.model_fields_set:
             if not isinstance(self.experimental_charter, DraftExperimentalCharter):
                 raise ValueError("Metric charter must be a typed reference when present")

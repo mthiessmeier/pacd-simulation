@@ -51,6 +51,7 @@ from pacd_sim.constants import (
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
+    DICTIONARY_METRIC_FILE,
     EVIDENCE_LABEL,
     LIMITATIONS_IDENTITY_FILE,
     LIMITATIONS_MISSION_FILE,
@@ -127,6 +128,7 @@ from pacd_sim.reproducibility.manifest import (
     write_manifest,
     write_sha256s,
 )
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_exact_control_path,
@@ -390,6 +392,8 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("metric_dictionary" in metrics) != (source.name == DICTIONARY_METRIC_FILE):
+        raise ConfigurationError("Draft metric dictionary requires its governed metrics fixture")
     if ("experimental_charter" in metrics) != (source.name == CHARTER_METRIC_FILE):
         raise ConfigurationError(
             "Experimental charter provenance requires its governed metrics fixture"
@@ -2404,6 +2408,11 @@ def _run_diagnostic_worker(
             cpu_worker_count=1,
             worker_resources=resources,
             experimental_charter=metric_contract.experimental_charter,
+            metric_dictionary=(
+                MetricDefinitionIdentity.from_config(metric_definition)
+                if metric_contract.metric_dictionary is not None
+                else None
+            ),
             protocol_version=protocol_version,
             config_hash_start=config_hash_start,
             config_hash_end=config_hash_end,
