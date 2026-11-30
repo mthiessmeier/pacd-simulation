@@ -1,5 +1,11 @@
 # Autonomous implementation handoff
 
+## Current continuation after the November 30 dictionary campaign
+
+Start with the local workspace packet `review/dictionary-campaign-20261130/DELIVERY.md`. It gives the exact candidate and base, final gate and review dispositions, closure recommendations, restore bundle and outstanding work. The earlier checkpoints below are historical. The only authorized integration was PR #44. Only R-EC-025, R-TM-042 and R-MD-099 changed formal status, in `067893127b4e15793d05f7e64c7a03aa7d369085`. Reconciliation gives 307 of 339 outstanding. Keep the original charter in draft and all results `NON_REPORTABLE_DIAGNOSTIC`.
+
+Resume from the packet's **Continuation** section. Verify the named SHA and restored tree, inspect open review obligations and check the current base and PR #43 before any integration. The next dependency-ready scientific software work is R-MD-086, a bounded episode-summary measurement of mission availability, loss and recovery. Start from the existing verified mission time series. Check an actual observed return, a right-censored outage, an outage already open at reset and an unmodeled case against raw evidence. Maintain separate criteria for R-MD-093 process sampling, the eight original comparison conditions and any empirical interpretation. Further implementation or integration needs the owner's next authorization.
+
 ## November 30 metric dictionary and integration controls campaign
 
 Checkpoint through `7b77f57fb1da754bf70c8adbd5de20f4affb715f`. The execution evidence now covers direct and reviewed actions, non-dispatch, both physical summary peers and the independently replayed prefix before a worker error. The two review roles challenged contradictory records and original producer compatibility. R-MD-090 and R-MD-093 now expose a benign case's observed mission interruption and a separate operational burden projection with original CPU and memory observations where available. See the raw provenance and approval-burden work orders. Next inspect terminal authority under R-MD-084, especially a failed attempt with completed-looking raw and derived peers. Record the exact cumulative gates and role verdicts in the private campaign packet.
