@@ -1,5 +1,9 @@
 # Autonomous implementation handoff
 
+## November 30 metric dictionary and integration controls campaign
+
+The owner approved PR #44 only. Main merged `e8894df06545fc0f4e422fb9dfc27a1f8265fbbf` as `ed1bea6aa020d4157c2570e3ab2357b0dd4f3166` with identical tree `b28f24d2742f04911bd4845f34475c32f32a8267`. The three approved ledger dispositions are recorded separately from that tree. This new local campaign runs from 07:37:47 through 11:37:47 Eastern on branch `codex/dictionary-campaign-20261130`. Begin with R-MD-103, then take successive feasible roadmap batches. Prepare integration controls locally. The owner reserves live settings, credentials, scientific approvals, and the next merge. PR #43 remains separate. The private run packet is `review/dictionary-campaign-20261130`. Reserve at least the measured thirty-minute full regression plus independent review and saving before the deadline.
+
 ## November 30 local development campaign
 
 Both consolidated reviewers challenged worker-resource revalidation on `0738d14a`. The compatibility probe reproduced a mutable dictionary surviving in a validated manifest. The correction rejects untyped resource records and decision collections while preserving the verified wire format. At the campaign boundary, the local delivery packet records the exact correction SHA, full regression, prospective pair evidence and both reviewer dispositions. If interrupted, resume from its checkpoint.
