@@ -22,4 +22,6 @@ A governed two-subject fixture admits requests at ticks 2 and 5 under static rev
 
 ## Residual scope
 
+The operational burden view adds the episode context requested by R-MD-093. Use `pacd-sim metrics RUN --operational-burden` or the existing plan and register readers. It cites the submitted candidates, separately identifies synthetic probes, and counts specialist offers when that condition records ballots. Simulated request ticks include elapsed waits through the retained horizon. The worker's CPU samples use process nanoseconds, and the peak resident memory uses bytes. The original manifest record supplies the samples, measurement windows and peak method. A shared process or absent measurement retains its own unavailable status. Per-episode observations require verified completion.
+
 An observed request-tick measures elapsed queue time. Staff effort, calibrated cost and human-subject burden require other evidence. The source’s preferred direction assumes equivalent safety and outcomes. Simulated override and modification, GOV-003, fair cross-condition interpretation, failed-episode safety, calibration and the separate H6 study retain their original acceptance criteria. Classification `NON_REPORTABLE_DIAGNOSTIC`. [Source ledger](../../status/REMAINING_SCOPE_RECONCILIATION.csv) · [Remaining implementation plan](../REMAINING_IMPLEMENTATION_PLAN.md)

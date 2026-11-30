@@ -37,6 +37,16 @@ Verification reconstructs the identity before releasing metrics. Use the origina
 
 For a planned dictionary run, copy `metric_dictionary_sha256` from the governed configuration preflight into the slot's expected inputs before hashing the plan. Launch rejects missing or different pins before allocating ownership. When a plan enrolls a dictionary and any slot lacks a verified completion, inspect per-slot safety and control observations. The reporter withholds both all-slot totals even if every invocation failed or every slot is absent. Historical plans without a dictionary retain their previous encoding.
 
+## Execution and recovery observations
+
+The execution outcome profile is available as `configs/metrics/diagnostic_execution_outcomes.yaml`. A completed episode has versioned CSV and Parquet counts for each simulated execution, observed verification, missing verification, attempted recovery and recorded result. The parent replays the controlled configuration and native input before issuing a completion receipt. The existing episode formats retain their wire contracts.
+
+`pacd-sim metrics RUN --execution-outcomes` shows the contributing observations. A pinned comparison plan also exposes failed and interrupted slots. A worker stopping after a verified dispatch can leave verification or rollback unobserved. When the parent captures a terminal rollback exception at the expected recovery call, a separate worker-error record carries its raw row, request and execution identity. Only the preceding rows supply independently replayed measurements. Whole-episode measures and the restoration effect remain unknown. A loose register cannot authorize this view.
+
+## Benign control responses
+
+`pacd-sim metrics RUN --control-responses` joins a declared benign reading to the condition decision that actually submitted a candidate, then to the observed policy stages and modeled mission transitions. It preserves the classification and the response outcome for the same event. A modeled interruption remains visible if a later recovery succeeds. A missing decision, an open referral or absent effect measurements leaves an unresolved response. A pinned plan exposes this projection for verified completions. The original classification counts remain available with `--negative-controls`.
+
 ## Embedded registry identities
 
 `pacd-sim verify RUN --show-registry-provenance` binds the original manifest, producer commit, aggregate configuration, scenario and ordered event script to four canonical SHA-256 digests. The topology projection contains the configured identities, sessions, services, assets, credentials, dependency edges and availability model. The mission projection contains the mission declarations and the optional critical-mission roster. The scripted adversary projection contains the original ordered events labelled `simulated_adversary`. All other scenario fields and the remaining events form the settings projection, including evaluator schedules. Omitted keys and explicit empty arrays keep their original wire meaning. The complete ordered-script digest also captures interleaving between the two event groups. The result describes the embedded diagnostic definitions for that verified run.
