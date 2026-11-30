@@ -60,6 +60,7 @@ from pacd_sim.reproducibility.receipts import (
     verify_execution_receipt,
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
+from pacd_sim.reproducibility.unit_validation import read_unit_validation
 from pacd_sim.schema import RunModeBinding, RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
@@ -140,6 +141,7 @@ class VerificationResult:
     metric_dictionary: MetricDefinitionIdentity | None = None
     seed_identity: RunSeedIdentity | None = None
     mode_binding: RunModeBinding | None = None
+    unit_validation: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -155,6 +157,7 @@ class VerificationResult:
                 "metric_dictionary",
                 "seed_identity",
                 "mode_binding",
+                "unit_validation",
                 "policy_trace",
                 "sensor_coverage",
             }
@@ -165,6 +168,8 @@ class VerificationResult:
             value["metric_dictionary_sha256"] = canonical_sha256(self.metric_dictionary)
         if self.valid and self.seed_identity is not None:
             value["seed_identity"] = self.seed_identity.model_dump()
+        if self.valid and self.unit_validation is not None:
+            value["unit_validation"] = self.unit_validation
         if self.valid and self.mode_binding is not None:
             value["mode_binding"] = self.mode_binding.model_dump()
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -440,6 +445,7 @@ def _verify_run_impl(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
@@ -1034,6 +1040,14 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if unit_validation is not None:
+            try:
+                assessment = read_unit_validation(workspace, *unit_validation, manifest)
+            except (OSError, ValueError) as error:
+                return replace(
+                    result, valid=False, errors=(f"Unit validation link rejected: {error}",)
+                ), None
+            result = replace(result, unit_validation=assessment)
         if "mode_binding" in manifest:
             result = replace(
                 result, mode_binding=RunModeBinding.model_validate(manifest["mode_binding"])
@@ -1286,6 +1300,7 @@ def verify_run_with_summary(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
@@ -1320,6 +1335,7 @@ def verify_run_with_summary(
             run_dir,
             workspace_root=workspace_root,
             repo_root=repo_root,
+            unit_validation=unit_validation,
             include_event_sequence=include_event_sequence,
             include_episode_provenance=include_episode_provenance,
             include_registry_provenance=include_registry_provenance,
@@ -1369,6 +1385,7 @@ def verify_run(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
@@ -1380,6 +1397,7 @@ def verify_run(
         run_dir,
         workspace_root=workspace_root,
         repo_root=repo_root,
+        unit_validation=unit_validation,
         include_event_sequence=include_event_sequence,
         include_episode_provenance=include_episode_provenance,
         include_registry_provenance=include_registry_provenance,

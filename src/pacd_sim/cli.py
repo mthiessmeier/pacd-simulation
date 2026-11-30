@@ -137,6 +137,12 @@ def _parser() -> argparse.ArgumentParser:
 
     verify = subparsers.add_parser("verify", help="verify one retained diagnostic run")
     verify.add_argument("run_dir", type=Path)
+    verify.add_argument(
+        "--unit-validation",
+        nargs=2,
+        metavar=("RECORD_ID", "SHA256"),
+        help="link an independently retained unit-suite record from the same clean revision",
+    )
     verify.add_argument("--workspace-root", type=Path)
     verify.add_argument(
         "--show-sensor-coverage",
@@ -322,6 +328,7 @@ def _verify_command(arguments: argparse.Namespace) -> int:
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
     result = verify_run(
         arguments.run_dir,
+        unit_validation=tuple(arguments.unit_validation) if arguments.unit_validation else None,
         workspace_root=workspace,
         repo_root=repository,
         include_event_sequence=arguments.show_event_sequence,
