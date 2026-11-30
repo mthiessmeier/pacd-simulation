@@ -10,3 +10,9 @@ The evaluator selects a versioned raw format through the existing governed metri
 4. Retain focused and complete validation at the final local commit and commission separate fresh behavior and compatibility reviews. Reconcile the rows with evidence, limitations and owner disposition. R-MD-078 emitter attribution remains a follow-on requirement.
 
 Budget is four elapsed hours from November 29 at 23:52 Eastern, through November 30 at 03:52. Deliver earlier when all gates pass. Follow the existing standing rules and [resume point](../../status/SESSION_HANDOFF.md). No push, protected merge or reportable execution.
+
+## Reproduction
+
+From a clean controlled checkout with the frozen environment, run `uv run --frozen pacd-sim diagnostic --metrics configs/metrics/diagnostic_event_provenance.yaml`. Pass the returned run directory to `pacd-sim verify` and `pacd-sim metrics`. For planned attempts, obtain the configuration digest with `validate_diagnostic_configuration_files(repo, scenario_file=..., defender_file=..., metric_file="diagnostic_event_provenance.yaml")`, pin it in the existing plan and supply the same metrics file to the diagnostic. Omitting the option selects the historical wire. The governing diagnostic version remains 1.0. The extended Parquet schema and every extended JSONL row declare their raw event format.
+
+An independent replay can hash the exact bytes of `canonical_config.json`, compare the digest with both event hash fields, compare both raw peers row by row, and check every timestamp against the manifest interval. An in-window timestamp edit survives semantic projection but invalidates the original receipt when the artifacts are rehashed. The candidate reader verifies archived evidence against the corresponding clean original producer checkout. The selected version applies to fresh opted-in runs; source-module attribution remains a separate requirement.

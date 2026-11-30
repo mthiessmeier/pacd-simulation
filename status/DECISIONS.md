@@ -1,5 +1,7 @@
 # PACD Environment Bootstrap — Decision Log
 
+November 29 raw-event decision. The owner delegated selection of the next diagnostic batch. The evaluator selects `provenance_v1` through a checkout-owned metrics file, which binds the format to the existing aggregate configuration digest before launch. Each event records local UTC wall time at emission. Receipts bind the physical bytes. Replay uses sequence and simulated tick for ordering. The work order documents the compatibility contract and limits of clock evidence. [Raw-event work order](../docs/work_orders/RAW_EVENT_PROVENANCE.md)
+
 November 29 phase decision. The owner approved delivery by coherent local phase, including both independent reviews and in-scope remediation. R-MD-109 is the first authorized pilot. The routine handoff moves to the reviewed phase boundary. [Standing policy](../AGENTS.md) and [work order](../docs/work_orders/RUN_LIMITATIONS_PHASE.md).
 
 | ID | Timestamp | Decision | Authority | Alternatives considered | Evidence impact | Status |

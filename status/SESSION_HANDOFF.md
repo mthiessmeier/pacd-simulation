@@ -2,9 +2,11 @@
 
 ## Active raw-event provenance batch
 
+Wire commit `117ee66` and integrated implementation `d511e07e8ce37d1a54107da46bd7bcdeab63bcca` cover R-MD-076 and R-MD-079 in the evaluator-selected raw format. The focused wire, CLI, negative replay, registered-plan and pilot regressions passed 50 tests. Both rows remain formally partial pending owner disposition. On resume, resolve `codex/event-provenance` locally, check its worktree and read `review/event-provenance-20261129/checkpoint.md` under the workspace. That packet records the timestamped gate outcomes, exact candidate and separate final reviews in `DELIVERY.md` at successful completion. Before delivery the outstanding steps are the complete frozen gates, public runs, archived replay and both independent exact-head dispositions. After delivery the next action belongs to the owner. Preserve unmerged branches and retained receipts.
+
 The owner accepted the R-MD-109 two-fixture result at `27de5456e15772d705505bee366fcc626ae0d3f5`. B-01 (mixed categories) and B-02 (typed parent copy) were resolved. Behavior and compatibility both passed on that SHA. Report digests respectively `5220bc48cad74258ee2ad0e65b11832987201a3f201cffc691b2b40df6f69e78` and `4a82c520ec2d2ee493e2173636469e5c12e56cebb5afc3de9c2cf9deb901e8ad`. Original-program R-MD-109 stays partial with legacy and other fixture coverage outstanding.
 
-The same owner instruction authorizes selecting and completing this local batch. Branch `codex/event-provenance` starts from the accepted pilot SHA above. Merged main was `9ca4a794fb32479eaa6350f2605c8fac1a534ae9`; PR #43 was open at `41b9fffb96bfb95128ec853b6cd473d334884f0c`. See the [work order](../docs/work_orders/RAW_EVENT_PROVENANCE.md). Next implement the raw wire contract, integrate the governed reader/writer, then validate and obtain both exact-head reviews. Resume from this handoff, Git and the private packet `review/event-provenance-20261129`. Stop by 03:52 Eastern November 30 or earlier at verified local delivery.
+The owner delegated batch selection and completion. Branch `codex/event-provenance` starts at the accepted pilot SHA. At selection, merged main was `9ca4a794fb32479eaa6350f2605c8fac1a534ae9` and PR #43 was open at `41b9fffb96bfb95128ec853b6cd473d334884f0c`. The four-hour window ends at 03:52 Eastern November 30. [Work order and reproduction procedure](../docs/work_orders/RAW_EVENT_PROVENANCE.md)
 
 ## Historical pilot authorization and evidence
 
