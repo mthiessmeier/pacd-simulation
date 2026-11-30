@@ -40,6 +40,8 @@ from pacd_sim.constants import (
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
+    LIMITATIONS_IDENTITY_FILE,
+    LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
     SCHEMA_VERSION,
@@ -94,6 +96,7 @@ from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import (
+    RunLimitations,
     build_manifest,
     collect_artifact_hashes,
     semantic_events_hash,
@@ -378,6 +381,29 @@ def _validate_sensing_sources(
     baseline: Mapping[str, object],
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
+    limitation_files = (LIMITATIONS_IDENTITY_FILE, LIMITATIONS_MISSION_FILE)
+    if (
+        "limitations_profile" in scenario
+        or scenario_file.name in limitation_files
+        or scenario.get("name") in tuple(Path(name).stem for name in limitation_files)
+    ):
+        guarded = scenario_file.name == LIMITATIONS_MISSION_FILE
+        configs = repository / "configs"
+        if (
+            scenario_file.name not in limitation_files
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or scenario.get("limitations_profile") != "diagnostic_v1"
+            or ("guarded_review" in scenario) != guarded
+            or ("availability_model" in scenario) != guarded
+            or "sensing_operator" in scenario
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name")
+            != ("static_signal_review_v1" if guarded else "null_diagnostic_baseline")
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError("Run limitations require the governed fixture and condition")
     if baseline_file.name in MATCHED_REVIEW_FILES or baseline.get("name") in MATCHED_REVIEW_NAMES:
         configs = repository / "configs"
         if (
@@ -2094,6 +2120,11 @@ def _run_diagnostic_worker(
             code_commit=_producer.commit,
             dirty_state=_producer.dirty,
             producer_commit=_producer.commit if _producer.sensing else None,
+            limitations=(
+                RunLimitations.for_run(run_id, config_hash_start, guarded=guarded is not None)
+                if scenario_settings.limitations_profile is not None
+                else None
+            ),
             python_version=platform.python_version(),
             lockfile_hash=lock_hash,
             os_class=platform.system(),

@@ -32,6 +32,7 @@ from pacd_sim.reproducibility.evidence_validation import (
     validate_retained_evidence,
 )
 from pacd_sim.reproducibility.manifest import (
+    RunLimitations,
     semantic_events_hash,
     semantic_summary_hash,
 )
@@ -118,16 +119,19 @@ class VerificationResult:
     receipt_path: Path | None = None
     evidence_label: str = EVIDENCE_LABEL
     event_sequence: tuple[EventConfig, ...] | None = None
+    limitations: RunLimitations | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
         value = {
             field.name: getattr(self, field.name)
             for field in fields(self)
-            if field.name != "event_sequence"
+            if field.name not in {"event_sequence", "limitations"}
         }
         value["run_dir"] = str(self.run_dir)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
+        if self.limitations is not None:
+            value["limitations"] = self.limitations.model_dump()
         if self.event_sequence is not None:
             events = [
                 event.model_dump(mode="json", include={"id", "tick", "kind", "identity_id"})
@@ -969,6 +973,10 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if "limitations" in manifest:
+            result = replace(
+                result, limitations=RunLimitations.model_validate(manifest["limitations"])
+            )
         if include_event_sequence:
             # The verifier has matched every full-coverage observation to the checked-out
             # scenario and authenticated the retained documents and rows in this pass.

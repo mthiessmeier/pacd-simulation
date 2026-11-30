@@ -458,6 +458,7 @@ def build_manifest(
     artifact_hashes: Mapping[str, str],
     test_status: str = "NOT_RUN",
     producer_commit: str | None = None,
+    limitations: RunLimitations | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -472,6 +473,7 @@ def build_manifest(
             "reportable": False,
             "code_commit": code_commit,
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
+            **({"limitations": limitations} if limitations is not None else {}),
             "dirty_state": dirty_state,
             "python_version": python_version,
             "lockfile_hash": lockfile_hash,

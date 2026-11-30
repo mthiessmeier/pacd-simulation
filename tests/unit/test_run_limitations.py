@@ -16,7 +16,8 @@ def test_legacy_configuration_and_manifest_keep_exact_wire(diagnostic_runs: Diag
     scenario = load_yaml_config(CONFIG_ROOT / "scenarios/diagnostic_identity_smoke.yaml")
     typed = ScenarioConfig.model_validate(scenario)
     assert canonical_json_bytes(typed) == canonical_json_bytes(scenario)
-    for invalid in (None, "future_profile", {}, []):
+    invalid_profiles: tuple[object, ...] = (None, "future_profile", {}, [])
+    for invalid in invalid_profiles:
         with pytest.raises(ValidationError):
             ScenarioConfig.model_validate(scenario | {"limitations_profile": invalid})
     raw = diagnostic_runs.same_seed_a.manifest_path.read_bytes()

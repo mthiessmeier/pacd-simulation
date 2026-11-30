@@ -79,6 +79,7 @@ from pacd_sim.reproducibility.guarded_review import (
     guarded_state_point,
 )
 from pacd_sim.reproducibility.manifest import (
+    RunLimitations,
     sha256_file,
     validate_retained_json_text_depth,
     validate_retained_value_depth,
@@ -443,11 +444,14 @@ def _validate_document_shapes(
     seed_registry = documents["seed_registry.json"]
     status = documents["status.json"]
     manifest = documents["manifest.json"]
-    sensing = "sensing_operator" in cast(dict[str, object], expected_config["scenario"])
+    scenario = cast(dict[str, object], expected_config["scenario"])
+    sensing = "sensing_operator" in scenario
     _exact_keys(canonical_config, _CANONICAL_CONFIG_KEYS, "canonical_config.json", errors)
     _exact_keys(seed_registry, _SEED_REGISTRY_KEYS, "seed_registry.json", errors)
     _exact_keys(status, _STATUS_KEYS, "status.json", errors)
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
+    if "limitations_profile" in scenario:
+        manifest_keys = manifest_keys | {"limitations"}
     _exact_keys(manifest, manifest_keys, "manifest.json", errors)
 
     if canonical_config != expected_config:
@@ -487,7 +491,6 @@ def _validate_document_shapes(
         if any(not _is_sha256(value) for value in artifact_hashes.values()):
             errors.append("Manifest artifact_hashes contains an invalid digest")
 
-    scenario = cast(dict[str, object], expected_config["scenario"])
     policy = cast(dict[str, object], expected_config["safety_policy"])
     baseline = cast(dict[str, object], expected_config["baseline_definition"])
     metrics = cast(dict[str, object], expected_config["metric_definition"])
@@ -519,6 +522,10 @@ def _validate_document_shapes(
         "cpu_worker_count": 1,
         "test_status": "NOT_RUN",
     }
+    if "limitations_profile" in scenario:
+        expected_manifest_values["limitations"] = RunLimitations.for_run(
+            root.name, config_hash, guarded="guarded_review" in scenario
+        ).model_dump()
     for key, expected in expected_manifest_values.items():
         if manifest.get(key) != expected:
             errors.append(f"Manifest provenance or identity mismatch: {key}")

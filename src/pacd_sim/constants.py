@@ -73,6 +73,8 @@ SERVICE_TOPOLOGY_FILES: Final = (
     "diagnostic_service_topology_cloud_down.yaml",
 )
 COLLATERAL_DENIED_FILE: Final = "diagnostic_collateral_review_denied.yaml"
+LIMITATIONS_IDENTITY_FILE: Final = "diagnostic_limitations_identity.yaml"
+LIMITATIONS_MISSION_FILE: Final = "diagnostic_limitations_mission.yaml"
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,
@@ -94,6 +96,8 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     COLLATERAL_DENIED_FILE,
     PROFILE_BELIEFS_FILE,
     PROFILE_DECAY_FILE,
+    LIMITATIONS_IDENTITY_FILE,
+    LIMITATIONS_MISSION_FILE,
 )
 
 
@@ -104,6 +108,10 @@ def policy_file_for_scenario(scenario_file: str) -> str:
 
 
 def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
+    if scenario_file == LIMITATIONS_IDENTITY_FILE:
+        return defender_file == DEFAULT_BASELINE_FILE
+    if scenario_file == LIMITATIONS_MISSION_FILE:
+        return defender_file == "static_review.yaml"
     if (
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
