@@ -153,7 +153,14 @@ def test_native_episode_accounting(
     )
     assert (replay / pq_path.name).read_bytes() == pq_path.read_bytes()
     if scenario == SERVICE_INTERRUPTION_FILE:
-        for change in ({"disposition": "PROHIBIT"}, {"action_digest": "e" * 64}):
+        for change in (
+            {"disposition": "PROHIBIT"},
+            {"action_digest": "e" * 64},
+            {"tick": 0},
+            {"id": "different-ruling"},
+            {"state_digest": "f" * 64},
+            {"adapter_disposition": "FAILED"},
+        ):
             rows = raw.to_pylist()
             event = next(
                 r
@@ -161,9 +168,12 @@ def test_native_episode_accounting(
                 if r["event_type"] == "guarded_review" and r["outcome"] == "executed"
             )
             changed = json.loads(event["payload_json"])
-            changed["policy_decision"].update(change)
+            if "adapter_disposition" in change:
+                changed["disposition"] = change["adapter_disposition"]
+            else:
+                changed["policy_decision"].update(change)
             event["payload_json"] = json.dumps(changed, sort_keys=True, separators=(",", ":"))
-            with pytest.raises(ValueError, match="(admitted|approval)"):
+            with pytest.raises(ValueError):
                 summary_from_raw_table(pa.Table.from_pylist(rows, schema=raw.schema))
     if scenario == "diagnostic_review_override_veto.yaml":
         other = Path(command(*opts)["run_dir"])

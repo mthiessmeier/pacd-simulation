@@ -267,6 +267,10 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 admitted = admissions[request]
                 if (
                     actual.get("action_id") != action_id
+                    or actual.get("id") != f"policy-decision-{action_id}"
+                    or type(actual.get("tick")) is not int
+                    or actual.get("tick") != tick
+                    or actual.get("source") != "synthetic"
                     or actual.get("action_digest") != admitted.action_digest
                     or actual.get("action_type") != admitted.action_type
                     or actual.get("target_id") != admitted.target_id
@@ -280,6 +284,16 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                 if outcome == "executed" and not (approved and timely):
                     raise ValueError(
                         "Executed dispatch requires timely approval for the admitted action"
+                    )
+                if outcome == "executed" and (
+                    actual.get("state_digest") != payload.get("state_before_digest")
+                    or payload.get("disposition") != "EXECUTED"
+                    or payload.get("adapter") != "simulated_only"
+                    or payload.get("network_enabled") is not False
+                    or payload.get("execution_id") != f"execution-{action_id}"
+                ):
+                    raise ValueError(
+                        "Execution record contradicts its reviewed dispatch authorization"
                     )
                 if outcome == "unauthorized":
                     refusal = DispatchChecks(
