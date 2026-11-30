@@ -103,6 +103,7 @@ def test_late_failed_prohibition_retains_identity_and_separate_denominators(
             for r in prohibited
         ]
         assert prohibited and observation["evidence"]["raw_row_count"] == len(rows)
+        assert "writer_checksum_index_sha256" not in observation["evidence"]
     assert (
         report["attempts"][0]["attempt_safety"]["evidence"]["failure_manifest_sha256"]
         == hashlib.sha256((failed / "manifest.json").read_bytes()).hexdigest()

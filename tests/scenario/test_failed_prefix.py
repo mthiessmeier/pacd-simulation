@@ -181,11 +181,18 @@ def test_timestamped_raw_prefix_is_bounded_by_its_parent_capture(
 
 
 @pytest.mark.scenario
+@pytest.mark.parametrize(
+    "conflict",
+    ["physical_digest", "capture_before_completion", "capture_after_rows", "unavailable"],
+)
 def test_declared_prefix_also_authenticates_a_late_failed_manifest(
-    isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    conflict: str,
 ) -> None:
     ws = isolated_workspace
-    plan, args = _prefix_plan(ws)
+    plan, args = _prefix_plan(ws, PROVENANCE_METRIC_FILE)
 
     def interrupt(
         run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
@@ -195,16 +202,48 @@ def test_declared_prefix_also_authenticates_a_late_failed_manifest(
 
     with monkeypatch.context() as context:
         context.setattr(harness, "write_manifest", interrupt)
-        command("diagnostic", *args, "--invocation-id", plan.attempts[0].invocation_id, code=1)
+        command(
+            "diagnostic",
+            *args,
+            "--metrics",
+            str(ws.config_root / "metrics" / PROVENANCE_METRIC_FILE),
+            "--invocation-id",
+            plan.attempts[0].invocation_id,
+            code=1,
+        )
     report = command("metrics", *args, "--attempt-safety")
     parent = report["attempts"][0]
     assert parent["status"] == "FAILED" and parent["metrics"] is None
     assert parent["attempt_safety"]["counts"]["policy_prohibitions"] == 1
     assert parent["attempt_safety"]["observation"] == "reconstructed_raw_audit"
+    assert (
+        parent["attempt_safety"]["evidence"]["writer_checksum_index_sha256"]
+        == hashlib.sha256(
+            (ws.output_root / parent["run_id"] / "SHA256SUMS.txt").read_bytes()
+        ).hexdigest()
+    )
     assert report["attempt_safety"]["endpoints"]["policy_prohibitions"]["prefix_attempts"] == 0
     path = ws.output_root / parent["run_id"] / "status.json"
     status = json.loads(path.read_bytes())
-    status["raw_prefix"]["parquet_sha256"] = "a" * 64
+    record = status["raw_prefix"]
+    if conflict == "physical_digest":
+        record["parquet_sha256"] = "a" * 64
+    elif conflict == "capture_before_completion":
+        manifest = json.loads((path.parent / "manifest.json").read_bytes())
+        record["captured_at"] = manifest["started_at"]
+    elif conflict == "capture_after_rows":
+        last = json.loads((path.parent / "raw/events.jsonl").read_bytes().splitlines()[-1])
+        last_row = datetime.fromisoformat(last["created_at"])
+        end = datetime.fromisoformat(
+            json.loads((path.parent / "manifest.json").read_bytes())["ended_at"]
+        )
+        between = last_row + (end - last_row) / 2
+        assert last_row < between < end
+        record["captured_at"] = between.isoformat(timespec="microseconds")
+    else:
+        for field in ("config_sha256", "registry_sha256", "jsonl_sha256", "parquet_sha256"):
+            del record[field]
+        record.update(state="unavailable", reason="missing_input_or_raw_peer")
     path.write_bytes(canonical_json_bytes(status))
     changed = command("metrics", *args, "--attempt-safety")["attempts"][0]
     assert changed["attempt_safety"]["reason"] == "failed_manifest_prefix_conflict"

@@ -3,6 +3,7 @@
 import hashlib
 import io
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -84,8 +85,14 @@ def reconstruct_failed_audit(
     for name in ("canonical_config.json", "seed_registry.json"):
         if encoded_hashes[name] != files[name][1]:
             raise FailedAuditUnavailable("failed_input_digest_mismatch")
+    if isinstance(terminal.raw_prefix, UnavailablePrefix):
+        raise FailedAuditUnavailable("failed_manifest_prefix_conflict")
     if isinstance(terminal.raw_prefix, CapturedPrefix):
         extra = terminal.raw_prefix
+        if datetime.fromisoformat(extra.captured_at) < datetime.fromisoformat(
+            str(manifest["ended_at"])
+        ):
+            raise FailedAuditUnavailable("failed_manifest_prefix_conflict")
         if (
             extra.config_sha256,
             extra.registry_sha256,
@@ -126,7 +133,11 @@ def reconstruct_failed_audit(
             "run_id": run.run_id,
             "failure_status_sha256": terminal.status_sha256,
             "failure_manifest_sha256": terminal.manifest_sha256,
-            "writer_checksum_index_sha256": hashlib.sha256(index).hexdigest(),
+            **(
+                {"writer_checksum_index_sha256": hashlib.sha256(index).hexdigest()}
+                if terminal.raw_prefix is not None
+                else {}
+            ),
             "jsonl_sha256": encoded_hashes["raw/events.jsonl"],
             "parquet_sha256": encoded_hashes["raw/events.parquet"],
             "raw_semantic_sha256": manifest["raw_semantic_hash"],
