@@ -196,6 +196,13 @@ def assert_exact_control_path(
     if lexical_normalized != expected:
         raise PathBoundaryError(f"PACD control-store path is not lexically normalized: {expected}")
     resolved = lexical.resolve(strict=False)
+    if os.name == "nt" and resolved != lexical_normalized:
+        # A peer creating a missing parent can change WinError 3 to WinError 2
+        # within ntpath.realpath. Only the OS result can trigger this recheck.
+        name = str(lexical_normalized)
+        extended = "\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\") else "\\\\?\\" + name
+        if resolved == Path(extended) and not path_has_symlink_or_reparse(lexical):
+            resolved = lexical.resolve(strict=False)
     if resolved != lexical_normalized:
         raise PathBoundaryError(f"PACD {store_name} control-store path resolves indirectly")
     return lexical
