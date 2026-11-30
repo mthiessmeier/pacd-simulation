@@ -55,10 +55,41 @@ class ArtifactHashes(StrictFrozenModel):
     status: Sha256Digest = Field(alias="status.json")
 
 
+class RunLimitations(StrictFrozenModel):
+    """Versioned categorical limits bound to one completed diagnostic's provenance."""
+
+    profile: Literal["diagnostic_v1"]
+    run_id: StableId
+    config_hash: Sha256Digest
+    fixture: Literal["scripted_identity", "guarded_dependency"]
+    verification: Literal["local_cooperative_binding_only"]
+    model: Literal["synthetic_identity_state_only", "binary_dependency_availability_only"]
+    missingness: Literal["mission_availability_unobserved", "outside_guarded_horizon_unobserved"]
+
+    @classmethod
+    def for_run(cls, run_id: str, config_hash: str, *, guarded: bool) -> Self:
+        return cls(
+            profile="diagnostic_v1",
+            run_id=run_id,
+            config_hash=config_hash,
+            fixture="guarded_dependency" if guarded else "scripted_identity",
+            verification="local_cooperative_binding_only",
+            model="binary_dependency_availability_only"
+            if guarded
+            else "synthetic_identity_state_only",
+            missingness="outside_guarded_horizon_unobserved"
+            if guarded
+            else "mission_availability_unobserved",
+        )
+
+
 class RunManifest(DiagnosticRecord):
     """Typed v1 manifest. A failure can amend an already-built manifest."""
 
     run_id: StableId
+    limitations: RunLimitations | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     seed: Signed64Count
     started_at: str
     ended_at: str
@@ -106,6 +137,12 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "limitations" in self.model_fields_set and (
+            self.limitations is None
+            or self.limitations.run_id != self.run_id
+            or self.limitations.config_hash != self.config_hash_start
+        ):
+            raise ValueError("Manifest limitations must bind the same run and configuration")
         if self.producer_commit is not None and (
             self.producer_commit != self.code_commit or self.dirty_state
         ):

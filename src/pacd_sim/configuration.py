@@ -238,6 +238,9 @@ class PassiveProfileBeliefs(StrictFrozenModel):
 
 class ScenarioConfig(DiagnosticRecord):
     protocol_version: NonemptyText
+    limitations_profile: Literal["diagnostic_v1"] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     name: NonemptyText
     synthetic: Enabled
     default_seed: Signed64Count
@@ -318,6 +321,7 @@ class ScenarioConfig(DiagnosticRecord):
         return self
 
     @field_validator(
+        "limitations_profile",
         "assets",
         "credentials",
         "dependencies",
