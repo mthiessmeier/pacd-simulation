@@ -2515,17 +2515,7 @@ def _run_diagnostic_worker(
             baseline_definition_hash=baseline_definition_hash,
             metric_definition_hash=metric_definition_hash,
             raw_semantic_hash=raw_semantic_hash,
-            seed_identity=(
-                RunSeedIdentity.model_validate(
-                    dict(
-                        DevelopmentSeedStream.model_validate(seed_registry["stream"]).model_dump(),
-                        selected_seed=selected_seed,
-                        registry_sha256=seed_registry_hash,
-                    )
-                )
-                if "stream" in seed_registry
-                else None
-            ),
+            seed_identity=RunSeedIdentity.bind(seed_registry, selected_seed, seed_registry_hash),
             summary_semantic_hash=summary_semantic_hash,
             artifact_hashes=artifact_hashes,
         )

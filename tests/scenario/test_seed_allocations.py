@@ -109,13 +109,14 @@ def test_shared_numeric_seed_cannot_substitute_between_governed_allocations(
 
 
 @pytest.mark.negative
-@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("fault", ["prefix_digest", "late_digest", "late_class", "late_omission"])
 def test_failure_registry_contradiction_denies_retry(
     isolated_workspace: IsolatedWorkspace,
     command: Command,
     monkeypatch: pytest.MonkeyPatch,
-    late: bool,
+    fault: str,
 ) -> None:
+    late = fault != "prefix_digest"
     ws = isolated_workspace
     doc = example(ws)
     slots = doc["attempts"][:2]
@@ -157,7 +158,11 @@ def test_failure_registry_contradiction_denies_retry(
     target = run / ("manifest.json" if late else "status.json")
     original = target.read_bytes()
     data = json.loads(original)
-    if late:
+    if fault == "late_omission":
+        del data["seed_identity"]
+    elif fault == "late_class":
+        data["seed_identity"].update(other["stream"])
+    elif late:
         data["seed_registry_hash"] = canonical_sha256(other)
         data["seed_identity"].update(other["stream"], registry_sha256=canonical_sha256(other))
     else:

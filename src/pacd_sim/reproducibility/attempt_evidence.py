@@ -21,6 +21,7 @@ from pacd_sim.reproducibility.receipts import (
     read_stable_bytes,
     receipt_path_for,
 )
+from pacd_sim.schema import RunSeedIdentity
 
 
 def direct_stat(path: Path) -> os.stat_result | None:
@@ -175,6 +176,15 @@ def unreceipted_terminal(
             )
         ):
             return TerminalEvidence("INVALID", "conflicting_failure_manifest")
+        if isinstance(attempt, PlannedAttempt):
+            registry = retained_object(run.final / "seed_registry.json", 4 * 1024**2)
+            registry_hash = canonical_sha256(registry)
+            if (
+                registry_hash != attempt.expected.seed_registry_sha256
+                or manifest.seed_identity
+                != RunSeedIdentity.bind(registry, attempt.seed, registry_hash)
+            ):
+                return TerminalEvidence("INVALID", "conflicting_failure_registry")
     kind: Literal["TIMED_OUT", "FAILED"] = (
         "TIMED_OUT" if error == "DiagnosticTimeoutError" else "FAILED"
     )

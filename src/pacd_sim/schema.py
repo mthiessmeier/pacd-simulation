@@ -1,5 +1,6 @@
 """Shared strict schema primitives for the bounded PACD simulator."""
 
+from collections.abc import Mapping
 from enum import StrEnum
 from typing import Annotated, Final, Literal, Self
 
@@ -113,6 +114,15 @@ class DevelopmentSeedStream(StrictFrozenModel):
 class RunSeedIdentity(DevelopmentSeedStream):
     selected_seed: Signed64Count
     registry_sha256: Sha256Digest
+
+    @classmethod
+    def bind(cls, registry: Mapping[str, object], seed: int, registry_sha256: str) -> Self | None:
+        if "stream" not in registry:
+            return None
+        stream = DevelopmentSeedStream.model_validate(registry["stream"])
+        return cls.model_validate(
+            stream.model_dump() | {"selected_seed": seed, "registry_sha256": registry_sha256}
+        )
 
 
 class DraftExperimentalCharter(StrictFrozenModel):
