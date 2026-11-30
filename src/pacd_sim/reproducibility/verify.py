@@ -132,9 +132,9 @@ class VerificationResult:
     event_sequence: tuple[EventConfig, ...] | None = None
     limitations: RunLimitations | None = None
     episode_provenance: EpisodeProvenance | None = None
-    registry_provenance: RegistryProvenance | None = None
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
+    registry_provenance: RegistryProvenance | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""

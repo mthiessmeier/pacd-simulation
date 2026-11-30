@@ -3,6 +3,7 @@
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,19 @@ from pacd_sim.constants import DEFAULT_SCENARIO_FILE
 from pacd_sim.harness.run import load_yaml_config
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import EmbeddedRegistryDigests
+from pacd_sim.reproducibility.verify import VerificationResult
 
 from .test_approval_burden import Command
+
+
+def test_optional_registry_preserves_the_prior_positional_result_constructor() -> None:
+    initial = VerificationResult(Path("retained"), False, (), (), None, None)
+    prior_fields = [f.name for f in fields(initial) if f.name != "registry_provenance"]
+    values = [getattr(initial, name) for name in prior_fields]
+    values[prior_fields.index("sensor_coverage")] = {"original": True}
+    legacy = VerificationResult(*values)
+    assert legacy.registry_provenance is None
+    assert legacy.to_dict()["sensor_coverage"] == {"original": True}
 
 
 @pytest.mark.reproducibility
