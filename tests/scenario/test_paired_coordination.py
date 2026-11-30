@@ -8,7 +8,7 @@ import pytest
 from conftest import IsolatedWorkspace
 
 from pacd_sim.comparison import ComparisonPlan
-from pacd_sim.constants import MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES
+from pacd_sim.constants import DEFAULT_METRIC_FILE, MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES
 from pacd_sim.harness import run as harness
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.reportable import git_commit
@@ -16,12 +16,15 @@ from pacd_sim.reproducibility.reportable import git_commit
 from .test_approval_burden import Command
 
 
-def paired_plan(ws: IsolatedWorkspace) -> dict[str, Any]:
+def paired_plan(ws: IsolatedWorkspace, metric_file: str = DEFAULT_METRIC_FILE) -> dict[str, Any]:
     scenario = "diagnostic_guarded_benign"
     script = harness.load_yaml_config(ws.config_root / f"scenarios/{scenario}.yaml")
     hashes = [
         harness.validate_diagnostic_configuration_files(
-            ws.repo_root, scenario_file=scenario + ".yaml", defender_file=file
+            ws.repo_root,
+            scenario_file=scenario + ".yaml",
+            defender_file=file,
+            metric_file=metric_file,
         )
         for file in MATCHED_REVIEW_FILES
     ]
@@ -64,6 +67,8 @@ def launch(
     pin: str,
     row: dict[str, Any],
     code: int = 0,
+    *,
+    metric_file: str | None = None,
 ) -> dict[str, Any]:
     name = row["expected"]["condition"].removesuffix("_v1")
     return command(
@@ -80,6 +85,7 @@ def launch(
         str(ws.config_root / f"defenders/{name}.yaml"),
         "--seed",
         "424242",
+        *(["--metrics", str(ws.config_root / "metrics" / metric_file)] if metric_file else []),
         code=code,
     )
 

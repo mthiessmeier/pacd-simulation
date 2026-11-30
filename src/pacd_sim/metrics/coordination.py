@@ -9,6 +9,12 @@ from typing import TYPE_CHECKING
 
 from pacd_sim.comparison import PlannedAttempt, coordinated_config_sha256
 from pacd_sim.metrics.dispositions import fraction
+from pacd_sim.metrics.resource_pairs import (
+    ResourceDifference,
+    ResourceRuntime,
+    pair_resource_observations,
+    resource_denominators,
+)
 from pacd_sim.reproducibility.canonical import canonical_sha256
 
 if TYPE_CHECKING:
@@ -26,6 +32,7 @@ class CoordinationEvidence:
     decision_inputs_sha256: str
     forwarded_referrals: int | None
     unavailable_mission_ticks: int | None
+    resource_runtime: ResourceRuntime | None = None
 
     @classmethod
     def from_verified(
@@ -33,6 +40,8 @@ class CoordinationEvidence:
         config: Mapping[str, object],
         rows: Iterable[Mapping[str, object]],
         guarded: Mapping[str, object],
+        *,
+        resource_runtime: ResourceRuntime | None = None,
     ) -> CoordinationEvidence:
         """Project the pre-arbitration evidence from the verifier's authenticated rows."""
         trace = []
@@ -63,6 +72,7 @@ class CoordinationEvidence:
             canonical_sha256(trace),
             _count(guarded.get("proposal_arbitration"), "forwarded"),
             _count(guarded.get("mission_availability"), "unavailable_mission_ticks"),
+            resource_runtime,
         )
 
 
@@ -84,8 +94,11 @@ def _member(attempt: PlannedAttempt, outcome: Outcome) -> dict[str, object]:
 def paired_coordination_report(
     pairs: Mapping[str, tuple[PlannedAttempt, PlannedAttempt]],
     outcomes: Mapping[str, Outcome],
+    *,
+    include_resources: bool = False,
 ) -> dict[str, object]:
     rows = []
+    resource_observations: list[dict[str, ResourceDifference]] = []
     matched = 0
     differences: dict[str, list[int]] = {"forwarded_referrals": [], "unavailable_mission_ticks": []}
     for pair_id, (coordinated, independent) in pairs.items():
@@ -127,6 +140,13 @@ def paired_coordination_report(
                 delta[key] = value
             else:
                 delta[key] = None
+        resources: dict[str, object] = {}
+        if include_resources:
+            pair_resources, observed = pair_resource_observations(
+                status, outcomes[coordinated.attempt_id], outcomes[independent.attempt_id]
+            )
+            resources["worker_resources"] = pair_resources
+            resource_observations.append(observed)
         rows.append(
             {
                 "pair_id": pair_id,
@@ -135,6 +155,7 @@ def paired_coordination_report(
                 "coordinated": coordinated_member,
                 "independent": independent_member,
                 "independent_minus_coordinated": delta,
+                **resources,
             }
         )
     return {
@@ -142,6 +163,11 @@ def paired_coordination_report(
         "metric_id": "POL-007",
         "treatment_difference": "duplicate_arbitration_before_shared_episode_gate",
         "pairs": rows,
+        **(
+            {"worker_resource_denominators": resource_denominators(resource_observations)}
+            if include_resources
+            else {}
+        ),
         "matched_fraction": fraction(matched, len(rows), "fraction_of_enrolled_pairs"),
         "mean_independent_minus_coordinated": {
             key: fraction(sum(values), len(values), f"{key}_per_measured_pair")

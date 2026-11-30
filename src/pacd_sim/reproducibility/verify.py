@@ -24,6 +24,7 @@ from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
+from pacd_sim.metrics.resource_pairs import ResourceRuntime
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.summarize import EpisodeRecord, summary_from_raw_table
@@ -1187,7 +1188,16 @@ def _verify_run_impl(
             else (),
             guarded_review=guarded_review,
             coordination_evidence=CoordinationEvidence.from_verified(
-                canonical_config, raw_rows, guarded_review
+                canonical_config,
+                raw_rows,
+                guarded_review,
+                resource_runtime=ResourceRuntime(
+                    str(manifest["os_class"]),
+                    str(manifest["python_version"]),
+                    str(manifest["lockfile_hash"]),
+                )
+                if retained_validation.worker_resources is not None
+                else None,
             )
             if include_coordination_evidence
             and guarded_review is not None

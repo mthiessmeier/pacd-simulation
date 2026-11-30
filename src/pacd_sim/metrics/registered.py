@@ -384,6 +384,7 @@ def registered_metrics(
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_paired_resources: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
@@ -398,6 +399,10 @@ def registered_metrics(
         and register.format == "pacd-development-comparison-plan-v3"
     )
     paired = isinstance(register, ComparisonPlan) and bool(register.coordination_pairs())
+    if include_paired_resources and (not paired or expected_digest is None):
+        raise ValueError(
+            "Paired resources require a pinned comparison plan with enrolled matched pairs"
+        )
     if lineage and expected_digest is None:
         raise ValueError("Retry lineage metrics require the plan SHA-256")
     if paired and expected_digest is None:
@@ -492,7 +497,7 @@ def registered_metrics(
     if paired and isinstance(register, ComparisonPlan):
         report["format"] = "pacd-development-comparison-metrics-v2"
         report["paired_coordination"] = paired_coordination_report(
-            register.coordination_pairs(), pair_outcomes
+            register.coordination_pairs(), pair_outcomes, include_resources=include_paired_resources
         )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
