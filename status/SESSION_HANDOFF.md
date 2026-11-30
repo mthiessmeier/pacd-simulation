@@ -1,5 +1,11 @@
 # Autonomous implementation handoff
 
+## Current mission and process campaign
+
+Use the single private continuation packet `review/mission-campaign-20261130/DELIVERY.md` under the dedicated workspace. It holds the actual published SHA, regression and independent review records, unresolved finding, 15 pending recommendations and owner actions. The owner authorized this four-hour campaign, dedicated draft PR #45 and the separate workflow bootstrap PR #46. The owner retains simulator integration. PR #43 remains independent. Earlier entries are historical.
+
+The starting candidate was 337b6aef, with the previously accepted PR #44 already integrated. The three recorded dispositions in 0678931 remain the only new formal closures. The original failed limitations occurrence retains its failure status and missing receipt. af6e942 hardens recognition of completed raw chains. 0a93ece records native mission exposure and recovery. d72c8f5 records an independently bound, preterminal process measurement. R-MD-084 remains open for owner decision. R-MD-086 and R-MD-093 retain their recorded status through review. All runs are `NON_REPORTABLE_DIAGNOSTIC`.
+
 ## Current continuation after the November 30 dictionary campaign
 
 Start with the local workspace packet `review/dictionary-campaign-20261130/DELIVERY.md`. It gives the exact candidate and base, final gate and review dispositions, closure recommendations, restore bundle and outstanding work. The earlier checkpoints below are historical. The only authorized integration was PR #44. Only R-EC-025, R-TM-042 and R-MD-099 changed formal status, in `067893127b4e15793d05f7e64c7a03aa7d369085`. Reconciliation gives 307 of 339 outstanding. Keep the original charter in draft and all results `NON_REPORTABLE_DIAGNOSTIC`.

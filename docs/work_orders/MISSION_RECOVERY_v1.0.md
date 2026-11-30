@@ -23,3 +23,10 @@ Pair the approved two-subject retain scenario with a governed configuration that
 3. Exercise both frozen environments, source reconciliation and independent exact-head review. Record commands, configuration and invocation identities, results and residuals in the PR and evidence index. Reportable protocol decisions and the human-subject boundary remain in the [full plan](../REMAINING_IMPLEMENTATION_PLAN.md).
 
 Classification `NON_REPORTABLE_DIAGNOSTIC`. [Requirement ledger](../../status/REMAINING_SCOPE_RECONCILIATION.csv)
+
+
+## Native episode fields
+
+The opt-in `diagnostic_episode_mission.yaml` stores the evaluator configuration in the `episode_mission_v1` terminal event. The versioned CSV and Parquet peers bind the run, occurrence, seed, code and controlled configuration. Independent replay checks the declared configuration, every expected event, its producer and its ordering before deriving `mission_measurements_json`. The ordinary metrics reader and its plan and register forms expose the same verified `mission_measurements`. Unknown launch outcome or custody withholds all completed measurements.
+
+The observation runs from reset through the raw terminal tick. The field preserves per-function available and unavailable ticks, governed criticality, weighted loss, ordered outage intervals, both known endpoints, elapsed observed ticks and exact recoveries. Function-tick and weighted denominators and the fully observed recovery sum, count and conditional mean travel with the episode. A return at onset has duration zero. Unknown onset or restoration yields a null exact duration. Without a governed dependency model the status is `not_modeled` and the measurement population and totals are null. Binary membership and development weights retain their existing interpretation.
