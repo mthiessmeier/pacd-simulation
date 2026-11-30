@@ -2409,6 +2409,11 @@ def _run_diagnostic_worker(
             payload={
                 "event_chain_status": "COMPLETED",
                 "manifest_format": "canonical_json",
+                **(
+                    {"evaluator_scenario": scenario}
+                    if metric_contract.raw_event_format == "episode_controls_v1"
+                    else {}
+                ),
             },
         )
         audit.close()
@@ -2878,9 +2883,10 @@ def _prepare_invocation(
         raise ConfigurationError(
             "The comparison contract requires a prospectively enrolled v3 plan"
         )
-    parent_replay = (
-        "scope_profile" in metrics or metrics.get("raw_event_format") == "episode_execution_v1"
-    )
+    parent_replay = "scope_profile" in metrics or metrics.get("raw_event_format") in {
+        "episode_execution_v1",
+        "episode_controls_v1",
+    }
     if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(
             "Planned and sensing diagnostics require a clean producer checkout"

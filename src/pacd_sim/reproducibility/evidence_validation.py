@@ -84,6 +84,7 @@ from pacd_sim.metrics.mission_recovery import mission_recovery
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
+    CONTROL_SUMMARY_SCHEMA,
     EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
     SUMMARY_SCHEMA,
@@ -1307,7 +1308,18 @@ def _expected_event_rows(
         "manifest",
         tick=final_tick,
         outcome="artifact_generation_started",
-        payload={"event_chain_status": "COMPLETED", "manifest_format": "canonical_json"},
+        payload={
+            "event_chain_status": "COMPLETED",
+            "manifest_format": "canonical_json",
+            **(
+                {"evaluator_scenario": scenario}
+                if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
+                    "raw_event_format"
+                )
+                == "episode_controls_v1"
+                else {}
+            ),
+        },
     )
     return rows
 
@@ -1630,6 +1642,7 @@ def _ingest_bounded_parquet(
         b"episode_ids_v1": IDENTIFIED_SUMMARY_SCHEMA,
         b"episode_accounting_v1": ACCOUNTING_SUMMARY_SCHEMA,
         b"episode_execution_v1": EXECUTION_SUMMARY_SCHEMA,
+        b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
@@ -1761,7 +1774,20 @@ def _ingest_bounded_parquet(
                     ),
                     **(
                         {"run_id": 256, "episode_id": 64, "policy_facts_sha256": 64}
-                        if summary_schema in (ACCOUNTING_SUMMARY_SCHEMA, EXECUTION_SUMMARY_SCHEMA)
+                        if summary_schema
+                        in (
+                            ACCOUNTING_SUMMARY_SCHEMA,
+                            EXECUTION_SUMMARY_SCHEMA,
+                            CONTROL_SUMMARY_SCHEMA,
+                        )
+                        else {}
+                    ),
+                    **(
+                        {
+                            "benign_inventory_sha256": 64,
+                            **{n: 291 for n in summary_schema.names if n.endswith("_indices")},
+                        }
+                        if summary_schema is CONTROL_SUMMARY_SCHEMA
                         else {}
                     ),
                 },

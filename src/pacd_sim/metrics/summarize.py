@@ -18,6 +18,7 @@ from pydantic import ConfigDict, model_validator
 from pacd_sim.audit.writer import (
     ACCOUNTING_EVENT_SCHEMA,
     ATTRIBUTED_EVENT_SCHEMA,
+    CONTROL_EVENT_SCHEMA,
     DEFINITION_EVENT_SCHEMA,
     EPISODE_EVENT_SCHEMA,
     EVENT_SCHEMA,
@@ -28,6 +29,11 @@ from pacd_sim.audit.writer import (
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.metrics.control_responses import (
+    CONTROL_GROUPS,
+    native_control_fields,
+    validate_control_partitions,
+)
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.manifest import (
@@ -109,8 +115,7 @@ class AccountingEpisodeRecord(PolicyEpisodeRecord):
     summary_format: Literal["episode_accounting_v1"]
 
 
-class ExecutionEpisodeRecord(PolicyEpisodeRecord):
-    summary_format: Literal["episode_execution_v1"]
+class ExecutionCounts(PolicyEpisodeRecord):
     verification_failed_count: Signed64Count
     verification_unobserved_count: Signed64Count
     rollback_attempt_count: Signed64Count
@@ -119,7 +124,30 @@ class ExecutionEpisodeRecord(PolicyEpisodeRecord):
     execution_without_rollback_count: Signed64Count
 
 
+class ExecutionEpisodeRecord(ExecutionCounts):
+    summary_format: Literal["episode_execution_v1"]
+
+
+class ControlEpisodeRecord(ExecutionCounts):
+    summary_format: Literal["episode_controls_v1"]
+    benign_case_count: Signed64Count
+    benign_inventory_sha256: Sha256Digest
+    benign_classification_satisfied_indices: str
+    benign_classification_violated_indices: str
+    benign_classification_unassessed_indices: str
+    benign_response_interrupted_indices: str
+    benign_response_no_observed_adverse_indices: str
+    benign_response_unassessed_indices: str
+
+    @model_validator(mode="after")
+    def _partition_declarations(self) -> Self:
+        validate_control_partitions(self.model_dump(), self.benign_case_count)
+        return self
+
+
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_controls_v1":
+        return ControlEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_execution_v1":
         return ExecutionEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_accounting_v1":
@@ -208,6 +236,21 @@ EXECUTION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+CONTROL_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *EXECUTION_SUMMARY_SCHEMA,
+        pa.field("benign_case_count", pa.int64(), nullable=False),
+        pa.field("benign_inventory_sha256", pa.string(), nullable=False),
+        *(
+            pa.field(name, pa.string(), nullable=False)
+            for group in CONTROL_GROUPS.values()
+            for name in group.values()
+        ),
+    ],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_controls_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -216,7 +259,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
     attributed = table.schema.equals(ATTRIBUTED_EVENT_SCHEMA, check_metadata=True)
-    execution = table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
+    controls = table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
+    execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
     accounting = execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
     native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
     identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
@@ -388,6 +432,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 execution_without_rollback_count=rollback.get("not_observed", 0)
                 + rollback.get("not_requested", 0),
             )
+        if controls:
+            summary.update(native_control_fields(rows), summary_format="episode_controls_v1")
         summary["summary_semantic_hash"] = canonical_sha256([native_summary_preimage(summary)])
     return summary
 
@@ -419,7 +465,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, ExecutionEpisodeRecord):
+    if isinstance(episode, ControlEpisodeRecord):
+        ControlEpisodeRecord.model_validate(episode)
+        schema = CONTROL_SUMMARY_SCHEMA
+    elif isinstance(episode, ExecutionEpisodeRecord):
         ExecutionEpisodeRecord.model_validate(episode)
         schema = EXECUTION_SUMMARY_SCHEMA
     elif isinstance(episode, AccountingEpisodeRecord):

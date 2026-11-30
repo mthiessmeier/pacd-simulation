@@ -6,7 +6,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from pacd_sim.configuration import ScenarioConfig
+from pacd_sim.metrics.negative_controls import control_status_from_inventory
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.control_inventory import ControlInventory
 from pacd_sim.reproducibility.policy_trace import policy_observations
 
 
@@ -165,3 +168,71 @@ def control_responses(
         "unassessed_cases": overall["unassessed"],
         "cases": cases,
     }
+
+
+# Each dimension partitions the same ordered declarations. Ordinals keep every
+# encoded scalar bounded even when all 100 configured cases share one outcome.
+CONTROL_GROUPS = {
+    "classification_status": {
+        "satisfied": "benign_classification_satisfied_indices",
+        "violated": "benign_classification_violated_indices",
+        "unassessed": "benign_classification_unassessed_indices",
+    },
+    "response_status": {
+        "observed_adverse_response": "benign_response_interrupted_indices",
+        "no_observed_adverse_response": "benign_response_no_observed_adverse_indices",
+        "unassessed": "benign_response_unassessed_indices",
+    },
+}
+
+
+def native_control_fields(rows: list[dict[str, object]]) -> dict[str, object]:
+    if rows[-1]["event_type"] != "manifest" or any(
+        r["event_type"] == "manifest" for r in rows[:-1]
+    ):
+        raise ValueError("Benign control inventory requires one final raw manifest event")
+    declaration = json.loads(str(rows[-1]["payload_json"])).get("evaluator_scenario")
+    digest = canonical_sha256(declaration)
+    if digest != rows[0]["scenario_id"]:
+        raise ValueError("Evaluator scenario does not match the original scenario identity")
+    inventory = ControlInventory.from_scenario(ScenarioConfig.model_validate(declaration), digest)
+    status = control_status_from_inventory(
+        inventory,
+        tuple(rows),
+        run_id=str(rows[0]["run_id"]),
+        config_sha256=str(rows[0]["config_hash"]),
+    )
+    cases = cast(list[dict[str, object]], control_responses(status, rows)["cases"])
+    fields: dict[str, object] = {
+        "benign_case_count": len(cases),
+        "benign_inventory_sha256": canonical_sha256(inventory),
+    }
+    for dimension, statuses in CONTROL_GROUPS.items():
+        for value, name in statuses.items():
+            fields[name] = json.dumps(
+                [i for i, case in enumerate(cases) if case[dimension] == value],
+                separators=(",", ":"),
+            )
+    return fields
+
+
+def validate_control_partitions(row: Mapping[str, object], count: int) -> None:
+    if count > 100:
+        raise ValueError("Benign case count exceeds the governed declaration bound")
+    for group in CONTROL_GROUPS.values():
+        members: list[int] = []
+        for name in group.values():
+            encoded = row[name]
+            if not isinstance(encoded, str) or len(encoded) > 291:
+                raise ValueError("Benign case ordinal list exceeds its bound")
+            indices = json.loads(encoded)
+            if (
+                not isinstance(indices, list)
+                or any(type(i) is not int or not 0 <= i < count for i in indices)
+                or indices != sorted(set(indices))
+                or json.dumps(indices, separators=(",", ":")) != encoded
+            ):
+                raise ValueError("Invalid benign case ordinals")
+            members.extend(indices)
+        if sorted(members) != list(range(count)):
+            raise ValueError("Benign case statuses must partition the original declarations")

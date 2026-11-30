@@ -332,6 +332,7 @@ _SUMMARY_INTEGER_FIELDS = frozenset(
         "rollback_restored_count",
         "rollback_failed_count",
         "execution_without_rollback_count",
+        "benign_case_count",
     }
 )
 
@@ -628,7 +629,11 @@ def occurrence_episode_id(run_id: str) -> str:
 def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
     fields = dict(row)
     fields.pop("summary_semantic_hash", None)
-    if fields.get("summary_format") in ("episode_accounting_v1", "episode_execution_v1"):
+    if fields.get("summary_format") in (
+        "episode_accounting_v1",
+        "episode_execution_v1",
+        "episode_controls_v1",
+    ):
         run_id = fields.pop("run_id", None)
         if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
             run_id
@@ -646,7 +651,12 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
         rows = list(summary)
     if any(
         row.get("summary_format")
-        in ("episode_identity_v1", "episode_accounting_v1", "episode_execution_v1")
+        in (
+            "episode_identity_v1",
+            "episode_accounting_v1",
+            "episode_execution_v1",
+            "episode_controls_v1",
+        )
         for row in rows
     ):
         if len(rows) != 1:
