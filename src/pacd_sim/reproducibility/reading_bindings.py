@@ -59,6 +59,25 @@ def _processing_stages(
     if index + 3 >= len(rows):
         raise ValueError("Observation has no complete processing chain")
     evidence, state, hypothesis = rows[index + 1 : index + 4]
+    evidence_data = json.loads(str(evidence["payload_json"]))
+    hypothesis_data = json.loads(str(hypothesis["payload_json"]))
+    measurements = (
+        evidence_data.get("confidence"),
+        evidence_data.get("integrity"),
+        hypothesis_data.get("compromise_probability"),
+    )
+    if any(type(v) not in (int, float) or not 0 <= v <= 1 for v in measurements):
+        raise ValueError("Evidence or belief observation is outside its typed probability range")
+    classifications = (
+        "benign_negative_control",
+        "synthetic_adversary_indicator",
+        "unlabelled_sensor_measurement",
+    )
+    if (
+        evidence_data.get("classification") not in classifications
+        or hypothesis_data.get("classification") not in classifications
+    ):
+        raise ValueError("Unknown evidence or belief classification in the observation chain")
     if (
         evidence["event_type"] != "evidence"
         or state["event_type"] != "state_update"
@@ -66,7 +85,7 @@ def _processing_stages(
         or any(r["tick"] != tick for r in (evidence, state, hypothesis))
         or evidence["entity_id"] != subject
         or hypothesis["entity_id"] != hypothesis_subject
-        or json.loads(str(evidence["payload_json"]))["evidence_id"] != "evidence-" + observation_id
+        or evidence_data["evidence_id"] != "evidence-" + observation_id
     ):
         raise ValueError("Evidence or belief does not bind the original observation occurrence")
     stages = {index + 1, index + 3}

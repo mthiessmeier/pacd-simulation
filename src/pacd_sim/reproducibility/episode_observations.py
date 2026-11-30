@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pacd_sim.configuration import GuardedReviewConfig, ScenarioConfig
-from pacd_sim.constants import MATCHED_REVIEW_NAMES, MATCHED_SUBMISSION_ORDINAL
+from pacd_sim.constants import (
+    DIAGNOSTIC_COMPROMISE_THRESHOLD,
+    MATCHED_REVIEW_NAMES,
+    MATCHED_SUBMISSION_ORDINAL,
+)
 from pacd_sim.reproducibility.canonical import canonical_sha256
 
 
@@ -31,6 +35,23 @@ def _ballot(
         prior = None
     elevated = subject != "synthetic-unknown" and signal >= 0.75
     confirmed = elevated and prior is not None and (prior[0] < tick or prior[1])
+    expected_corroboration = (
+        "no_subject"
+        if subject == "synthetic-unknown"
+        else "below_threshold"
+        if not elevated
+        else "proposed"
+        if confirmed
+        else "awaiting_corroboration"
+    )
+    prior_tick = prior[0] if prior else None
+    if (
+        record.get("corroboration_outcome") != expected_corroboration
+        or "previous_elevated_tick" not in record
+        or type(record["previous_elevated_tick"]) is not type(prior_tick)
+        or record["previous_elevated_tick"] != prior_tick
+    ):
+        raise ValueError("Specialist history contradicts its observed reading prefix")
     if elevated:
         history[subject] = tick, confirmed
     else:
@@ -102,6 +123,13 @@ class _ReviewObservations:
     assessments: set[str] = field(default_factory=set)
     resolved: set[str] = field(default_factory=set)
 
+    def wake_tick(self, due: int, expiry: int) -> int:
+        return (
+            expiry + 1
+            if self.settings and self.settings.response == "no_response"
+            else min(due, expiry + 1)
+        )
+
     def observe(
         self, row: Mapping[str, object], payload: dict[str, Any], following: Mapping[str, object]
     ) -> None:
@@ -155,7 +183,7 @@ class _ReviewObservations:
                 )
                 else "approved"
             )
-            if tick < min(due, expiry + 1) or outcome != wanted:
+            if tick != self.wake_tick(due, expiry) or outcome != wanted:
                 raise ValueError("Review ruling or wait contradicts the governed queue")
             self.resolved.add(key)
         elif outcome == "override_assessment":
@@ -192,16 +220,81 @@ class _ReviewObservations:
         if self.settings is not None and self.resolved != {
             key
             for key, (due, expiry) in self.scheduled.items()
-            if min(due, expiry + 1) <= self.settings.end_tick
+            if self.wake_tick(due, expiry) <= self.settings.end_tick
         }:
             raise ValueError(
                 "Resolved and censored requests do not reconcile to the governed horizon"
             )
 
 
+def _implicit_candidates(scenario: ScenarioConfig, rows: list[dict[str, object]]) -> None:
+    """Attribute the single scripted candidate roster to its original belief snapshot."""
+    observations = {e.id: e for e in scenario.events}
+    beliefs: dict[str, float] = {}
+    snapshot: set[str] | None = None
+    selected_event = False
+    trigger_tick = None
+    seen = []
+    actions = {a.id: a for a in scenario.actions}
+    for row in rows:
+        kind = row["event_type"]
+        if kind not in {"observation", "hypothesis", "candidate_action"}:
+            continue
+        data = json.loads(str(row["payload_json"]))
+        if kind == "observation":
+            selected_event = (
+                snapshot is None and observations[data["event_id"]].kind == "simulated_adversary"
+            )
+        elif kind == "hypothesis":
+            probability = data["compromise_probability"]
+            if type(probability) not in (float, int) or not 0 <= probability <= 1:
+                raise ValueError("Invalid belief in the implicit candidate source")
+            beliefs[str(row["entity_id"])] = probability
+            if selected_event:
+                # The diagnostic source takes its proposal snapshot before evaluating any
+                # member of this configured roster. Later dispatches cannot change the snapshot.
+                snapshot = {
+                    session.id
+                    for session in scenario.sessions
+                    if beliefs.get(session.identity_id, 0.0) >= DIAGNOSTIC_COMPROMISE_THRESHOLD
+                }
+                trigger_tick = row["tick"]
+                selected_event = False
+        else:
+            action = actions.get(str(row["action_id"]))
+            if (
+                snapshot is None
+                or action is None
+                or row["tick"] != trigger_tick
+                or row["entity_id"] != action.target_id
+                or data["configuration_version"] != scenario.protocol_version
+                or data["action_type"] != action.action_type
+                or data["reversible"] is not action.reversible
+                or data["requested_authority"] != action.requested_authority
+            ):
+                raise ValueError(
+                    "Implicit candidate contradicts its original configured occurrence"
+                )
+            proposed = (
+                action.action_type == "isolate_session"
+                and action.target_id in snapshot
+                and action.reversible
+                and action.requested_authority == "automatic"
+            )
+            expected = "defender-pacd-diagnostic" if proposed else "diagnostic-safety-probe"
+            if data["proposer"] != expected:
+                raise ValueError(
+                    "Implicit candidate issuer differs from its original observed proposal"
+                )
+            seen.append(action.id)
+    if seen != (list(actions) if snapshot is not None else []):
+        raise ValueError("Implicit candidate sequence differs from its original declared roster")
+
+
 def validate_episode_observations(scenario: ScenarioConfig, rows: list[dict[str, object]]) -> None:
     available: dict[str, dict[str, Any]] = {}
     state_availability: dict[str, str] = {}
+    last_availability: str | None = None
     submitted: set[int] = set()
     queue = _ReviewObservations(scenario.guarded_review)
     reads = 0
@@ -216,6 +309,8 @@ def validate_episode_observations(scenario: ScenarioConfig, rows: list[dict[str,
         }
     )
     review_enabled = first["condition_id"] != null_identity
+    if not review_enabled:
+        _implicit_candidates(scenario, rows)
     decisions = 0
     history: dict[str, tuple[int, bool]] = {}
     signal = 0.0
@@ -243,10 +338,13 @@ def validate_episode_observations(scenario: ScenarioConfig, rows: list[dict[str,
             decisions += 1
             _ballot(policy, reads, payload, str(row["entity_id"]), last_read_tick, signal, history)
             candidate = payload["candidate_action_id"]
+            if (candidate is not None) != (row["outcome"] == "proposed"):
+                raise ValueError("Condition decision outcome contradicts its submission")
             if candidate is not None:
                 following = rows[index + 1]
                 if (
                     following["event_type"] != "candidate_action"
+                    or following["outcome"] != "candidate_only"
                     or following["action_id"] != candidate
                     or following["tick"] != row["tick"]
                     or following["entity_id"] != row["entity_id"]
@@ -264,6 +362,8 @@ def validate_episode_observations(scenario: ScenarioConfig, rows: list[dict[str,
                 raise ValueError("Candidate lacks its originating observed submission")
         if kind == "guarded_review":
             queue.observe(row, payload, rows[index + 1])
+        if row["outcome"] == "mission_measurement_failed":
+            last_availability = None
         for name in (
             "initial_availability",
             "availability",
@@ -273,17 +373,29 @@ def validate_episode_observations(scenario: ScenarioConfig, rows: list[dict[str,
             if name in payload:
                 summary = payload[name]
                 _remember_availability(available, summary)
-                if name in ("availability_before", "availability_after"):
+                availability_id = summary["availability_digest"]
+                if (
+                    name != "availability_after"
+                    and last_availability is not None
+                    and availability_id != last_availability
+                ):
+                    raise ValueError(
+                        "Availability changed between observations without a recorded transition"
+                    )
+                last_availability = availability_id
+                state = None
+                if name == "availability":
+                    state = payload["snapshot_digest"]
+                elif name in ("availability_before", "availability_after"):
                     side = name.removeprefix("availability_")
                     state = payload.get(
                         "state_" + side + "_digest", payload.get("state_" + side + "_sha256")
                     )
-                    if (
-                        state is not None
-                        and state_availability.setdefault(state, summary["availability_digest"])
-                        != summary["availability_digest"]
-                    ):
-                        raise ValueError("Recorded state has inconsistent availability identities")
+                if (
+                    state is not None
+                    and state_availability.setdefault(state, availability_id) != availability_id
+                ):
+                    raise ValueError("Recorded state has inconsistent availability identities")
     queue.finish()
     if decisions != (reads if review_enabled else 0):
         raise ValueError("Condition decisions do not cover the original delivered observations")

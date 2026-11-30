@@ -2,12 +2,14 @@
 
 import csv
 import json
+import subprocess
 from copy import deepcopy
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import yaml
 from conftest import IsolatedWorkspace
 
 from pacd_sim.constants import BURDEN_METRIC_FILE
@@ -23,6 +25,54 @@ from pacd_sim.reproducibility.manifest import semantic_summary_hash
 from .test_approval_burden import Command
 
 
+def test_unanswered_requests_use_expiry_clock_and_preserve_censoring(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+) -> None:
+    ws = isolated_workspace
+    scenario = ws.config_root / "scenarios/diagnostic_review_burden.yaml"
+    config = yaml.safe_load(scenario.read_bytes())
+    config["guarded_review"].update(response="no_response", delay_ticks=2, validity_ticks=4)
+    scenario.write_text(canonical_json(config), encoding="utf8")
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=PACD Test",
+            "-c",
+            "user.email=pacd-test@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "Pin unanswered diagnostic reviews",
+            "--",
+            str(scenario.relative_to(ws.repo_root)),
+        ],
+        cwd=ws.repo_root,
+        check=True,
+    )
+    run = Path(
+        command(
+            "diagnostic",
+            "--scenario",
+            str(scenario),
+            "--baseline",
+            str(ws.config_root / "defenders/static_review.yaml"),
+            "--metrics",
+            str(ws.config_root / "metrics" / BURDEN_METRIC_FILE),
+        )["run_dir"]
+    )
+    assert command("verify", str(run))["valid"]
+    row = summary_from_raw_table(pq.read_table(run / "raw/events.parquet"))
+    burden = NativeBurden.model_validate_json(str(row["operational_burden_json"]))
+    assert (burden.admitted_requests, burden.pending_at_horizon, burden.resolved_wait_count) == (
+        2,
+        1,
+        1,
+    )
+    assert (burden.observed_request_ticks, burden.resolved_wait_ticks) == (8, 5)
+
+
 @pytest.mark.reproducibility
 @pytest.mark.parametrize(
     ("scenario", "condition"),
@@ -30,6 +80,7 @@ from .test_approval_burden import Command
         ("diagnostic_identity_smoke", "diagnostic_baseline"),
         ("diagnostic_review_contention", "static_review"),
         ("diagnostic_review_burden", "static_review"),
+        ("diagnostic_collateral_review_denied", "static_review"),
         ("diagnostic_review_override_veto", "static_review"),
         ("diagnostic_guarded_benign", "review_coordinated"),
     ],
@@ -133,6 +184,27 @@ def test_native_operational_burden_matches_original_observations(
         with pytest.raises(ValueError):
             summary_from_raw_table(pa.Table.from_pylist(copy, schema=raw.schema))
 
+    if scenario == "diagnostic_identity_smoke":
+        actual = next(
+            i
+            for i, r in enumerate(lines)
+            if r["event_type"] == "candidate_action"
+            and json.loads(r["payload_json"])["proposer"] == "defender-pacd-diagnostic"
+        )
+        probe = next(
+            i
+            for i, r in enumerate(lines)
+            if r["event_type"] == "candidate_action"
+            and json.loads(r["payload_json"])["proposer"] == "diagnostic-safety-probe"
+        )
+        rejects_changed_event(actual, ("proposer", "diagnostic-safety-probe"))
+        rejects_changed_event(probe, ("proposer", "defender-pacd-diagnostic"))
+    if scenario == "diagnostic_collateral_review_denied":
+        late = deepcopy(lines)
+        denial = next(r for r in late if r["outcome"] == "denied")
+        denial["tick"] += 1
+        with pytest.raises(ValueError):
+            summary_from_raw_table(pa.Table.from_pylist(late, schema=raw.schema))
     if scenario == "diagnostic_review_burden":
         assert native.pending_at_horizon == 1 and native.observed_request_ticks == 7
         late = deepcopy(lines)
@@ -156,6 +228,13 @@ def test_native_operational_burden_matches_original_observations(
         )
         original = json.loads(lines[i]["payload_json"])
         ballot = original["specialist_review"]
+        rejects_changed_event(i, ("specialist_review", ballot | {"previous_elevated_tick": True}))
+        rejects_changed_event(
+            i, ("specialist_review", ballot | {"corroboration_outcome": "below_threshold"})
+        )
+        hypothesis = next(j for j, r in enumerate(lines) if r["event_type"] == "hypothesis")
+        for invalid_probability in (True, False, -1.0, 1.1):
+            rejects_changed_event(hypothesis, ("compromise_probability", invalid_probability))
         malformed_offers: tuple[object, ...] = ("not-a-list", ballot["offered_action_ids"] * 2, [])
         for offers in malformed_offers:
             rejects_changed_event(i, ("specialist_review", ballot | {"offered_action_ids": offers}))
@@ -186,6 +265,23 @@ def test_native_operational_burden_matches_original_observations(
                 },
             ),
         )
+        altered = deepcopy(lines)
+        after = observed["availability_after"]
+        changed = observed | {
+            "availability_after": after
+            | {
+                "availability_digest": "ab" * 32,
+                "operational_mission_count": after["operational_mission_count"] + 1,
+            },
+            "mission_continuity": counts
+            | {
+                "interrupted_mission_count": 0,
+                "continued_mission_count": counts["continued_mission_count"] + 1,
+            },
+        }
+        altered[effect]["payload_json"] = canonical_json(changed)
+        with pytest.raises(ValueError):
+            summary_from_raw_table(pa.Table.from_pylist(altered, schema=raw.schema))
     foreign = json.loads(lines[-1]["payload_json"])
     foreign["evaluator_condition"]["name"] = "unrelated"
     lines[-1]["payload_json"] = canonical_json(foreign)
