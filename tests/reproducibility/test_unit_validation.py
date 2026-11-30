@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DiagnosticRuns
+from conftest import IsolatedWorkspace, controlled_config_files
 
+from pacd_sim.harness.run import _run_diagnostic_in_process as run_diagnostic
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.unit_validation import UnitCase, UnitValidationRecord
 from pacd_sim.reproducibility.verify import verify_run
@@ -71,11 +72,20 @@ def test_recorder_observes_actual_pytest_phase_outcomes(tmp_path: Path) -> None:
 
 
 def test_unit_validation_is_independent_of_in_episode_status(
-    diagnostic_runs: DiagnosticRuns,
+    isolated_workspace: IsolatedWorkspace,
 ) -> None:
-    fixture = diagnostic_runs
-    workspace = fixture.workspace
-    run = Path(fixture.same_seed_a.run_dir)
+    workspace = isolated_workspace
+    scenario, policy, seeds, baseline, metrics = controlled_config_files(workspace.config_root)
+    run = run_diagnostic(
+        scenario,
+        policy,
+        seeds,
+        workspace.output_root,
+        baseline_path=baseline,
+        metric_path=metrics,
+        workspace_root=workspace.root,
+        repo_root=workspace.repo_root,
+    ).run_dir
     manifest = json.loads((run / "manifest.json").read_bytes())
     record_id = "5" * 32
     root = workspace.root / "var/validation" / record_id
