@@ -742,6 +742,12 @@ def verify_execution_receipt(
             marker_expected["plan_sha256"] = mode.get("plan_sha256")
             if mode.get("invocation_id") != invocation_id:
                 errors.append("Manifest mode binding differs from the original invocation")
+        validation = manifest.get("unit_validation_link")
+        if isinstance(validation, Mapping) and (
+            marker.get("plan_sha256") != validation.get("plan_sha256")
+            or validation.get("invocation_id") != invocation_id
+        ):
+            errors.append("Manifest unit validation differs from original ownership")
         for key, expected_value in marker_expected.items():
             if marker.get(key) != expected_value:
                 errors.append(f"Invocation ownership marker {key} does not bind this run")

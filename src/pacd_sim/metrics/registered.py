@@ -80,6 +80,7 @@ class Outcome:
     worker_policy_sha256: str | None = None
     seed_identity: RunSeedIdentity | None = None
     mode_binding: RunModeBinding | None = None
+    unit_validation: dict[str, object] | None = None
 
 
 def _final_outcome(
@@ -148,6 +149,7 @@ def _final_outcome(
                 observed=summary.comparison_inputs,
                 seed_identity=verified.seed_identity,
                 mode_binding=verified.mode_binding,
+                unit_validation=verified.unit_validation,
                 metric_dictionary_sha256=(
                     canonical_sha256(verified.metric_dictionary)
                     if verified.metric_dictionary is not None
@@ -345,6 +347,17 @@ def _observe(
                     outcome, status="INVALID", reason="native_mode_binding_mismatch", metrics=None
                 )
             pair = attempt.coordination_pair
+            if outcome.status == "COMPLETED" and plan_digest is not None:
+                link = attempt.validation_link(plan_digest)
+                if (outcome.unit_validation or {}).get("enrollment") != (
+                    link.model_dump() if link is not None else None
+                ):
+                    return replace(
+                        outcome,
+                        status="INVALID",
+                        reason="unit_validation_enrollment_mismatch",
+                        metrics=None,
+                    )
             evidence = outcome.coordination_evidence
             if (
                 outcome.status == "COMPLETED"
@@ -521,6 +534,8 @@ def registered_metrics(
                 "observed_plan_sha256": outcome.observed_plan_sha256,
                 "retained_status": outcome.retained_status,
             }
+            if attempt.unit_validation is not None:
+                binding["declared_unit_validation"] = attempt.unit_validation.model_dump()
             if include_fairness_modes:
                 binding["fairness_mode"] = mode_binding(
                     attempt, outcome.status == "COMPLETED", digest
@@ -547,6 +562,8 @@ def registered_metrics(
             binding["seed_identity"] = outcome.seed_identity.model_dump()
         if metric is not None and outcome.mode_binding is not None:
             binding["mode_binding"] = outcome.mode_binding.model_dump()
+        if metric is not None and outcome.unit_validation is not None:
+            binding["unit_validation"] = outcome.unit_validation
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety
@@ -556,7 +573,7 @@ def registered_metrics(
             )
         rows.append(
             {
-                **attempt.model_dump(),
+                **attempt.model_dump(exclude={"unit_validation"}),
                 "status": outcome.status,
                 "reason": outcome.reason,
                 "run_id": outcome.run_id,

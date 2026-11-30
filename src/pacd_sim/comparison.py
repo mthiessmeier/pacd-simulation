@@ -12,10 +12,12 @@ from pacd_sim.reproducibility.metric_definition import enrollment_definition
 from pacd_sim.schema import (
     ConditionContract,
     DedicatedWorkerPolicy,
+    EnrolledUnitValidation,
     RunModeBinding,
     Sha256Digest,
     Signed64Count,
     StrictFrozenModel,
+    UnitValidationPin,
 )
 
 type PlanId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
@@ -117,6 +119,22 @@ class PlannedAttempt(RegisteredAttempt):
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
 
+    unit_validation: UnitValidationPin | None = Field(
+        default=None, validate_default=False, exclude_if=lambda v: v is None
+    )
+
+    def validation_link(self, plan_sha256: str) -> EnrolledUnitValidation | None:
+        if self.unit_validation is None:
+            return None
+        return EnrolledUnitValidation.model_validate(
+            self.unit_validation.model_dump()
+            | {
+                "plan_sha256": plan_sha256,
+                "attempt_id": self.attempt_id,
+                "invocation_id": self.invocation_id,
+            }
+        )
+
     def native_mode(self, plan_sha256: str) -> RunModeBinding | None:
         contract = self.expected.condition_contract
         if contract is None:
@@ -130,11 +148,11 @@ class PlannedAttempt(RegisteredAttempt):
             contract=contract,
         )
 
-    @field_validator("coordination_pair", mode="before")
+    @field_validator("coordination_pair", "unit_validation", mode="before")
     @classmethod
     def _reject_null_binding(cls, value: object) -> object:
         if value is None:
-            raise ValueError("Omit coordination_pair on standalone attempts")
+            raise ValueError("Omit absent attempt bindings")
         return value
 
     @field_validator("retry_of", mode="before")
@@ -188,10 +206,20 @@ class ComparisonPlan(StrictFrozenModel):
             raise ValueError("A prospective worker policy requires a v3 plan")
         if self.failure_audit is not None and self.format != "pacd-development-comparison-plan-v3":
             raise ValueError("Predeclared failed raw prefix retention requires a v3 plan")
-        cells: dict[str, tuple[str, ComparisonInputs, int]] = {}
+        cells: dict[str, tuple[str, ComparisonInputs, int, UnitValidationPin | None]] = {}
         prior_cells: dict[str, str] = {}
         for attempt in self.attempts:
-            binding = (attempt.comparison_mode, attempt.expected, attempt.seed)
+            if (
+                attempt.unit_validation is not None
+                and self.format != "pacd-development-comparison-plan-v3"
+            ):
+                raise ValueError("An enrolled unit validation requires a v3 plan")
+            binding = (
+                attempt.comparison_mode,
+                attempt.expected,
+                attempt.seed,
+                attempt.unit_validation,
+            )
             contract = attempt.expected.condition_contract
             if contract and (
                 self.format != "pacd-development-comparison-plan-v3"

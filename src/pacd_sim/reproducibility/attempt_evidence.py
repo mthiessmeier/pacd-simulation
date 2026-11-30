@@ -176,6 +176,10 @@ def unreceipted_terminal(
                     or manifest.code_commit != attempt.expected.code_commit
                     or (
                         plan_sha256 is not None
+                        and manifest.unit_validation_link != attempt.validation_link(plan_sha256)
+                    )
+                    or (
+                        plan_sha256 is not None
                         and manifest.mode_binding != attempt.native_mode(plan_sha256)
                     )
                 )

@@ -61,7 +61,7 @@ from pacd_sim.reproducibility.receipts import (
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
 from pacd_sim.reproducibility.unit_validation import read_unit_validation
-from pacd_sim.schema import RunModeBinding, RunSeedIdentity
+from pacd_sim.schema import EnrolledUnitValidation, RunModeBinding, RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
     "NON_REPORTABLE_DIAGNOSTIC",
@@ -1040,6 +1040,19 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        enrolled_validation = None
+        if "unit_validation_link" in manifest:
+            enrolled_validation = EnrolledUnitValidation.model_validate(
+                manifest["unit_validation_link"]
+            )
+            native_pin = (enrolled_validation.record_id, enrolled_validation.record_sha256)
+            if unit_validation is not None and unit_validation != native_pin:
+                return replace(
+                    result,
+                    valid=False,
+                    errors=("A different witness cannot replace the enrolled unit validation",),
+                ), None
+            unit_validation = native_pin
         if unit_validation is not None:
             try:
                 assessment = read_unit_validation(workspace, *unit_validation, manifest)
@@ -1047,6 +1060,8 @@ def _verify_run_impl(
                 return replace(
                     result, valid=False, errors=(f"Unit validation link rejected: {error}",)
                 ), None
+            if enrolled_validation is not None:
+                assessment["enrollment"] = enrolled_validation.model_dump()
             result = replace(result, unit_validation=assessment)
         if "mode_binding" in manifest:
             result = replace(

@@ -161,6 +161,7 @@ from pacd_sim.reproducibility.reportable import (
     git_is_dirty,
     validate_reportable_approval,
 )
+from pacd_sim.reproducibility.unit_validation import read_unit_validation
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DedicatedWorkerPolicy,
@@ -2489,6 +2490,11 @@ def _run_diagnostic_worker(
             cpu_worker_count=1,
             worker_resources=resources,
             experimental_charter=metric_contract.experimental_charter,
+            unit_validation_link=(
+                _ownership.planned_attempt.validation_link(_ownership.plan_sha256)
+                if _ownership.planned_attempt is not None and _ownership.plan_sha256 is not None
+                else None
+            ),
             mode_binding=(
                 _ownership.planned_attempt.native_mode(_ownership.plan_sha256)
                 if metric_contract.comparison_profile
@@ -2662,6 +2668,20 @@ def _finalize_owned_result(
         planned_mode is not None and manifest.get("mode_binding") != planned_mode.model_dump()
     ):
         raise RuntimeError("Final manifest comparison mode differs from parent enrollment")
+    planned_validation = (
+        ownership.planned_attempt.validation_link(ownership.plan_sha256)
+        if ownership.planned_attempt is not None and ownership.plan_sha256 is not None
+        else None
+    )
+    if ("unit_validation_link" in manifest) != (planned_validation is not None) or (
+        planned_validation is not None
+        and manifest.get("unit_validation_link") != planned_validation.model_dump()
+    ):
+        raise RuntimeError("Final manifest unit validation differs from parent enrollment")
+    if planned_validation is not None:
+        read_unit_validation(
+            workspace_root, planned_validation.record_id, planned_validation.record_sha256, manifest
+        )
     if ownership.planned_attempt is not None:
         config = retained_object(finalized / "canonical_config.json", 4 * 1024**2)
         registry = retained_object(finalized / "seed_registry.json", 4 * 1024**2)
@@ -2778,6 +2798,7 @@ def _prepare_invocation(
     *,
     baseline_path: Path | str | None,
     metric_path: Path | str | None,
+    workspace: Path,
     planned_attempt: PlannedAttempt | None = None,
 ) -> tuple[int, _ProducerRevision]:
     """Fully validate controlled inputs in the parent before allocating ownership."""
@@ -2804,6 +2825,20 @@ def _prepare_invocation(
     if selected not in registered:
         raise ConfigurationError("Selected seed is not present in the controlled seed registry")
     producer = _ProducerRevision.capture(repository, sensing="sensing_operator" in scenario)
+    if planned_attempt is not None and planned_attempt.unit_validation is not None:
+        pin = planned_attempt.unit_validation
+        read_unit_validation(
+            workspace,
+            pin.record_id,
+            pin.record_sha256,
+            {
+                "code_commit": producer.commit,
+                "dirty_state": producer.dirty,
+                "lockfile_hash": sha256_file(repository / "uv.lock"),
+                "python_version": platform.python_version(),
+                "test_status": "NOT_RUN",
+            },
+        )
     if "comparison_profile" in metrics and planned_attempt is None:
         raise ConfigurationError(
             "The comparison contract requires a prospectively enrolled v3 plan"
@@ -2902,6 +2937,7 @@ def _run_diagnostic_in_process(
         seed,
         baseline_path=baseline_path,
         metric_path=metric_path,
+        workspace=workspace,
         planned_attempt=plan.select(invocation_id) if plan is not None else None,
     )
     ownership = _create_invocation_ownership(
@@ -3123,6 +3159,7 @@ def run_diagnostic(
         seed,
         baseline_path=baseline_path,
         metric_path=metric_path,
+        workspace=workspace,
         planned_attempt=plan.select(invocation_id) if plan is not None else None,
     )
     ownership = _create_invocation_ownership(

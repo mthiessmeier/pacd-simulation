@@ -27,6 +27,7 @@ from pacd_sim.schema import (
     ConditionContract,
     DiagnosticRecord,
     DraftExperimentalCharter,
+    EnrolledUnitValidation,
     NonemptyText,
     RunModeBinding,
     RunSeedIdentity,
@@ -112,6 +113,9 @@ class RunManifest(DiagnosticRecord):
     metric_dictionary: MetricDefinitionIdentity | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    unit_validation_link: EnrolledUnitValidation | SkipJsonSchema[None] = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
     mode_binding: RunModeBinding | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -174,6 +178,12 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "unit_validation_link" in self.model_fields_set:
+            if not isinstance(self.unit_validation_link, EnrolledUnitValidation):
+                raise ValueError("Manifest unit validation requires its typed prospective link")
+            link = EnrolledUnitValidation.model_validate(self.unit_validation_link)
+            if not self.run_id.endswith("-" + link.invocation_id):
+                raise ValueError("Unit validation link differs from original invocation")
         if "mode_binding" in self.model_fields_set:
             if not isinstance(self.mode_binding, RunModeBinding) or not isinstance(
                 self.mode_binding.contract, ConditionContract
@@ -671,6 +681,7 @@ def build_manifest(
     metric_dictionary: MetricDefinitionIdentity | None = None,
     registry_identity: ManifestRegistryIdentity | None = None,
     mode_binding: RunModeBinding | None = None,
+    unit_validation_link: EnrolledUnitValidation | None = None,
     seed_identity: RunSeedIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
@@ -691,6 +702,11 @@ def build_manifest(
             **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
             **({"registry_identity": registry_identity} if registry_identity is not None else {}),
             **({"mode_binding": mode_binding} if mode_binding is not None else {}),
+            **(
+                {"unit_validation_link": unit_validation_link}
+                if unit_validation_link is not None
+                else {}
+            ),
             **({"seed_identity": seed_identity} if seed_identity is not None else {}),
             **(
                 {"experimental_charter": experimental_charter}

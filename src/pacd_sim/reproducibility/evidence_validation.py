@@ -110,6 +110,7 @@ from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 from pacd_sim.reproducibility.source_replay import expected_source_records
 from pacd_sim.schema import (
     MAX_AUDIT_PAYLOAD_BYTES,
+    EnrolledUnitValidation,
     PolicyDisposition,
     RunModeBinding,
 )
@@ -470,6 +471,12 @@ def _validate_document_shapes(
         status_keys = status_keys | {"raw_prefix"}
     _exact_keys(status, status_keys, "status.json", errors)
     manifest_keys = _MANIFEST_KEYS | {"producer_commit"} if sensing else _MANIFEST_KEYS
+    if "unit_validation_link" in manifest:
+        manifest_keys = manifest_keys | {"unit_validation_link"}
+        try:
+            EnrolledUnitValidation.model_validate(manifest["unit_validation_link"])
+        except ValueError:
+            errors.append("Malformed prospective unit validation link")
     if failure_type is not None:
         manifest_keys = manifest_keys | {"failure_type"}
     if allocated:
@@ -486,9 +493,13 @@ def _validate_document_shapes(
     governed_metrics = cast(dict[str, object], expected_config["metric_definition"])
     if "comparison_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"mode_binding"}
-        binding = RunModeBinding.model_validate(manifest.get("mode_binding"))
-        if binding.contract != condition_contract(expected_config):
-            errors.append("Manifest mode contract differs from the governed condition")
+        try:
+            binding = RunModeBinding.model_validate(manifest.get("mode_binding"))
+        except ValueError:
+            errors.append("Malformed native mode binding")
+        else:
+            if binding.contract != condition_contract(expected_config):
+                errors.append("Manifest mode contract differs from the governed condition")
     if "registry_profile" in governed_metrics:
         manifest_keys = manifest_keys | {"registry_identity"}
         if (

@@ -74,6 +74,19 @@ class ConditionContract(StrictFrozenModel):
     actions: Literal["none", "require_human_review"]
 
 
+class UnitValidationPin(StrictFrozenModel):
+    model_config = ConfigDict(revalidate_instances="always")
+    profile: Literal["pytest_tests_unit_v1"]
+    record_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+    record_sha256: Sha256Digest
+
+
+class EnrolledUnitValidation(UnitValidationPin):
+    plan_sha256: Sha256Digest
+    invocation_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+    attempt_id: StableId
+
+
 class RunModeBinding(StrictFrozenModel):
     model_config = ConfigDict(revalidate_instances="always")
     profile: Literal["condition_contract_v1"]
