@@ -24,18 +24,20 @@ from pacd_sim.audit.writer import (
     EPISODE_EVENT_SCHEMA,
     EVENT_SCHEMA,
     EXECUTION_EVENT_SCHEMA,
+    MISSION_EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     AttributedAuditEvent,
     DefinitionAuditEvent,
     ProvenanceAuditEvent,
 )
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.constants import EVIDENCE_LABEL, MISSION_FIELD_BYTES, SCHEMA_VERSION
 from pacd_sim.metrics.control_responses import (
     CONTROL_GROUPS,
     native_control_fields,
     validate_control_partitions,
 )
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
+from pacd_sim.metrics.native_mission import NativeMission
 from pacd_sim.metrics.operational_burden import NativeBurden, native_burden_fields
 from pacd_sim.metrics.terminal import terminal_marker_observed
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
@@ -166,7 +168,24 @@ class BurdenEpisodeRecord(ControlCounts):
         return self
 
 
+class MissionEpisodeRecord(PolicyEpisodeRecord):
+    summary_format: Literal["episode_mission_v1"]
+    mission_measurements_json: str
+
+    @model_validator(mode="after")
+    def _validate_missions(self) -> Self:
+        field = self.mission_measurements_json
+        if (
+            len(field.encode("utf-8")) > MISSION_FIELD_BYTES
+            or canonical_json(NativeMission.model_validate_json(field)) != field
+        ):
+            raise ValueError("Invalid or noncanonical native mission measurement")
+        return self
+
+
 def episode_record(row: Mapping[str, object]) -> EpisodeRecord:
+    if row.get("summary_format") == "episode_mission_v1":
+        return MissionEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_burden_v1":
         return BurdenEpisodeRecord.model_validate(row)
     if row.get("summary_format") == "episode_controls_v1":
@@ -280,6 +299,15 @@ BURDEN_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
 )
 
 
+MISSION_SUMMARY_SCHEMA: Final[pa.Schema] = pa.schema(
+    [
+        *ACCOUNTING_SUMMARY_SCHEMA,
+        pa.field("mission_measurements_json", pa.string(), nullable=False),
+    ],
+    metadata={**(SUMMARY_SCHEMA.metadata or {}), b"summary_format": b"episode_mission_v1"},
+)
+
+
 def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
@@ -291,7 +319,10 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     burden = table.schema.equals(BURDEN_EVENT_SCHEMA, check_metadata=True)
     controls = burden or table.schema.equals(CONTROL_EVENT_SCHEMA, check_metadata=True)
     execution = controls or table.schema.equals(EXECUTION_EVENT_SCHEMA, check_metadata=True)
-    accounting = execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
+    mission = table.schema.equals(MISSION_EVENT_SCHEMA, check_metadata=True)
+    accounting = (
+        mission or execution or table.schema.equals(ACCOUNTING_EVENT_SCHEMA, check_metadata=True)
+    )
     native_summary = accounting or table.schema.equals(EPISODE_EVENT_SCHEMA, check_metadata=True)
     identified = native_summary or table.schema.equals(DEFINITION_EVENT_SCHEMA, check_metadata=True)
     if not (provenance or attributed or identified) and (
@@ -440,6 +471,16 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 review_expired_count=observed.review_dispositions.get("expired", 0),
                 pending_at_horizon_count=len(observed.pending_requests_at_horizon),
             )
+        if mission:
+            # The verifier also ingests summaries. Import the pure replay after initialization.
+            from pacd_sim.reproducibility.evidence_validation import mission_measurements_from_raw
+
+            summary.update(
+                summary_format="episode_mission_v1",
+                mission_measurements_json=canonical_json(
+                    mission_measurements_from_raw(rows, table.schema)
+                ),
+            )
         if execution:
             joined = execution_outcomes(rows, {}, prefix=False, rollback_enabled=None)
             verification, rollback = joined["verification_counts"], joined["rollback_counts"]
@@ -500,7 +541,10 @@ def write_episode_summary(
     """Serialize the bounded row and exclusively create both v1 summary files."""
     summary = episode.model_dump()
     schema = SUMMARY_SCHEMA
-    if isinstance(episode, BurdenEpisodeRecord):
+    if isinstance(episode, MissionEpisodeRecord):
+        MissionEpisodeRecord.model_validate(episode)
+        schema = MISSION_SUMMARY_SCHEMA
+    elif isinstance(episode, BurdenEpisodeRecord):
         BurdenEpisodeRecord.model_validate(episode)
         schema = BURDEN_SUMMARY_SCHEMA
     elif isinstance(episode, ControlEpisodeRecord):

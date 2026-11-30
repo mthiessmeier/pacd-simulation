@@ -2418,6 +2418,11 @@ def _run_diagnostic_worker(
                 "event_chain_status": "COMPLETED",
                 "manifest_format": "canonical_json",
                 **(
+                    {"evaluator_config": canonical_config}
+                    if metric_contract.raw_event_format == "episode_mission_v1"
+                    else {}
+                ),
+                **(
                     {"evaluator_scenario": scenario}
                     if metric_contract.raw_event_format
                     in ("episode_controls_v1", "episode_burden_v1")
@@ -2903,6 +2908,7 @@ def _prepare_invocation(
         "episode_execution_v1",
         "episode_controls_v1",
         "episode_burden_v1",
+        "episode_mission_v1",
     }
     if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(

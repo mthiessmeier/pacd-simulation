@@ -17,7 +17,7 @@ import pyarrow.parquet as pq
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.constants import EVIDENCE_LABEL, MISSION_FIELD_BYTES, SCHEMA_VERSION
 from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
@@ -497,6 +497,20 @@ def _decode_payload(record: Mapping[str, object]) -> dict[str, object]:
     return decoded
 
 
+def _bounded_csv_fields(columns: list[str], values: list[str]) -> bool:
+    cells = dict(zip(columns, values, strict=True))
+    for name, value in cells.items():
+        limit = (
+            MISSION_FIELD_BYTES
+            if name == "mission_measurements_json"
+            and cells.get("summary_format") == "episode_mission_v1"
+            else 1024
+        )
+        if len(value.encode("utf-8")) > limit:
+            return False
+    return True
+
+
 def _records_from_path(path: Path) -> list[dict[str, object]]:
     suffix = path.suffix.lower()
     if suffix == ".parquet":
@@ -530,7 +544,7 @@ def _records_from_path(path: Path) -> list[dict[str, object]]:
                     if len(values) != len(header):
                         raise ValueError("Summary CSV row width differs from its header")
                     if "summary_format" in header and (
-                        result or any(len(value.encode("utf-8")) > 1024 for value in values)
+                        result or not _bounded_csv_fields(header, values)
                     ):
                         raise ValueError("Identified summary CSV requires one bounded row")
                     result.append(
@@ -614,7 +628,7 @@ def read_episode_csv(
             or (expected_columns is not None and list(expected_columns) != columns)
         ):
             raise ValueError("Episode summary CSV columns or row shape differ from its schema")
-        if any(len(v.encode("utf-8")) > 1024 for v in values):
+        if not _bounded_csv_fields(columns, values):
             raise ValueError("Episode summary CSV scalar exceeds the bounded size")
         return {k: _coerce_csv_scalar(k, v) for k, v in zip(columns, values, strict=True)}
     except csv.Error as error:
@@ -634,6 +648,7 @@ def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
         "episode_execution_v1",
         "episode_controls_v1",
         "episode_burden_v1",
+        "episode_mission_v1",
     ):
         run_id = fields.pop("run_id", None)
         if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
@@ -658,6 +673,7 @@ def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) 
             "episode_execution_v1",
             "episode_controls_v1",
             "episode_burden_v1",
+            "episode_mission_v1",
         )
         for row in rows
     ):

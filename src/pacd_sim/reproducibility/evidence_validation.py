@@ -38,6 +38,7 @@ from pacd_sim.constants import (
     EVIDENCE_LABEL,
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
+    MISSION_FIELD_BYTES,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -81,6 +82,7 @@ from pacd_sim.metrics.mission_impact import (
     mission_loss,
 )
 from pacd_sim.metrics.mission_recovery import mission_recovery
+from pacd_sim.metrics.native_mission import NativeMission, native_mission
 from pacd_sim.metrics.profile_reliability import profile_reliability
 from pacd_sim.metrics.summarize import (
     ACCOUNTING_SUMMARY_SCHEMA,
@@ -88,6 +90,7 @@ from pacd_sim.metrics.summarize import (
     CONTROL_SUMMARY_SCHEMA,
     EXECUTION_SUMMARY_SCHEMA,
     IDENTIFIED_SUMMARY_SCHEMA,
+    MISSION_SUMMARY_SCHEMA,
     SUMMARY_SCHEMA,
 )
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
@@ -812,8 +815,10 @@ def _expected_event_rows(
     condition = cast(str, baseline_definition["name"])
     team = ExpectedMatchedReview() if condition in MATCHED_REVIEW_NAMES else None
     initial_availability = evaluate_availability(environment) if guarded is not None else None
-    if mission_timeline is not None and initial_availability is not None:
-        mission_timeline.append(guarded_state_point(environment, initial_availability))
+    if mission_timeline is not None and (evaluate_missions or initial_availability is not None):
+        mission_timeline.append(
+            guarded_state_point(environment, evaluate_availability(environment))
+        )
     emit(
         "run_started",
         tick=0,
@@ -1235,6 +1240,8 @@ def _expected_event_rows(
                 if evaluate_missions:
                     before = evaluate_availability(before_state)
                     after = evaluate_availability(state)
+                    if mission_timeline is not None:
+                        mission_timeline.append(guarded_state_point(state, after))
                     emit(
                         "mission_effect",
                         tick=decision.tick,
@@ -1312,6 +1319,14 @@ def _expected_event_rows(
         payload={
             "event_chain_status": "COMPLETED",
             "manifest_format": "canonical_json",
+            **(
+                {"evaluator_config": canonical_config}
+                if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
+                    "raw_event_format"
+                )
+                == "episode_mission_v1"
+                else {}
+            ),
             **(
                 {"evaluator_scenario": scenario}
                 if cast(Mapping[str, object], canonical_config["metric_definition"]).get(
@@ -1653,6 +1668,7 @@ def _ingest_bounded_parquet(
         b"episode_execution_v1": EXECUTION_SUMMARY_SCHEMA,
         b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
         b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
+        b"episode_mission_v1": MISSION_SUMMARY_SCHEMA,
     }.get((raw_schema.metadata or {}).get(b"raw_event_format", b""), SUMMARY_SCHEMA)
 
     def failed() -> _BoundedParquetIngestion:
@@ -1790,6 +1806,7 @@ def _ingest_bounded_parquet(
                             EXECUTION_SUMMARY_SCHEMA,
                             CONTROL_SUMMARY_SCHEMA,
                             BURDEN_SUMMARY_SCHEMA,
+                            MISSION_SUMMARY_SCHEMA,
                         )
                         else {}
                     ),
@@ -1799,6 +1816,11 @@ def _ingest_bounded_parquet(
                             **{n: 291 for n in summary_schema.names if n.endswith("_indices")},
                         }
                         if summary_schema in (CONTROL_SUMMARY_SCHEMA, BURDEN_SUMMARY_SCHEMA)
+                        else {}
+                    ),
+                    **(
+                        {"mission_measurements_json": MISSION_FIELD_BYTES}
+                        if summary_schema is MISSION_SUMMARY_SCHEMA
                         else {}
                     ),
                     **(
@@ -1943,6 +1965,8 @@ def _validate_raw_row_semantics(
     expected_rows: list[dict[str, object]],
     raw_schema: pa.Schema,
     errors: list[str],
+    *,
+    check_capture_interval: bool = True,
 ) -> None:
     seed = manifest["seed"]
     run_id = manifest.get("run_id")
@@ -1960,7 +1984,7 @@ def _validate_raw_row_semantics(
             cast(Mapping[str, object], canonical_config["safety_policy"])
         ).policy_version
     provenance = "created_at" in raw_keys
-    if provenance:
+    if provenance and check_capture_interval:
         # The manifest interval was validated before Parquet preflight.
         started = datetime.fromisoformat(cast(str, manifest["started_at"]))
         ended = datetime.fromisoformat(cast(str, manifest["ended_at"]))
@@ -1999,7 +2023,7 @@ def _validate_raw_row_semantics(
                 expected_base["policy_version"] = policy_version if row.get("action_id") else ""
             try:
                 created = parse_event_created_at(cast(str, row["created_at"]))
-                if not started <= created <= ended:
+                if check_capture_interval and not started <= created <= ended:
                     errors.append(f"Raw row {index} created_at is outside the manifest interval")
             except ValueError as error:
                 errors.append(f"Raw row {index} has invalid created_at: {error}")
@@ -2049,6 +2073,73 @@ def _validate_raw_row_semantics(
                 errors.append(
                     f"Raw row {index} payload does not match reconstructed event semantics"
                 )
+
+
+def mission_measurements_from_raw(
+    rows: list[dict[str, object]], schema: pa.Schema
+) -> NativeMission:
+    """Replay the terminal declaration without a checkout, manifest, receipt or live run."""
+    declaration = strict_json_loads(str(rows[-1]["payload_json"]), source="mission evaluator")
+    if not isinstance(declaration, dict):
+        raise ValueError("Mission evaluator declaration must be an object")
+    config = declaration.get("evaluator_config")
+    if (
+        not isinstance(config, dict)
+        or config.keys()
+        != {
+            "evidence_label",
+            "schema_version",
+            "protocol_version",
+            "scenario",
+            "baseline_definition",
+            "safety_policy",
+            "metric_definition",
+        }
+        or canonical_sha256(config) != rows[0]["config_hash"]
+    ):
+        raise ValueError("Mission evaluator declaration differs from its configuration binding")
+    if config["evidence_label"] != EVIDENCE_LABEL or config["schema_version"] != SCHEMA_VERSION:
+        raise ValueError("Mission evaluator requires the diagnostic contract")
+    for key in ("scenario", "safety_policy", "baseline_definition", "metric_definition"):
+        if not isinstance(config[key], dict):
+            raise ValueError("Mission evaluator configuration components must be objects")
+    if config["metric_definition"].get("raw_event_format") != "episode_mission_v1":
+        raise ValueError("Mission evaluator requires the governed native metric format")
+    seed = cast(int, rows[0]["seed"])
+    scenario = ScenarioConfig.model_validate(config["scenario"])
+    # Registry membership belongs to the parent verifier. Only the selected occurrence
+    # and scenario default are needed for structural validation and raw-only replay.
+    seeds = {
+        "evidence_label": EVIDENCE_LABEL,
+        "schema_version": SCHEMA_VERSION,
+        "seeds": sorted({scenario.default_seed, seed}),
+    }
+    version, _ = _validate_loaded_configuration_bundle(
+        config["scenario"],
+        config["safety_policy"],
+        seeds,
+        config["baseline_definition"],
+        config["metric_definition"],
+    )
+    if config["protocol_version"] != version:
+        raise ValueError("Mission evaluator protocol differs from the governed scenario")
+    timeline: list[GuardedStatePoint] = []
+    expected = _expected_event_rows(config, seed, mission_timeline=timeline)
+    if len(rows) != len(expected):
+        raise ValueError("Mission event count differs from the declared episode")
+    issues: list[str] = []
+    _validate_raw_row_semantics(
+        rows[0], config, tuple(rows), expected, schema, issues, check_capture_interval=False
+    )
+    if issues:
+        raise ValueError(issues[0])
+    horizon = int(cast(float, rows[-1]["tick"]))
+    weights = (
+        {m.id: m.criticality for m in scenario.missions}
+        if scenario.availability_model == "required_dependencies_v1"
+        else None
+    )
+    return native_mission(weights, [(p.tick, p.operational) for p in timeline], horizon)
 
 
 def validate_retained_evidence(

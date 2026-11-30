@@ -8,7 +8,7 @@ from typing import NotRequired, TypedDict, cast
 from pacd_sim.configuration import SensingOperatorConfig
 from pacd_sim.metrics.fractions import Fraction as Fraction
 from pacd_sim.metrics.fractions import fraction as fraction
-from pacd_sim.metrics.summarize import EpisodeRecord
+from pacd_sim.metrics.summarize import EpisodeRecord, MissionEpisodeRecord
 
 
 class EpisodeDispositions(TypedDict):
@@ -19,6 +19,7 @@ class EpisodeDispositions(TypedDict):
     counts: dict[str, int]
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
+    mission_measurements: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
     negative_controls: NotRequired[dict[str, object]]
     execution_outcomes: NotRequired[dict[str, object]]
@@ -219,6 +220,8 @@ def episode_dispositions(
     if guarded_review is not None:
         result["format"] = "pacd-episode-dispositions-guarded-review-v1"
         result["guarded_review"] = guarded_review
+    if isinstance(episode, MissionEpisodeRecord):
+        result["mission_measurements"] = json.loads(episode.mission_measurements_json)
     if worker_resources is not None:
         result["worker_resources"] = worker_resources
     if negative_controls is not None:
