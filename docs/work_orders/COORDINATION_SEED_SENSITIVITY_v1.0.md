@@ -1,0 +1,13 @@
+# Development-seed sensitivity of paired coordination outcomes
+
+The remaining WP14 plan calls for a justified sampling unit and transparent handling of deterministic repeats. R-EC-113, R-EC-118, R-EC-119 and R-EC-122 retain the later sampling, missing-data and sensitivity decisions. R-FM-015 and R-FM-025 govern scenario allocation and randomness. R-MD-030 supplies the two verified POL-007 outcomes from PR #42. The owner's instruction after that PR authorizes a development analysis on the existing pinned v2 comparison. [Original source map](../../status/REMAINING_SCOPE_RECONCILIATION.csv) · [Paired outcomes](PAIRED_COORDINATION_OUTCOMES_v1.0.md)
+
+Run `pacd-sim metrics --plan PATH --plan-sha256 DIGEST --coordination-seed-sensitivity`. Group enrolled pairs by both arms' complete planned comparison inputs, which include scenario, governed configuration, code, ordered events and seed registry. Within each group, show every enrolled seed and pair ID. Only a pair classified as matched by the source report supplies measurements. A completed partner from a different attempt cannot fill a missing half.
+
+For each endpoint, count a seed once when at least one matched pair measures both arms. Require repeated matched evidence to agree on its pre-decision trace and on each observed arm value for that endpoint. Incomplete repeats stay visible. Conflicting repeats withhold the endpoint mean for any selection containing that seed. Zero measurements and signed differences retain their values. An empty observed denominator yields null.
+
+Report each group's signed sum and equal-seed mean, then recompute them omitting each enrolled seed in turn. Show the measured, unmeasured and conflicting seed counts for every selection. Report deterministic ordering by group, seed and pair. Keep the existing default pair-weighted report and canonical digest reproducible. Standalone episodes, registers, v1 plans and unpinned requests cannot request this projection.
+
+Acceptance requires a hand-calculated fixture with unequal repeat counts, negative and positive differences, a true zero, a missing endpoint, conflicting repeats and a single-seed group. Challenge changes in either arm's planned inputs and measure the same-seed, two-scenario case through the installed CLI. Reproduce an archived v2 default report and retain all failed dispositions from the source reader. Record the code, environment, plan, seed and invocation identities and independent reviews.
+
+This is a descriptive development diagnostic. Confidence intervals, reportable sample size, seed selection, other sensitivity axes, failed-episode safety measures and H6 retain their separate scope. [Remaining implementation plan](../REMAINING_IMPLEMENTATION_PLAN.md)
