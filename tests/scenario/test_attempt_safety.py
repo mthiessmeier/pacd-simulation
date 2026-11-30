@@ -202,6 +202,44 @@ def test_failed_raw_facts_require_their_own_evidence_and_plan_binding(
 
 
 @pytest.mark.reproducibility
+@pytest.mark.parametrize("peer", ["raw/events.jsonl", "raw/events.parquet"])
+def test_reencoded_equivalent_peer_must_match_the_independent_writer_index(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    peer: str,
+) -> None:
+    args, run, _ = _late(isolated_workspace, command, monkeypatch)
+    original_index = (run / "SHA256SUMS.txt").read_bytes()
+    path = run / peer
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    if peer.endswith("jsonl"):
+        lines = path.read_bytes().splitlines()
+        ending = b"\n" if path.read_bytes().endswith(b"\r\n") else b"\r\n"
+        path.write_bytes(ending.join(lines) + ending)
+    else:
+        table = pq.read_table(path)
+        pq.write_table(
+            table, path, compression="snappy", use_dictionary=False, write_statistics=False
+        )
+        assert pq.read_table(path).equals(table)
+    after = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert after != before
+    manifest = run / "manifest.json"
+    document = json.loads(manifest.read_bytes())
+    document["artifact_hashes"][peer] = after
+    manifest.write_bytes(canonical_json_bytes(document))
+    report = command("metrics", *args, "--attempt-safety")
+    failed = report["attempts"][0]
+    assert failed["status"] == "FAILED" and failed["metrics"] is None
+    assert failed["attempt_safety"]["reason"] == "failed_writer_index_mismatch"
+    assert failed["attempt_safety"]["events"] == []
+    assert all(v is None for v in failed["attempt_safety"]["counts"].values())
+    assert report["attempt_safety"]["endpoints"]["policy_prohibitions"]["observed_events"] is None
+    assert (run / "SHA256SUMS.txt").read_bytes() == original_index
+
+
+@pytest.mark.reproducibility
 def test_failed_audit_rechecks_the_raw_snapshot_before_releasing_facts(
     isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
 ) -> None:

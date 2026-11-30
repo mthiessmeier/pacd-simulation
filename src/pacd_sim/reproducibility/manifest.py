@@ -569,6 +569,14 @@ def write_sha256s(
 ) -> Path:
     """Create the conventional checksum list with a diagnostic-label header."""
     target = assert_write_path(Path(run_dir) / "SHA256SUMS.txt", workspace_root)
+    encoded = checksum_index_bytes(hashes)
+    with target.open("xb") as handle:
+        handle.write(encoded)
+    return target
+
+
+def checksum_index_bytes(hashes: Mapping[str, str]) -> bytes:
+    """Canonical physical checksum index retained before the final manifest write."""
     lines = [f"# evidence_label={EVIDENCE_LABEL}"]
     for relative_name, digest in sorted(hashes.items()):
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -577,6 +585,4 @@ def write_sha256s(
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"Unsafe checksum path: {relative_name}")
         lines.append(f"{digest}  {relative.as_posix()}")
-    with target.open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(lines) + "\n")
-    return target
+    return ("\n".join(lines) + "\n").encode("utf-8")

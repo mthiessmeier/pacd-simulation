@@ -27,7 +27,7 @@ from pacd_sim.reproducibility.evidence_validation import (
     _validate_raw_row_semantics,
     _validate_raw_strings,
 )
-from pacd_sim.reproducibility.manifest import semantic_events_hash
+from pacd_sim.reproducibility.manifest import checksum_index_bytes, semantic_events_hash
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.raw_prefix import CapturedPrefix, UnavailablePrefix
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
@@ -98,17 +98,27 @@ def reconstruct_failed_audit(
             encoded_hashes["raw/events.parquet"],
         ):
             raise FailedAuditUnavailable("failed_manifest_prefix_conflict")
+    index, index_identity = _bounded_file(run.final / "SHA256SUMS.txt", 65536)
     rows, raw_hash = _reconstruct_raw(
         run,
         config,
         attempt.seed,
         manifest,
         encoded_hashes,
-        [identity for _, _, identity in files.values()],
+        [index_identity, *(identity for _, _, identity in files.values())],
         prefix=False,
     )
     if raw_hash != manifest["raw_semantic_hash"]:
         raise FailedAuditUnavailable("failed_raw_replay_mismatch")
+    # Failure retention amends only these two manifest fields. Recompute the earlier
+    # document fingerprint to match it and both physical peers to the writer's index.
+    original = dict(manifest)
+    original.pop("failure_type")
+    original["completion_status"] = "COMPLETED"
+    if index != checksum_index_bytes(
+        encoded_hashes | {"manifest.json": canonical_sha256(original)}
+    ):
+        raise FailedAuditUnavailable("failed_writer_index_mismatch")
     return reconstructed_safety(
         rows,
         {
@@ -116,12 +126,26 @@ def reconstruct_failed_audit(
             "run_id": run.run_id,
             "failure_status_sha256": terminal.status_sha256,
             "failure_manifest_sha256": terminal.manifest_sha256,
+            "writer_checksum_index_sha256": hashlib.sha256(index).hexdigest(),
             "jsonl_sha256": encoded_hashes["raw/events.jsonl"],
             "parquet_sha256": encoded_hashes["raw/events.parquet"],
             "raw_semantic_sha256": manifest["raw_semantic_hash"],
             "raw_row_count": len(rows),
         },
     )
+
+
+def _bounded_file(path: Path, limit: int) -> tuple[bytes, _StableParquetIdentity]:
+    if path_has_symlink_or_reparse(path):
+        raise FailedAuditUnavailable("failed_audit_file_indirect")
+    with path.open("rb") as handle:
+        identity = _opened_parquet_identity(path, handle)
+        if identity.size > limit:
+            raise FailedAuditUnavailable("failed_audit_size_invalid")
+        data = handle.read(identity.size + 1)
+        if len(data) != identity.size or not _parquet_identity_is_stable(identity, handle):
+            raise FailedAuditUnavailable("failed_audit_file_changed")
+    return data, identity
 
 
 def _reconstruct_raw(
@@ -137,17 +161,8 @@ def _reconstruct_raw(
     errors: list[str] = []
     peers = {}
     for name in ("raw/events.jsonl", "raw/events.parquet"):
-        path = run.final / name
-        if path_has_symlink_or_reparse(path):
-            raise FailedAuditUnavailable("failed_raw_indirect")
-        with path.open("rb") as handle:
-            identity = _opened_parquet_identity(path, handle)
-            if identity.size > _MAX_RAW_ARTIFACT_BYTES:
-                raise FailedAuditUnavailable("failed_raw_bounds_invalid")
-            data = handle.read(identity.size + 1)
-            if len(data) != identity.size or not _parquet_identity_is_stable(identity, handle):
-                raise FailedAuditUnavailable("failed_raw_changed")
-            identities.append(identity)
+        data, identity = _bounded_file(run.final / name, _MAX_RAW_ARTIFACT_BYTES)
+        identities.append(identity)
         if hashlib.sha256(data).hexdigest() != encoded_hashes[name]:
             raise FailedAuditUnavailable("failed_raw_digest_mismatch")
         peers[name] = data
