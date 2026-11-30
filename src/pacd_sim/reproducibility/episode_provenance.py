@@ -1,9 +1,10 @@
 """Content identities observed in a single verified diagnostic snapshot."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from pydantic import Field
 
+from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.schema import NonemptyText, Sha256Digest, Signed64Count, StableId, StrictFrozenModel
 
 
@@ -39,3 +40,47 @@ class EpisodeProvenance(StrictFrozenModel):
     manifest_sha256: Sha256Digest
     raw_events: RawEventDigests
     episode_summary: SummaryDigests
+
+
+class EmbeddedRegistryDigests(StrictFrozenModel):
+    scenario_settings: Sha256Digest
+    topology: Sha256Digest
+    missions: Sha256Digest
+    scripted_adversary_events: Sha256Digest
+
+    @classmethod
+    def from_scenario(cls, scenario: dict[str, object]) -> "EmbeddedRegistryDigests":
+        """Partition the verified source fields while preserving each list's order and omissions."""
+        topology = {
+            "identities",
+            "sessions",
+            "services",
+            "assets",
+            "credentials",
+            "dependencies",
+            "availability_model",
+        }
+        missions = {"missions", "critical_mission_ids"}
+        events = cast(list[dict[str, object]], scenario["events"])
+        settings = {k: v for k, v in scenario.items() if k not in topology | missions | {"events"}}
+        settings["events"] = [event for event in events if event["kind"] != "simulated_adversary"]
+        return cls(
+            scenario_settings=canonical_sha256(settings),
+            topology=canonical_sha256({k: scenario[k] for k in topology if k in scenario}),
+            missions=canonical_sha256({k: scenario[k] for k in missions if k in scenario}),
+            scripted_adversary_events=canonical_sha256(
+                {"events": [event for event in events if event["kind"] == "simulated_adversary"]}
+            ),
+        )
+
+
+class RegistryProvenance(StrictFrozenModel):
+    format: Literal["pacd-embedded-registry-provenance-v1"] = "pacd-embedded-registry-provenance-v1"
+    evidence_label: Literal["NON_REPORTABLE_DIAGNOSTIC"] = "NON_REPORTABLE_DIAGNOSTIC"
+    run_id: StableId
+    configuration_sha256: Sha256Digest
+    manifest_sha256: Sha256Digest
+    code_commit: Annotated[str, Field(pattern=r"^[a-f0-9]{40}$", max_length=40)]
+    scenario_sha256: Sha256Digest
+    ordered_events_sha256: Sha256Digest
+    registries: EmbeddedRegistryDigests

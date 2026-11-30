@@ -149,6 +149,11 @@ def _parser() -> argparse.ArgumentParser:
         help="show verified candidate, simulated review and dispatch decisions and their policy",
     )
     verify.add_argument(
+        "--show-registry-provenance",
+        action="store_true",
+        help="Return the verified content identities of the embedded scenario registries.",
+    )
+    verify.add_argument(
         "--show-episode-provenance",
         action="store_true",
         help="show verified raw and summary digests, scenario, condition and revision",
@@ -316,6 +321,7 @@ def _verify_command(arguments: argparse.Namespace) -> int:
         repo_root=repository,
         include_event_sequence=arguments.show_event_sequence,
         include_episode_provenance=arguments.show_episode_provenance,
+        include_registry_provenance=arguments.show_registry_provenance,
         include_policy_trace=arguments.show_policy_trace,
         include_sensor_coverage=arguments.show_sensor_coverage,
     )

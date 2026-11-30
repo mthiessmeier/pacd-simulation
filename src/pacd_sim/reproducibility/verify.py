@@ -31,7 +31,11 @@ from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.summarize import EpisodeRecord, summary_from_raw_table
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_sha256
-from pacd_sim.reproducibility.episode_provenance import EpisodeProvenance
+from pacd_sim.reproducibility.episode_provenance import (
+    EmbeddedRegistryDigests,
+    EpisodeProvenance,
+    RegistryProvenance,
+)
 from pacd_sim.reproducibility.evidence_validation import (
     strict_json_loads,
     validate_retained_evidence,
@@ -128,6 +132,7 @@ class VerificationResult:
     event_sequence: tuple[EventConfig, ...] | None = None
     limitations: RunLimitations | None = None
     episode_provenance: EpisodeProvenance | None = None
+    registry_provenance: RegistryProvenance | None = None
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
 
@@ -141,6 +146,7 @@ class VerificationResult:
                 "event_sequence",
                 "limitations",
                 "episode_provenance",
+                "registry_provenance",
                 "policy_trace",
                 "sensor_coverage",
             }
@@ -151,6 +157,8 @@ class VerificationResult:
             value["limitations"] = self.limitations.model_dump()
         if self.episode_provenance is not None:
             value["episode_provenance"] = self.episode_provenance.model_dump()
+        if self.registry_provenance is not None:
+            value["registry_provenance"] = self.registry_provenance.model_dump()
         if self.policy_trace is not None:
             value["policy_trace"] = self.policy_trace.model_dump(mode="json")
         if self.sensor_coverage is not None:
@@ -422,6 +430,7 @@ def _verify_run_impl(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
     include_observations: bool = False,
@@ -1031,6 +1040,22 @@ def _verify_run_impl(
                     _build_policy(definition),
                 ),
             )
+        if include_registry_provenance:
+            governed_scenario = cast(dict[str, object], canonical_config["scenario"])
+            result = replace(
+                result,
+                registry_provenance=RegistryProvenance.model_validate(
+                    {
+                        "run_id": root.name,
+                        "configuration_sha256": expected_summary["config_hash"],
+                        "manifest_sha256": artifact_snapshots["manifest.json"].sha256,
+                        "code_commit": manifest["code_commit"],
+                        "scenario_sha256": canonical_sha256(governed_scenario),
+                        "ordered_events_sha256": canonical_sha256(governed_scenario["events"]),
+                        "registries": EmbeddedRegistryDigests.from_scenario(governed_scenario),
+                    }
+                ),
+            )
         if include_episode_provenance:
             # Reuse the same authenticated documents and stable file snapshots as regeneration.
             # No new file belongs to the receipt and no post-verification read is necessary.
@@ -1231,6 +1256,7 @@ def verify_run_with_summary(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
     include_observations: bool = False,
@@ -1264,6 +1290,7 @@ def verify_run_with_summary(
             repo_root=repo_root,
             include_event_sequence=include_event_sequence,
             include_episode_provenance=include_episode_provenance,
+            include_registry_provenance=include_registry_provenance,
             include_policy_trace=include_policy_trace,
             include_sensor_coverage=include_sensor_coverage,
             include_observations=include_observations,
@@ -1312,6 +1339,7 @@ def verify_run(
     repo_root: Path | str | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
+    include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
 ) -> VerificationResult:
@@ -1322,6 +1350,7 @@ def verify_run(
         repo_root=repo_root,
         include_event_sequence=include_event_sequence,
         include_episode_provenance=include_episode_provenance,
+        include_registry_provenance=include_registry_provenance,
         include_policy_trace=include_policy_trace,
         include_sensor_coverage=include_sensor_coverage,
     )
