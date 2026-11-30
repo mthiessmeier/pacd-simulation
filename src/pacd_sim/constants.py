@@ -161,7 +161,11 @@ LIMITATIONS_MISSION_FILE: Final = "diagnostic_limitations_mission.yaml"
 SERVICE_INTERRUPTION_FILE: Final = "diagnostic_service_interruptions.yaml"
 STALE_SERVICE_REVIEW_FILE: Final = "diagnostic_service_interruptions_stale.yaml"
 CREDENTIAL_LIFECYCLE_FILE: Final = "diagnostic_credential_lifecycle.yaml"
-PASSIVE_SOURCE_FILES: Final = ("diagnostic_sensor_fabric.yaml", "diagnostic_sensor_outage.yaml")
+PASSIVE_SOURCE_FILES: Final = (
+    "diagnostic_sensor_fabric.yaml",
+    "diagnostic_sensor_outage.yaml",
+    "diagnostic_sensor_half_delivery.yaml",
+)
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,

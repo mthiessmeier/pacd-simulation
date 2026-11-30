@@ -273,6 +273,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include time-integrated mission loss weighted by criticality for guarded episodes",
     )
     metrics.add_argument(
+        "--telemetry-degradation",
+        action="store_true",
+        help="compare observed passive sensor loss levels in a pinned development plan",
+    )
+    metrics.add_argument(
         "--recovery-distribution",
         action="store_true",
         help="show mission recovery durations and censored bounds within a verified episode",
@@ -427,6 +432,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         ):
             flag = "--terminal-evidence" if arguments.terminal_evidence else "--execution-outcomes"
             raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
+        if arguments.telemetry_degradation and (
+            arguments.plan is None or arguments.plan_sha256 is None
+        ):
+            raise ValueError("--telemetry-degradation requires --plan and --plan-sha256")
         if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--fairness-modes requires --plan and --plan-sha256")
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
@@ -456,6 +465,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_execution_outcomes=arguments.execution_outcomes,
                     include_terminal_evidence=arguments.terminal_evidence,
                     include_paired_resources=arguments.paired_resources,
+                    include_telemetry_degradation=arguments.telemetry_degradation,
                     include_recovery_distribution=arguments.recovery_distribution,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,

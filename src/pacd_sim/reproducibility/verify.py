@@ -31,6 +31,7 @@ from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.source_conflict import source_conflict
 from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
+from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_loss_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
@@ -218,6 +219,7 @@ class VerifiedSummary:
     parquet_sha256: str
     observations: tuple[BaselineObservation, ...] = ()
     comparison_inputs: ComparisonInputs | None = None
+    loss_input: MatchedLossInput | None = None
     guarded_review: dict[str, object] | None = None
     evidence_readings: tuple[EvidenceReading, ...] = ()
     coordination_evidence: CoordinationEvidence | None = None
@@ -1373,6 +1375,9 @@ def _verify_run_impl(
             and guarded_review is not None
             and isinstance(baseline_definition, Mapping)
             and baseline_definition.get("name") in MATCHED_REVIEW_NAMES
+            else None,
+            loss_input=matched_loss_input(canonical_config, raw_hash)
+            if include_comparison_inputs and raw_hash is not None
             else None,
             comparison_inputs=ComparisonInputs.from_inputs(
                 canonical_config, seed_registry, cast(str, manifest["code_commit"])

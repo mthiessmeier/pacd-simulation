@@ -33,6 +33,7 @@ from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
 )
+from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, telemetry_degradation
 from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
@@ -91,6 +92,7 @@ class Outcome:
     mode_binding: RunModeBinding | None = None
     unit_validation: dict[str, object] | None = None
     fixture_scope: FixtureScope | None = None
+    loss_input: MatchedLossInput | None = None
     terminal_source: dict[str, object] | None = None
 
 
@@ -169,6 +171,7 @@ def _final_outcome(
                     control_responses=summary.control_responses,
                 ),
                 observed=summary.comparison_inputs,
+                loss_input=summary.loss_input,
                 seed_identity=verified.seed_identity,
                 mode_binding=verified.mode_binding,
                 unit_validation=verified.unit_validation,
@@ -523,6 +526,7 @@ def registered_metrics(
     include_execution_outcomes: bool = False,
     include_terminal_evidence: bool = False,
     include_recovery_distribution: bool = False,
+    include_telemetry_degradation: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
@@ -542,6 +546,8 @@ def registered_metrics(
         raise ValueError("Registered negative controls require a pinned comparison plan")
     if include_control_responses and (not planned or expected_digest is None):
         raise ValueError("Registered control responses require a pinned comparison plan")
+    if include_telemetry_degradation and (not planned or expected_digest is None):
+        raise ValueError("Telemetry degradation requires a pinned comparison plan")
     if include_fairness_modes and (not planned or expected_digest is None):
         raise ValueError("Fairness modes require a pinned comparison plan")
     if planned:
@@ -562,6 +568,7 @@ def registered_metrics(
     if paired and expected_digest is None:
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
+    loss_inputs: dict[str, MatchedLossInput] = {}
     scripts = (
         declared_scripts(repo, (a.expected for a in register.attempts))
         if include_negative_controls and isinstance(register, ComparisonPlan)
@@ -608,6 +615,12 @@ def registered_metrics(
             pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
         metric = outcome.metrics
+        if (
+            include_telemetry_degradation
+            and outcome.status == "COMPLETED"
+            and outcome.loss_input is not None
+        ):
+            loss_inputs[attempt.attempt_id] = outcome.loss_input
         if metric is not None and include_recovery_distribution:
             metric = with_recovery_distribution(metric)
         if metric is not None:
@@ -707,6 +720,8 @@ def registered_metrics(
             "fraction_of_candidate_actions",
         ),
     }
+    if include_telemetry_degradation and isinstance(register, ComparisonPlan):
+        report["telemetry_degradation"] = telemetry_degradation(register, rows, loss_inputs)
     if include_recovery_distribution and isinstance(register, ComparisonPlan):
         report["planned_recovery_distributions"] = planned_recovery_distributions(register, rows)
     pair_rows: list[dict[str, object]] = []
