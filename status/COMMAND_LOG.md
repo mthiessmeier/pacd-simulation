@@ -59,3 +59,8 @@ Commands are recorded without credentials or unrelated environment data. State-c
 ## 2026-11-21 · Increment 1
 
 The workspace's `review/phase2-i1-20261121` directory retains individual command arguments, working directory, start/end times, exit codes and output hashes for the builder gates. The local reviewer packet contains a sanitized command log. Baseline discovery used `git status --short --branch`, `git ls-remote --heads --tags origin` and private `gh pr list --state all`. The offline lock check, frozen sync and baseline doctor returned 0. The fresh `pip-audit --local --skip-editable` returned 1. A new seed-424242 run from the accepted commit verified with matching retained raw and summary semantic hashes. The candidate guide provides commands for new run identities.
+
+
+## November 30 mission, sensing and verification campaign
+
+The private workspace packet `review/mission-campaign-20261130` holds the original and replacement command identities, separated streams and exit status where retained, frozen gate logs, source and deployment readback, both independent reviews, and the restore record. Its `DELIVERY.md` is the continuation handoff. Original failure records with incomplete streams are labeled there. Local and hosted failures at intermediate revisions remain attributable to those revisions. The passive-grid cohort changed only with the additional static half-delivery fixture.
