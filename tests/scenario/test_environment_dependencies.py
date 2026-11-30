@@ -156,6 +156,7 @@ def test_optional_fields_preserve_scenario_wire_hash_and_schema() -> None:
         "sensing_operator",
         "critical_mission_ids",
         "profile_beliefs",
+        "limitations_profile",
     }
     for schema in (
         ScenarioConfig.model_json_schema(),
@@ -181,6 +182,8 @@ def test_optional_fields_preserve_scenario_wire_hash_and_schema() -> None:
         assert selected["items"] == schema["$defs"]["MissionConfig"]["properties"]["id"]
         assert schema["properties"]["guarded_review"]["$ref"] == "#/$defs/GuardedReviewConfig"
         assert schema["properties"]["availability_model"]["const"] == "required_dependencies_v1"
+        profile = schema["properties"]["limitations_profile"]
+        assert profile["type"] == "string" and profile["const"] == "diagnostic_v1"
     wire_hashes = set()
     variations: tuple[dict[str, object], ...] = (
         {},
