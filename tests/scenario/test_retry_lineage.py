@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.harness import run as harness
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.manifest import write_manifest
 
 from .test_approval_burden import Command
 from .test_comparison_plan import example
@@ -155,12 +156,11 @@ def test_retry_binds_late_failed_manifest_and_prioritizes_an_occupied_receipt(
     path = ws.root / "sibling-retries.json"
     path.write_bytes(canonical_json_bytes(plan))
     args = ["--plan", str(path), "--plan-sha256", hashlib.sha256(path.read_bytes()).hexdigest()]
-    writer = harness.write_manifest
 
     def late_failure(
         run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
     ) -> Path:
-        writer(run_dir, manifest, workspace_root=workspace_root)
+        write_manifest(run_dir, manifest, workspace_root=workspace_root)
         raise RuntimeError("controlled failure after manifest creation")
 
     with monkeypatch.context() as context:
