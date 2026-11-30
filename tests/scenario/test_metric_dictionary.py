@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,12 @@ from reproducibility.test_diagnostic_replay import _refresh_integrity_closure
 from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.configuration import MetricConfig
 from pacd_sim.constants import DICTIONARY_METRIC_FILE
+from pacd_sim.harness import run as harness
 from pacd_sim.harness.run import load_yaml_config, validate_diagnostic_configuration_files
 from pacd_sim.metrics import registered
 from pacd_sim.reproducibility import metric_definition
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.manifest import RunManifest
+from pacd_sim.reproducibility.manifest import RunManifest, write_manifest
 
 from .test_approval_burden import Command
 from .test_comparison_plan import example
@@ -78,14 +80,13 @@ def test_verified_dictionary_binds_original_source_and_actual_rules(
     # even when a caller keeps the draft version, metric input and original receipt.
     changed = ws.root / "changed-calculations"
     shutil.copytree(package, changed, ignore=shutil.ignore_patterns("__pycache__"))
-    for name in sources:
-        raw = (package / name).read_text(encoding="utf-8")
-        if name == "metrics/summarize.py":
-            assert 'row.get("event_type") == event_type' in raw
-            raw = raw.replace(
-                'row.get("event_type") == event_type', 'row.get("event_type") != event_type'
-            )
-        (changed / name).write_text(raw, encoding="utf-8")
+    calculator = changed / "metrics/summarize.py"
+    raw = calculator.read_text(encoding="utf-8")
+    assert 'row.get("event_type") == event_type' in raw
+    calculator.write_text(
+        raw.replace('row.get("event_type") == event_type', 'row.get("event_type") != event_type'),
+        encoding="utf-8",
+    )
     with monkeypatch.context() as patch:
         patch.setattr(metric_definition, "files", lambda _: changed)
         assert metric_definition.calculation_rules_sha256() != identity["calculation_sha256"]
@@ -114,6 +115,7 @@ def test_dictionary_aggregation_preserves_slots_and_legacy_wire(
     for i, slot in enumerate(attempts):
         if i == 0 or not legacy_member:
             slot["expected"]["config_sha256"] = expected["config_hash"]
+            slot["expected"]["metric_dictionary_sha256"] = expected["metric_dictionary_sha256"]
             slot["cell_id"] = "dictionary"
     plan = ComparisonPlan.model_validate(doc)
     path = ws.root / "var/tmp/metric-dictionary-plan.json"
@@ -191,6 +193,14 @@ def test_mixed_verified_identities_withhold_paired_and_all_slot_aggregates(
 ) -> None:
     ws = isolated_workspace
     doc = paired_plan(ws, DICTIONARY_METRIC_FILE)
+    for slot in doc["attempts"]:
+        governed = validate_diagnostic_configuration_files(
+            ws.repo_root,
+            scenario_file="diagnostic_guarded_benign.yaml",
+            defender_file=slot["expected"]["condition"].removesuffix("_v1") + ".yaml",
+            metric_file=DICTIONARY_METRIC_FILE,
+        )
+        slot["expected"]["metric_dictionary_sha256"] = governed["metric_dictionary_sha256"]
     plan = ComparisonPlan.model_validate(doc)
     path = ws.root / "var/tmp/dictionary-pairs.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -237,3 +247,83 @@ def test_mixed_verified_identities_withhold_paired_and_all_slot_aggregates(
         "negative_controls",
     ):
         assert mixed[key] is None
+
+
+@pytest.mark.reproducibility
+@pytest.mark.parametrize("legacy_succeeds", [True, False])
+def test_dictionary_noncompletion_cannot_supply_an_unidentified_all_slot_total(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy_succeeds: bool,
+) -> None:
+    ws = isolated_workspace
+    doc = example(ws)
+    assert canonical_sha256(ComparisonPlan.model_validate(doc)) == canonical_sha256(doc)
+    governed = validate_diagnostic_configuration_files(
+        ws.repo_root, metric_file=DICTIONARY_METRIC_FILE
+    )
+    first, legacy = doc["attempts"][:2]
+    first["expected"]["config_sha256"] = governed["config_hash"]
+    first["cell_id"] = "identified"
+    source = ws.config_root / "metrics" / DICTIONARY_METRIC_FILE
+    path = ws.root / "dictionary-failures.json"
+
+    def save_plan() -> list[str]:
+        plan = ComparisonPlan.model_validate(doc)
+        path.write_bytes(canonical_json_bytes(plan))
+        return ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+
+    for pin in (None, "0" * 64):
+        if pin is not None:
+            first["expected"]["metric_dictionary_sha256"] = pin
+        command(
+            "diagnostic",
+            *save_plan(),
+            "--metrics",
+            str(source),
+            "--invocation-id",
+            first["invocation_id"],
+            code=2,
+        )
+        assert not (ws.root / "var/invocations").exists()
+    first["expected"]["metric_dictionary_sha256"] = governed["metric_dictionary_sha256"]
+    args = save_plan()
+    view = ["metrics", *args, "--attempt-safety", "--negative-controls"]
+    absent = command(*view)
+    assert absent["status_counts"]["INCOMPLETE"] == 5
+    assert absent["attempt_safety"] is None and absent["negative_controls"] is None
+
+    def fail(
+        run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
+    ) -> Path:
+        write_manifest(run_dir, manifest, workspace_root=workspace_root)
+        raise RuntimeError("controlled interruption following the producer manifest")
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(harness, "write_manifest", fail)
+        command(
+            "diagnostic",
+            *args,
+            "--invocation-id",
+            first["invocation_id"],
+            "--metrics",
+            str(source),
+            code=1,
+        )
+        if not legacy_succeeds:
+            command("diagnostic", *args, "--invocation-id", legacy["invocation_id"], code=1)
+    if legacy_succeeds:
+        command("diagnostic", *args, "--invocation-id", legacy["invocation_id"])
+    report = command(*view)
+    assert [row["status"] for row in report["attempts"]] == [
+        "FAILED",
+        "COMPLETED" if legacy_succeeds else "FAILED",
+        *(["INCOMPLETE"] * 3),
+    ]
+    assert report["all_slot_metric_exclusion"] == "unverified_definition_for_noncompletion"
+    assert report["attempt_safety"] is None and report["negative_controls"] is None
+    assert [
+        r["attempt_safety"]["counts"]["policy_prohibitions"] for r in report["attempts"][:2]
+    ] == [1, 1]
+    assert (report["observed_counts"] is not None) == legacy_succeeds

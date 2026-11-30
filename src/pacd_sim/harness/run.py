@@ -128,7 +128,10 @@ from pacd_sim.reproducibility.manifest import (
     write_manifest,
     write_sha256s,
 )
-from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
+from pacd_sim.reproducibility.metric_definition import (
+    MetricDefinitionIdentity,
+    enrollment_definition,
+)
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_exact_control_path,
@@ -913,6 +916,7 @@ def validate_diagnostic_configuration_files(
         "seed_registry_hash": canonical_sha256(seed_registry),
         "baseline_definition_hash": canonical_sha256(baseline_definition),
         "metric_definition_hash": canonical_sha256(metric_definition),
+        **enrollment_definition(metric_definition),
     }
 
 

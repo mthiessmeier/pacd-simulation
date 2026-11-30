@@ -52,3 +52,14 @@ def calculation_rules_sha256() -> str:
             for name, resource in resources.items()
         }
     )
+
+
+def enrollment_definition(metric_input: Mapping[str, object]) -> dict[str, str]:
+    """Only a dictionary-enrolled input expands the existing comparison contract."""
+    if "metric_dictionary" not in metric_input:
+        return {}
+    return {
+        "metric_dictionary_sha256": canonical_sha256(
+            MetricDefinitionIdentity.from_config(metric_input)
+        )
+    }

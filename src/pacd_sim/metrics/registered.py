@@ -544,10 +544,28 @@ def registered_metrics(
     }
     pair_rows: list[dict[str, object]] = []
     identified = sorted(identity for identity in definitions if identity is not None)
+    declared = (
+        sorted(
+            {
+                a.expected.metric_dictionary_sha256
+                for a in register.attempts
+                if a.expected.metric_dictionary_sha256 is not None
+            }
+        )
+        if isinstance(register, ComparisonPlan)
+        else []
+    )
     mixed = len(definitions) > 1
-    if identified:
+    if identified or declared:
         report["metric_definition_aggregation"] = {
-            "status": "withheld_incompatible_definitions" if mixed else "matched",
+            "status": (
+                "withheld_incompatible_definitions"
+                if mixed
+                else "matched"
+                if identified
+                else "unversioned_or_unobserved"
+            ),
+            "declared_definition_sha256": declared,
             "verified_definition_sha256": identified,
             "includes_unversioned_completion": None in definitions,
         }
@@ -573,9 +591,9 @@ def registered_metrics(
         report["format"] = "pacd-development-comparison-metrics-v3"
     # Failed or absent slots have no verified calculation identity. Retain their individual
     # observations, but do not pool them with identified measurements in an all-slot endpoint.
-    all_slots_compatible = not mixed and (not identified or completed == len(rows))
+    all_slots_compatible = not mixed and (not (identified or declared) or completed == len(rows))
     if (
-        identified
+        (identified or declared)
         and completed != len(rows)
         and (include_negative_controls or include_attempt_safety)
     ):

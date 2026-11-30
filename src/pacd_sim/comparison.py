@@ -8,6 +8,7 @@ from pydantic import Field, field_validator, model_validator
 from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES, diagnostic_pair_supported
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.metric_definition import enrollment_definition
 from pacd_sim.schema import Sha256Digest, Signed64Count, StrictFrozenModel
 
 type PlanId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
@@ -26,6 +27,16 @@ class ComparisonInputs(StrictFrozenModel):
     config_sha256: Sha256Digest
     seed_registry_sha256: Sha256Digest
     events_sha256: Sha256Digest
+    metric_dictionary_sha256: Sha256Digest | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("metric_dictionary_sha256", mode="before")
+    @classmethod
+    def _require_declared_digest(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit the definition pin for an unversioned input")
+        return value
 
     @classmethod
     def from_inputs(
@@ -34,6 +45,7 @@ class ComparisonInputs(StrictFrozenModel):
         """Identify actual governed input content, including the ordered exogenous script."""
         scenario = config["scenario"]
         baseline = config["baseline_definition"]
+        metric_input = config.get("metric_definition")
         if not isinstance(scenario, Mapping) or not isinstance(baseline, Mapping):
             raise ValueError("Missing governed scenario or condition")
         return cls(
@@ -43,6 +55,7 @@ class ComparisonInputs(StrictFrozenModel):
             config_sha256=canonical_sha256(config),
             seed_registry_sha256=canonical_sha256(seed_registry),
             events_sha256=canonical_sha256(scenario["events"]),
+            **(enrollment_definition(metric_input) if isinstance(metric_input, Mapping) else {}),
         )
 
 
