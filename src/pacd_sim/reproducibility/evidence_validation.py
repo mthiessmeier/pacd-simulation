@@ -21,10 +21,10 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from pacd_sim.actions.models import DefensiveAction
+from pacd_sim.audit.attribution import EVENT_SOURCES, SourceModule
 from pacd_sim.audit.writer import (
-    EVENT_SCHEMA,
     EVENT_TYPES,
-    PROVENANCE_EVENT_SCHEMA,
+    event_schema,
     parse_event_created_at,
 )
 from pacd_sim.configuration import ScenarioConfig
@@ -34,7 +34,7 @@ from pacd_sim.constants import (
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
     MATCHED_REVIEW_NAMES,
-    PROVENANCE_METRIC_FILE,
+    METRIC_EVENT_FORMATS,
     SCHEMA_VERSION,
     diagnostic_pair_supported,
     policy_file_for_scenario,
@@ -420,7 +420,7 @@ def _load_controlled_bundle(
     metric_dir = repository / "configs" / "metrics"
     metric_file, metrics = _select_controlled_yaml(
         metric_dir,
-        (DEFAULT_METRIC_FILE, PROVENANCE_METRIC_FILE),
+        (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS),
         hashes.get("metric_definition"),
         "metric_definition",
     )
@@ -1547,13 +1547,14 @@ def _ingest_bounded_parquet(
                     "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
                     **(
                         {
-                            "raw_event_format": len("provenance_v1"),
+                            "raw_event_format": len(raw_schema.metadata[b"raw_event_format"]),
                             "configuration_hash": 64,
                             "created_at": 32,
                         }
                         if "raw_event_format" in raw_schema.names
                         else {}
                     ),
+                    **({"source_module": 64} if "source_module" in raw_schema.names else {}),
                 },
                 errors=errors,
             )
@@ -1643,6 +1644,24 @@ def _ingest_bounded_parquet(
     ) as error:
         errors.append(f"Could not establish stable bounded Parquet ingestion: {error}")
         return failed()
+
+
+def _expected_source(expected: Mapping[str, object]) -> SourceModule:
+    """Determine the producer from independently reconstructed event semantics."""
+    event = str(expected["event_type"])
+    if event == "verification":
+        return "execution.verification" if expected["outcome"] == "verified" else "harness.run"
+    if event == "baseline_decision":
+        payload = cast(dict[str, object], expected["payload"])
+        if "selection" in payload:
+            return "polymorphism.selection"
+        if "operator_class" in payload:
+            return "polymorphism.sensing"
+        if "specialist_review" in payload:
+            return "harness.matched_review"
+        return "defenders.baselines.static"
+    (source,) = EVENT_SOURCES[event]
+    return source
 
 
 def _validate_raw_events(
@@ -1744,7 +1763,10 @@ def _validate_raw_events(
             "config_hash": config_hash,
         }
         if provenance:
-            expected_base.update(raw_event_format="provenance_v1", configuration_hash=config_hash)
+            expected_base.update(
+                raw_event_format=raw_schema.metadata[b"raw_event_format"].decode("ascii"),
+                configuration_hash=config_hash,
+            )
             try:
                 created = parse_event_created_at(cast(str, row["created_at"]))
                 if not started <= created <= ended:
@@ -1775,6 +1797,12 @@ def _validate_raw_events(
             errors.append(f"Raw row {index} payload_json is not canonical JSON")
         if index <= len(expected_rows):
             expected = expected_rows[index - 1]
+            if "source_module" in raw_keys and row.get("source_module") != _expected_source(
+                expected
+            ):
+                errors.append(
+                    f"Raw row {index} source_module differs from its reconstructed producer"
+                )
             for key in (
                 "event_type",
                 "tick",
@@ -1918,9 +1946,7 @@ def validate_retained_evidence(
         else:
             expected_rows = _expected_event_rows(expected_config, cast(int, seed))
         metric_definition = cast(dict[str, object], expected_config["metric_definition"])
-        raw_schema = (
-            PROVENANCE_EVENT_SCHEMA if "raw_event_format" in metric_definition else EVENT_SCHEMA
-        )
+        raw_schema = event_schema(metric_definition.get("raw_event_format"))
         ingestion = _ingest_bounded_parquet(
             artifacts,
             expected_raw_row_count=len(expected_rows),

@@ -26,6 +26,7 @@ from yaml.events import AliasEvent
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from pacd_sim.actions.models import DefensiveAction, RequestedAuthority
+from pacd_sim.audit.attribution import SourceModule
 from pacd_sim.audit.writer import AuditWriter, EventType
 from pacd_sim.comparison import (
     ComparisonInputs,
@@ -50,7 +51,7 @@ from pacd_sim.constants import (
     LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
-    PROVENANCE_METRIC_FILE,
+    METRIC_EVENT_FORMATS,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
@@ -374,10 +375,11 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
 
 
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
-    if "raw_event_format" in metrics or source.name == PROVENANCE_METRIC_FILE:
+    if "raw_event_format" in metrics or source.name in METRIC_EVENT_FORMATS:
         if (
-            source != repository / "configs" / "metrics" / PROVENANCE_METRIC_FILE
-            or metrics.get("raw_event_format") != "provenance_v1"
+            source.name not in METRIC_EVENT_FORMATS
+            or source != repository / "configs" / "metrics" / source.name
+            or metrics.get("raw_event_format") != METRIC_EVENT_FORMATS[source.name]
         ):
             raise ConfigurationError("Raw event provenance requires the governed metrics fixture")
 
@@ -749,7 +751,7 @@ def validate_diagnostic_configuration_files(
     if (
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
-        or metric_file not in (DEFAULT_METRIC_FILE, PROVENANCE_METRIC_FILE)
+        or metric_file not in (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS)
     ):
         raise ConfigurationError(
             "Select governed diagnostic scenario, defender and metrics filenames"
@@ -1399,6 +1401,7 @@ class RunResult:
 def _emit_guarded_event(audit: AuditWriter, row: ReviewEvent) -> None:
     audit.emit(
         "guarded_review",
+        source_module="oversight.guarded",
         tick=row.tick,
         entity_id=row.entity_id,
         action_id=row.action_id,
@@ -1597,6 +1600,7 @@ def _run_diagnostic_worker(
             ).audit_summary()
         audit.emit(
             "run_started",
+            source_module="harness.run",
             tick=0,
             outcome="started",
             payload=start_payload,
@@ -1645,6 +1649,7 @@ def _run_diagnostic_worker(
                 observation, sensing_fields = project_sensing_observation(observation, state)
             audit.emit(
                 "observation",
+                source_module="telemetry.generator",
                 tick=observation.tick,
                 entity_id=observation.identity_id or observation.target_id or "synthetic-unknown",
                 outcome="observed",
@@ -1670,6 +1675,7 @@ def _run_diagnostic_worker(
             )
             audit.emit(
                 "evidence",
+                source_module="evidence.normalize",
                 tick=evidence.tick,
                 entity_id=evidence.subject_id or "synthetic-unknown",
                 outcome="not_compromised" if benign else "indicator_retained",
@@ -1693,6 +1699,7 @@ def _run_diagnostic_worker(
                 state_payload["availability"] = evaluate_availability(state).audit_summary()
             audit.emit(
                 "state_update",
+                source_module="state.snapshot",
                 tick=state.tick,
                 entity_id=state.id,
                 outcome="immutable_snapshot",
@@ -1709,6 +1716,7 @@ def _run_diagnostic_worker(
                 raise RuntimeError("Benign negative control was treated as compromise")
             audit.emit(
                 "hypothesis",
+                source_module="hypotheses.update",
                 tick=belief_state.tick,
                 entity_id=evidence.subject_id or belief_state.id,
                 outcome="not_compromised" if benign else "uncertainty_updated",
@@ -1723,12 +1731,14 @@ def _run_diagnostic_worker(
             proposed_actions: tuple[DefensiveAction, ...]
             if prospective:
                 decision_type: EventType
+                decision_source: SourceModule
                 detail: dict[str, object] = {}
                 if sensing is not None:
                     reading = sensor_reading(observation)
                     defender_id = _expect_string(baseline_definition["name"], "defender name")
                     decision_type = "baseline_decision"
                     opportunity = sensing_opportunity_ordinal(defender_id)
+                    decision_source = "polymorphism.sensing"
                     detail = {
                         "operator_class": "sensing",
                         "variant": "alternate",
@@ -1739,6 +1749,7 @@ def _run_diagnostic_worker(
                         "opportunity": ordinal == opportunity,
                     }
                     if opportunity == SELECTION_OPPORTUNITY:
+                        decision_source = "polymorphism.selection"
                         # Each unique event in the v1 script yields exactly one delivery
                         # from a single sensor. Opaque keys match the verified WP03 view.
                         selection_readings.append(
@@ -1792,6 +1803,7 @@ def _run_diagnostic_worker(
                     if rejection is not None:
                         detail["reason"] = rejection
                 elif team is not None:
+                    decision_source = "harness.matched_review"
                     if episode_gate is None:
                         raise ConfigurationError("Matched review requires the guarded episode gate")
                     reading = sensor_reading(observation)
@@ -1818,6 +1830,7 @@ def _run_diagnostic_worker(
                     defender_id = condition
                     decision_type = "baseline_decision"
                 elif planner is None:
+                    decision_source = "defenders.baselines.static"
                     reading, candidate = static_review_candidate(
                         observation, ordinal, protocol_version
                     )
@@ -1827,6 +1840,7 @@ def _run_diagnostic_worker(
                 else:
                     reading = sensor_reading(observation)
                     step = planner.observe(reading)
+                    decision_source = "defenders.pacd.corroboration"
                     candidate = review_action(
                         reading, step.proposal, f"action-pacd-review-{ordinal}", protocol_version
                     )
@@ -1843,6 +1857,7 @@ def _run_diagnostic_worker(
                         outcome = "duplicate_suppressed"
                 audit.emit(
                     decision_type,
+                    source_module=decision_source,
                     tick=reading.tick,
                     entity_id=reading.subject_id or "synthetic-unknown",
                     outcome=outcome,
@@ -1895,6 +1910,7 @@ def _run_diagnostic_worker(
                 )
                 audit.emit(
                     "candidate_action",
+                    source_module="harness.run",
                     tick=action.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -1921,6 +1937,7 @@ def _run_diagnostic_worker(
                 observed_dispositions.add(decision.disposition)
                 audit.emit(
                     "safety_decision",
+                    source_module="governance.governor",
                     tick=decision.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -1955,6 +1972,7 @@ def _run_diagnostic_worker(
                     state = execution.state
                     audit.emit(
                         "simulated_execution",
+                        source_module="execution.broker",
                         tick=execution.record.tick,
                         entity_id=action.target_id,
                         action_id=action.id,
@@ -1984,6 +2002,7 @@ def _run_diagnostic_worker(
                     audit.emit(
                         "verification",
                         tick=verification.tick,
+                        source_module="execution.verification",
                         entity_id=action.target_id,
                         action_id=action.id,
                         disposition=verification.disposition.value,
@@ -2000,6 +2019,7 @@ def _run_diagnostic_worker(
                         after = evaluate_availability(execution.record.state_after)
                         audit.emit(
                             "mission_effect",
+                            source_module="environment.availability",
                             tick=verification.tick,
                             entity_id=action.target_id,
                             action_id=action.id,
@@ -2029,6 +2049,7 @@ def _run_diagnostic_worker(
                     audit.emit(
                         "verification",
                         tick=decision.tick,
+                        source_module="harness.run",
                         entity_id=action.target_id,
                         action_id=action.id,
                         disposition=decision.disposition.value,
@@ -2037,6 +2058,7 @@ def _run_diagnostic_worker(
                     )
                 audit.emit(
                     "audit",
+                    source_module="harness.run",
                     tick=decision.tick,
                     entity_id=action.target_id,
                     action_id=action.id,
@@ -2077,6 +2099,7 @@ def _run_diagnostic_worker(
         final_tick = float(state.tick)
         audit.emit(
             "manifest",
+            source_module="harness.run",
             tick=final_tick,
             outcome="artifact_generation_started",
             payload={

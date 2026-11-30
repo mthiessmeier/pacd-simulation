@@ -14,6 +14,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from pacd_sim.actions.models import RequestedAuthority
+from pacd_sim.constants import RawEventFormat
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DiagnosticRecord,
@@ -412,7 +413,7 @@ type ReviewConfig = Annotated[
 class MetricConfig(DiagnosticRecord):
     metrics: Array[Literal["event_count", "approved_action_count", "prohibited_action_count"]]
     comparative_claims: Disabled
-    raw_event_format: Literal["provenance_v1"] | SkipJsonSchema[None] = Field(
+    raw_event_format: RawEventFormat | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
 

@@ -1,6 +1,7 @@
 """Immutable bootstrap constants."""
 
-from typing import Final
+from types import MappingProxyType
+from typing import Final, Literal
 
 EVIDENCE_LABEL: Final = "NON_REPORTABLE_DIAGNOSTIC"
 SCHEMA_VERSION: Final = "1.0"
@@ -9,6 +10,14 @@ DEFAULT_SCENARIO_FILE: Final = "diagnostic_identity_smoke.yaml"
 DEFAULT_BASELINE_FILE: Final = "diagnostic_baseline.yaml"
 DEFAULT_METRIC_FILE: Final = "diagnostic_metrics.yaml"
 PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"
+ATTRIBUTED_METRIC_FILE: Final = "diagnostic_attributed_events.yaml"
+type RawEventFormat = Literal["provenance_v1", "attributed_v1"]
+METRIC_EVENT_FORMATS: Final = MappingProxyType(
+    {
+        PROVENANCE_METRIC_FILE: "provenance_v1",
+        ATTRIBUTED_METRIC_FILE: "attributed_v1",
+    }
+)
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"
 SELECTION_BASELINE_FILES: Final = ("sensing_contextual.yaml", "sensing_scheduled.yaml")
 SENSING_BASELINE_FILES: Final = (
