@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import IsolatedWorkspace
@@ -106,6 +107,51 @@ def test_shared_numeric_seed_cannot_substitute_between_governed_allocations(
         "COMPLETED",
         "INCOMPLETE",
     ]
+
+
+@pytest.mark.negative
+def test_parent_checks_completed_worker_registry_before_issuing_receipt(
+    isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = isolated_workspace
+    folder = ws.config_root / "seeds"
+    name = "diagnostic_calibration_seeds.json"
+    original = json.loads((folder / name).read_bytes())
+    other = json.loads((folder / "diagnostic_debug_seeds.json").read_bytes())
+    doc = example(ws)
+    slots = doc["attempts"][:1]
+    doc.update(format="pacd-development-comparison-plan-v3", attempts=slots)
+    slot = slots[0]
+    slot["expected"]["seed_registry_sha256"] = canonical_sha256(original)
+    path = ws.root / "calibration.json"
+    path.write_bytes(canonical_json_bytes(doc))
+    args = ["--plan", str(path), "--plan-sha256", canonical_sha256(doc)]
+    worker = harness._run_diagnostic_worker
+
+    def inconsistent_worker(*args: Any, **kwargs: Any) -> harness.RunResult:
+        result = worker(*args, **kwargs)
+        run = result.run_dir
+        (run / "seed_registry.json").write_bytes(canonical_json_bytes(other))
+        mf = json.loads((run / "manifest.json").read_bytes())
+        mf["seed_registry_hash"] = canonical_sha256(other)
+        mf["seed_identity"].update(other["stream"], registry_sha256=canonical_sha256(other))
+        (run / "manifest.json").write_bytes(canonical_json_bytes(mf))
+        _refresh_integrity_closure(run, ("seed_registry.json",))
+        return result
+
+    monkeypatch.setattr(harness, "_run_diagnostic_worker", inconsistent_worker)
+    command(
+        "diagnostic",
+        *args,
+        "--seeds",
+        str(folder / name),
+        "--invocation-id",
+        slot["invocation_id"],
+        code=2,
+    )
+    assert not (ws.root / "var/receipts" / (slot["invocation_id"] + ".json")).exists()
+    row = command("metrics", *args)["attempts"][0]
+    assert row["status"] == "INVALID" and row["metrics"] is None
 
 
 @pytest.mark.negative

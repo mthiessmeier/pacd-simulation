@@ -4,6 +4,7 @@ import json
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import IsolatedWorkspace
@@ -14,7 +15,7 @@ from pacd_sim.constants import MATCHED_REVIEW_FILES, MODE_METRIC_FILE
 from pacd_sim.harness import run as harness
 from pacd_sim.harness.run import load_yaml_config, validate_diagnostic_configuration_files
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.manifest import RunManifest, write_manifest
+from pacd_sim.reproducibility.manifest import RunManifest, build_manifest, write_manifest
 
 from .test_approval_burden import Command
 from .test_comparison_plan import example
@@ -221,3 +222,29 @@ def test_system_contracts_declare_and_verify_an_intrinsic_action_difference(
     mp.write_bytes(saved)
     command(*launch, child)
     assert command("metrics", *opts)["attempts"][2]["status"] == "COMPLETED"
+
+    for index, fault in enumerate(("mode", "attempt_id", "omission")):
+        enrollment = deepcopy(doc)
+        enrolled = enrollment["attempts"][0]
+        enrolled["invocation_id"] = f"{3000 + index:032x}"
+        args = save(enrollment)
+
+        def wrong_manifest(
+            *, mode_binding: Any, fault: str = fault, **fields: Any
+        ) -> dict[str, Any]:
+            altered = (
+                None
+                if fault == "omission"
+                else mode_binding.model_copy(
+                    update={fault: "controlled" if fault == "mode" else "wrong-slot"}
+                )
+            )
+            return build_manifest(mode_binding=altered, **fields)
+
+        with monkeypatch.context() as context:
+            context.setattr(harness, "build_manifest", wrong_manifest)
+            denied = command(*cmd, *args, "--invocation-id", enrolled["invocation_id"], code=1)
+        assert "differs from parent enrollment" in denied["reason"]
+        assert not (ws.root / "var/receipts" / (enrolled["invocation_id"] + ".json")).exists()
+        rejected = command("metrics", *args)["attempts"][0]
+        assert rejected["status"] == "INVALID" and rejected["metrics"] is None

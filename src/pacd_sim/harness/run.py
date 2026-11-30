@@ -120,7 +120,7 @@ from pacd_sim.metrics.worker_resources import DecisionCPU, WorkerResources
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
-from pacd_sim.reproducibility.attempt_evidence import retry_parent_evidence
+from pacd_sim.reproducibility.attempt_evidence import retained_object, retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.manifest import (
@@ -2653,6 +2653,32 @@ def _finalize_owned_result(
     if finalized != ownership.final_run_dir:
         raise RuntimeError("Parent finalization did not preserve exact directory identity")
     manifest = _read_parent_manifest(finalized)
+    planned_mode = (
+        ownership.planned_attempt.native_mode(ownership.plan_sha256)
+        if ownership.planned_attempt is not None and ownership.plan_sha256 is not None
+        else None
+    )
+    if ("mode_binding" in manifest) != (planned_mode is not None) or (
+        planned_mode is not None and manifest.get("mode_binding") != planned_mode.model_dump()
+    ):
+        raise RuntimeError("Final manifest comparison mode differs from parent enrollment")
+    if ownership.planned_attempt is not None:
+        config = retained_object(finalized / "canonical_config.json", 4 * 1024**2)
+        registry = retained_object(finalized / "seed_registry.json", 4 * 1024**2)
+        _check_planned_inputs(
+            ownership.planned_attempt, producer.commit, ownership.seed, config, registry
+        )
+        registry_hash = canonical_sha256(registry)
+        expected_seed = RunSeedIdentity.bind(registry, ownership.seed, registry_hash)
+        if (
+            manifest.get("seed_registry_hash") != registry_hash
+            or ("seed_identity" in manifest) != (expected_seed is not None)
+            or (
+                expected_seed is not None
+                and manifest.get("seed_identity") != expected_seed.model_dump()
+            )
+        ):
+            raise RuntimeError("Final manifest seed allocation differs from parent enrollment")
     parent_bindings = {
         "run_id": ownership.run_id,
         "seed": ownership.seed,
