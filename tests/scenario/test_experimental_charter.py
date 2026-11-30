@@ -53,6 +53,15 @@ def test_original_draft_is_bound_only_for_enrolled_metric(
     assert command("metrics", str(directory))["status"] == "VERIFIED"
     model = RunManifest.model_validate(manifest)
     assert model.experimental_charter is not None
+    # Unchecked parent copies can carry the correct values in a mutable dictionary.
+    # Revalidating that mapping temporarily would leave the original parent mutable.
+    with pytest.raises(ValidationError):
+        RunManifest.model_validate(model.model_copy(update={"experimental_charter": dict(charter)}))
+    metric = MetricConfig.model_validate(config)
+    with pytest.raises(ValidationError):
+        MetricConfig.model_validate(
+            metric.model_copy(update={"experimental_charter": dict(charter)})
+        )
     for field, wrong in (
         ("status", "frozen"),
         ("version", "1.0"),

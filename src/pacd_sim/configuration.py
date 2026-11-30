@@ -563,6 +563,8 @@ class MetricConfig(DiagnosticRecord):
     @model_validator(mode="after")
     def _complete_set(self) -> Self:
         if "experimental_charter" in self.model_fields_set:
+            if not isinstance(self.experimental_charter, DraftExperimentalCharter):
+                raise ValueError("Metric charter must be a typed reference when present")
             DraftExperimentalCharter.model_validate(self.experimental_charter)
         if len(self.metrics) != 3 or len(set(self.metrics)) != 3:
             raise ValueError("diagnostic metrics must list each governed metric exactly once")

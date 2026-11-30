@@ -157,6 +157,8 @@ class RunManifest(DiagnosticRecord):
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
         if "experimental_charter" in self.model_fields_set:
+            if not isinstance(self.experimental_charter, DraftExperimentalCharter):
+                raise ValueError("Manifest charter must be a typed reference when present")
             DraftExperimentalCharter.model_validate(self.experimental_charter)
         if "worker_resources" in self.model_fields_set:
             resources = WorkerResources.model_validate(self.worker_resources)
