@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from pacd_sim.comparison import PlannedAttempt, coordinated_config_sha256
+from pacd_sim.metrics.coordination_sensitivity import (
+    ENDPOINTS,
+    Endpoint,
+    coordination_seed_sensitivity,
+)
 from pacd_sim.metrics.dispositions import fraction
 from pacd_sim.reproducibility.canonical import canonical_sha256
 
@@ -66,7 +71,28 @@ class CoordinationEvidence:
         )
 
 
-def _member(attempt: PlannedAttempt, outcome: Outcome) -> dict[str, object]:
+class PairMember(TypedDict):
+    attempt_id: str
+    invocation_id: str
+    run_id: str | None
+    status: str
+    reason: str
+    decision_inputs_sha256: str | None
+    observed_coordinated_config_sha256: str | None
+    forwarded_referrals: int | None
+    unavailable_mission_ticks: int | None
+
+
+class PairRow(TypedDict):
+    pair_id: str
+    seed: int
+    status: str
+    coordinated: PairMember
+    independent: PairMember
+    independent_minus_coordinated: dict[Endpoint, int | None]
+
+
+def _member(attempt: PlannedAttempt, outcome: Outcome) -> PairMember:
     data = outcome.coordination_evidence if outcome.status == "COMPLETED" else None
     return {
         "attempt_id": attempt.attempt_id,
@@ -84,10 +110,12 @@ def _member(attempt: PlannedAttempt, outcome: Outcome) -> dict[str, object]:
 def paired_coordination_report(
     pairs: Mapping[str, tuple[PlannedAttempt, PlannedAttempt]],
     outcomes: Mapping[str, Outcome],
+    *,
+    include_seed_sensitivity: bool = False,
 ) -> dict[str, object]:
-    rows = []
+    rows: list[PairRow] = []
     matched = 0
-    differences: dict[str, list[int]] = {"forwarded_referrals": [], "unavailable_mission_ticks": []}
+    differences: dict[Endpoint, list[int]] = {key: [] for key in ENDPOINTS}
     for pair_id, (coordinated, independent) in pairs.items():
         coordinated_member = _member(coordinated, outcomes[coordinated.attempt_id])
         independent_member = _member(independent, outcomes[independent.attempt_id])
@@ -113,7 +141,7 @@ def paired_coordination_report(
         else:
             status = "matched"
             matched += 1
-        delta: dict[str, int | None] = {}
+        delta: dict[Endpoint, int | None] = {}
         for key, values in differences.items():
             independent_value = independent_member[key]
             coordinated_value = coordinated_member[key]
@@ -137,7 +165,7 @@ def paired_coordination_report(
                 "independent_minus_coordinated": delta,
             }
         )
-    return {
+    report: dict[str, object] = {
         "format": "pacd-paired-coordination-v1",
         "metric_id": "POL-007",
         "treatment_difference": "duplicate_arbitration_before_shared_episode_gate",
@@ -148,3 +176,6 @@ def paired_coordination_report(
             for key, values in differences.items()
         },
     }
+    if include_seed_sensitivity:
+        report["seed_sensitivity"] = coordination_seed_sensitivity(rows, pairs)
+    return report

@@ -373,6 +373,7 @@ def registered_metrics(
     expected_digest: str | None,
     *,
     planned: bool = False,
+    include_coordination_seed_sensitivity: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
     include_action_diversity: bool = False,
@@ -399,6 +400,8 @@ def registered_metrics(
         isinstance(register, ComparisonPlan)
         and register.format == "pacd-development-comparison-plan-v2"
     )
+    if include_coordination_seed_sensitivity and not paired:
+        raise ValueError("Coordination seed sensitivity requires a pinned v2 comparison plan")
     if paired and expected_digest is None:
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
@@ -477,6 +480,8 @@ def registered_metrics(
     if paired and isinstance(register, ComparisonPlan):
         report["format"] = "pacd-development-comparison-metrics-v2"
         report["paired_coordination"] = paired_coordination_report(
-            register.coordination_pairs(), pair_outcomes
+            register.coordination_pairs(),
+            pair_outcomes,
+            include_seed_sensitivity=include_coordination_seed_sensitivity,
         )
     return {**report, "report_sha256": canonical_sha256(report)}
