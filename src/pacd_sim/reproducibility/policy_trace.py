@@ -286,7 +286,8 @@ def policy_observations(rows: Sequence[Mapping[str, object]]) -> PolicyObservati
                         "Executed dispatch requires timely approval for the admitted action"
                     )
                 if outcome == "executed" and (
-                    actual.get("state_digest") != payload.get("state_before_digest")
+                    actual.get("state_digest") is None
+                    or actual["state_digest"] != payload.get("state_before_digest")
                     or payload.get("disposition") != "EXECUTED"
                     or payload.get("adapter") != "simulated_only"
                     or payload.get("network_enabled") is not False

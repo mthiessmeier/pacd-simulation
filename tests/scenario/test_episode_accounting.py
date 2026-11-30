@@ -159,6 +159,7 @@ def test_native_episode_accounting(
             {"tick": 0},
             {"id": "different-ruling"},
             {"state_digest": "f" * 64},
+            {"unobserved_prestate": None},
             {"adapter_disposition": "FAILED"},
         ):
             rows = raw.to_pylist()
@@ -170,6 +171,8 @@ def test_native_episode_accounting(
             changed = json.loads(event["payload_json"])
             if "adapter_disposition" in change:
                 changed["disposition"] = change["adapter_disposition"]
+            elif "unobserved_prestate" in change:
+                changed["policy_decision"]["state_digest"] = changed["state_before_digest"] = None
             else:
                 changed["policy_decision"].update(change)
             event["payload_json"] = json.dumps(changed, sort_keys=True, separators=(",", ":"))
