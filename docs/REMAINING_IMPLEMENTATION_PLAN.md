@@ -1,6 +1,6 @@
 # Remaining Phase 2 implementation plan
 
-The accepted engineering milestone covers six bounded increments. This plan schedules the remaining original requirements through WP15. The row-level source and acceptance criteria in [the reconciliation](../status/REMAINING_SCOPE_RECONCILIATION.csv) control coverage. Filter its work_package_ids column to obtain each package's scope, then read original_text and acceptance_criteria together. The table reports the accepted baseline. WP01 is a candidate until its separate review concludes.
+The accepted six-increment milestone is the historical starting point. The WP00–WP15 sections preserve the original package scope, dependencies and closure criteria. Use the [phase schedule and current assessment](AUTONOMOUS_PHASES.md) to select work at the current revision. Filter the [reconciliation](../status/REMAINING_SCOPE_RECONCILIATION.csv) by work_package_ids and read original_text, remaining_behavior and acceptance_criteria together.
 
 ## Sources and disposition
 
@@ -29,7 +29,9 @@ MD-076 requests a raw field named `configuration_hash`. The accepted writer and 
 
 Run `python docs/work_orders/check_reconciliation.py <handoff-directory>` in this checkout to verify the ledger against the pinned template, source lines and cited Git trees. The validator checks IDs, mappings, states and paths. Evidence interpretation requires reading the source and tests.
 
-## Review sequence
+## Original review sequence
+
+The following two paragraphs describe the original per-increment workflow. Under a named phase approval, [AGENTS.md §15](../AGENTS.md#15-phase-level-engineering) moves routine review and commits inside the phase. Independent review applies at the phase candidate and at any stronger source-specific gate. The work-package definitions below continue to govern scope.
 
 First verify WP01 against the accepted register and its failure accounting. Next split WP05/WP06 into an action contract, a simulated review lifecycle and one integrated transition. A pending request carries the exact reversible action, target, policy, evidence, pre-state and validity interval. Record the decision, re-evaluate authority and current state before dispatch, then let the in-memory broker apply the allowed transition. Verify the complete post-state and collateral effects. Cover pending, denied, expired, unauthorized, execution-failed, verification-failed and rollback outcomes on matched benign/adverse fixtures. Record mission effects against explicit clock semantics and isolate duplicate suppression from corroboration. Review each slice before advancing.
 

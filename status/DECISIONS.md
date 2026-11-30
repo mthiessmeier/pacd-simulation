@@ -1,5 +1,7 @@
 # PACD Environment Bootstrap — Decision Log
 
+November 29 phase decision. The owner approved delivery by coherent local phase, including both independent reviews and in-scope remediation. R-MD-109 is the first authorized pilot. The routine handoff moves to the reviewed phase boundary. [Standing policy](../AGENTS.md) and [work order](../docs/work_orders/RUN_LIMITATIONS_PHASE.md).
+
 | ID | Timestamp | Decision | Authority | Alternatives considered | Evidence impact | Status |
 |---|---|---|---|---|---|---|
 | D-001 | 2026-08-22T23:53:26.5645677-04:00 | Use the mandated root because it was absent; no versioned child needed | Work order §5 and guardrails | Existing-root inventory/versioned child (not applicable) | Establishes HS-01 boundary | Adopted |
