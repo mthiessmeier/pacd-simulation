@@ -70,6 +70,11 @@ def test_physical_summary_requires_one_authentic_final_marker(
         "early": rows + [rows[-2] | {"sequence": last["sequence"] + 1}],
         "duplicate": rows + [last | {"sequence": last["sequence"] + 1}],
         "gap": rows[:1] + rows[2:],
+        "missing-opening": [row | {"sequence": i} for i, row in enumerate(rows[1:], 1)],
+        "duplicate-opening": [rows[0], rows[0] | {"sequence": 2}, *rows[2:]],
+        "fake-opening": [rows[0] | {"outcome": "later"}, *rows[1:]],
+        "backdated-end": [*rows[:-1], last | {"tick": 0}],
+        "invalid-start-clock": [rows[0] | {"tick": 0.5}, *rows[1:]],
     }
     for name, changed in cases.items():
         raw = ws.root / (name + ".parquet")

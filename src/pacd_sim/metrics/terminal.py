@@ -1,6 +1,7 @@
 """Report independent observations of raw completion and invocation terminal authority."""
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
@@ -14,6 +15,36 @@ def terminal_marker_observed(rows: Sequence[Mapping[str, object]]) -> bool:
     if positions != [len(rows) - 1]:
         raise ValueError("Raw event chain contains an early or duplicate terminal marker")
     last = rows[-1]
+    first = rows[0]
+    opening = json.loads(str(first["payload_json"]))
+    if (
+        first["event_type"] != "run_started"
+        or any(row["event_type"] == "run_started" for row in rows[1:])
+        or first["tick"] != 0
+        or first["outcome"] != "started"
+        or first.get("source_module", "harness.run") != "harness.run"
+        or any(first[k] != "" for k in ("entity_id", "action_id", "disposition"))
+        or not isinstance(opening, dict)
+        or set(opening) - {"scheduler", "state_graph", "synthetic_only", "initial_availability"}
+        or opening.get("scheduler") != "simpy"
+        or opening.get("state_graph") != "networkx_detached_view"
+        or opening.get("synthetic_only") is not True
+        or (
+            "initial_availability" in opening
+            and not isinstance(opening["initial_availability"], dict)
+        )
+        or first["payload_json"] != canonical_json(opening)
+    ):
+        raise ValueError("Raw terminal marker requires the producer's opening event")
+    horizon = last["tick"]
+    if not isinstance(horizon, (int, float)) or not math.isfinite(horizon):
+        raise ValueError("Raw terminal marker requires a finite horizon")
+    previous = 0.0
+    for row in rows:
+        tick = row["tick"]
+        if not isinstance(tick, (int, float)) or not previous <= tick <= horizon:
+            raise ValueError("Raw event tick is outside the terminal observation interval")
+        previous = tick
     fields = {"event_chain_status", "manifest_format"}
     if last.get("raw_event_format") in ("episode_controls_v1", "episode_burden_v1"):
         fields.add("evaluator_scenario")
