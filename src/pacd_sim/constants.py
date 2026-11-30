@@ -88,6 +88,7 @@ LIMITATIONS_IDENTITY_FILE: Final = "diagnostic_limitations_identity.yaml"
 LIMITATIONS_MISSION_FILE: Final = "diagnostic_limitations_mission.yaml"
 SERVICE_INTERRUPTION_FILE: Final = "diagnostic_service_interruptions.yaml"
 STALE_SERVICE_REVIEW_FILE: Final = "diagnostic_service_interruptions_stale.yaml"
+PASSIVE_SOURCE_FILES: Final = ("diagnostic_sensor_fabric.yaml", "diagnostic_sensor_outage.yaml")
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,
@@ -113,6 +114,7 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     LIMITATIONS_MISSION_FILE,
     SERVICE_INTERRUPTION_FILE,
     STALE_SERVICE_REVIEW_FILE,
+    *PASSIVE_SOURCE_FILES,
 )
 
 
@@ -123,6 +125,8 @@ def policy_file_for_scenario(scenario_file: str) -> str:
 
 
 def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
+    if scenario_file in PASSIVE_SOURCE_FILES:
+        return defender_file == "static_review.yaml"
     if scenario_file in (SERVICE_INTERRUPTION_FILE, STALE_SERVICE_REVIEW_FILE):
         return defender_file in {"static_review.yaml", "pacd_corroborated_review.yaml"}
     if scenario_file == LIMITATIONS_IDENTITY_FILE:

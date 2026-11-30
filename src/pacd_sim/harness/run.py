@@ -54,6 +54,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
+    PASSIVE_SOURCE_FILES,
     SCHEMA_VERSION,
     SENSING_BASELINE_FILES,
     SENSING_POLICY_FILE,
@@ -143,6 +144,7 @@ from pacd_sim.reproducibility.reportable import (
 from pacd_sim.schema import STABLE_ID_MAX_LENGTH, PolicyDisposition, VerificationDisposition
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
+from pacd_sim.telemetry.sources import ordered_deliveries, source_opportunities
 
 _MAX_CONFIG_BYTES = 1024 * 1024
 _MAX_CONFIG_DEPTH = 40
@@ -413,6 +415,24 @@ def _validate_sensing_sources(
     baseline: Mapping[str, object],
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
+    if (
+        "observation_sources" in scenario
+        or scenario_file.name in PASSIVE_SOURCE_FILES
+        or scenario.get("name") in {Path(name).stem for name in PASSIVE_SOURCE_FILES}
+    ):
+        configs = repository / "configs"
+        if (
+            scenario_file.name not in PASSIVE_SOURCE_FILES
+            or scenario_file != configs / "scenarios" / scenario_file.name
+            or scenario.get("name") != scenario_file.stem
+            or "observation_sources" not in scenario
+            or baseline_file != configs / "defenders" / "static_review.yaml"
+            or baseline.get("name") != STATIC_REVIEW_VERSION
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(
+                "Passive sources require their governed scenario and condition"
+            )
     service_files = (SERVICE_INTERRUPTION_FILE, STALE_SERVICE_REVIEW_FILE)
     if (
         "service_schedule" in scenario
@@ -1628,6 +1648,18 @@ def _run_diagnostic_worker(
         delay_ticks=delay,
     )
     telemetry = SyntheticTelemetryGenerator(selected_seed, sensor, profile)
+    opportunities = (
+        source_opportunities(
+            scenario_settings.observation_sources,
+            delivered_events,
+            seed=selected_seed,
+            version=protocol_version,
+            horizon=guarded.end_tick,
+            noise=noise_value,
+        )
+        if scenario_settings.observation_sources is not None and guarded is not None
+        else ()
+    )
 
     authorized_output = assert_write_path(Path(output_root), workspace)
     if authorized_output != _ownership.final_run_dir.parent:
@@ -1719,10 +1751,14 @@ def _run_diagnostic_worker(
         state = environment
         actions_processed = False
 
-        # The single fixed-delay sensor preserves the scheduler's tick/ID order.
-        # Finish each decision before generating the next reading.
-        for ordinal, event in enumerate(delivered_events, start=1):
-            observation = telemetry.generate(event)
+        # Historical single-sensor diagnostics generate the next reading after each decision.
+        deliveries = (
+            iter(ordered_deliveries(opportunities))
+            if opportunities
+            else (telemetry.generate(event) for event in delivered_events)
+        )
+        source_keys: dict[str, int] = {}
+        for ordinal, observation in enumerate(deliveries, start=1):
             if observation is None:
                 raise RuntimeError(
                     "Full-coverage diagnostic telemetry unexpectedly omitted an event"
@@ -1732,6 +1768,7 @@ def _run_diagnostic_worker(
                     observation.tick, state, queue, service_changes, broker, audit
                 )
             sensing_fields: dict[str, object] = {}
+            source_key = source_keys.setdefault(observation.sensor_id, len(source_keys) + 1)
             if sensing is not None:
                 observation, sensing_fields = project_sensing_observation(observation, state)
             audit.emit(
@@ -1760,12 +1797,16 @@ def _run_diagnostic_worker(
             classification = (
                 "benign_negative_control" if benign else "synthetic_adversary_indicator"
             )
+            evidence_outcome = "not_compromised" if benign else "indicator_retained"
+            if opportunities:
+                classification = "unlabelled_sensor_measurement"
+                evidence_outcome = "measurement_retained"
             audit.emit(
                 "evidence",
                 source_module="evidence.normalize",
                 tick=evidence.tick,
                 entity_id=evidence.subject_id or "synthetic-unknown",
-                outcome="not_compromised" if benign else "indicator_retained",
+                outcome=evidence_outcome,
                 payload={
                     "classification": classification,
                     "confidence": evidence.confidence,
@@ -2165,6 +2206,7 @@ def _run_diagnostic_worker(
                             delivery=(ordinal, observation)
                             if guarded is not None and guarded.decision_brief is not None
                             else None,
+                            **({"source_key": source_key} if opportunities else {}),
                         )
                     )
                     state = _checked_review_state(queue.advance(action.tick, state, broker))
@@ -2186,6 +2228,15 @@ def _run_diagnostic_worker(
                 guarded.end_tick, state, queue, service_changes, broker, audit
             )
         final_tick = float(state.tick)
+        for item in opportunities:
+            audit.emit(
+                "sensor_opportunity",
+                source_module="telemetry.sources",
+                tick=final_tick,
+                entity_id=item.sensor_id,
+                outcome=item.status,
+                payload=item.audit_payload(),
+            )
         audit.emit(
             "manifest",
             source_module="harness.run",

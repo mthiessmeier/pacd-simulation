@@ -7,6 +7,7 @@ from typing import Final, Literal
 type SourceModule = Literal[
     "harness.run",
     "telemetry.generator",
+    "telemetry.sources",
     "evidence.normalize",
     "state.snapshot",
     "hypotheses.update",
@@ -27,6 +28,7 @@ EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
     {
         "run_started": ("harness.run",),
         "observation": ("telemetry.generator",),
+        "sensor_opportunity": ("telemetry.sources",),
         "evidence": ("evidence.normalize",),
         "state_update": ("state.snapshot",),
         "hypothesis": ("hypotheses.update",),

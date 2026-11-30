@@ -96,6 +96,7 @@ from pacd_sim.reproducibility.manifest import (
 from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
+from pacd_sim.reproducibility.source_replay import expected_source_records
 from pacd_sim.schema import MAX_AUDIT_PAYLOAD_BYTES, PolicyDisposition
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
@@ -653,28 +654,32 @@ def _expected_event_rows(
     policy_config = cast(dict[str, object], canonical_config["safety_policy"])
     protocol_version = cast(str, canonical_config["protocol_version"])
     environment = _build_environment(scenario, protocol_version)
-    scheduled_events = _build_events(scenario, protocol_version)
-    observations = SyntheticTelemetryGenerator(
-        seed,
-        Sensor(
-            id="sensor-synthetic-diagnostic",
-            configuration_version=protocol_version,
-            detector_profile_id="detector-profile-diagnostic",
-            delay_ticks=cast(
-                int,
-                cast(dict[str, object], scenario["telemetry"])["delay_ticks"],
+    source_records: list[dict[str, object]] = []
+    if scenario_config.observation_sources is not None:
+        observations, source_records = expected_source_records(scenario_config, seed)
+    else:
+        scheduled_events = _build_events(scenario, protocol_version)
+        observations = SyntheticTelemetryGenerator(
+            seed,
+            Sensor(
+                id="sensor-synthetic-diagnostic",
+                configuration_version=protocol_version,
+                detector_profile_id="detector-profile-diagnostic",
+                delay_ticks=cast(
+                    int,
+                    cast(dict[str, object], scenario["telemetry"])["delay_ticks"],
+                ),
             ),
-        ),
-        DetectorProfile(
-            id="detector-profile-diagnostic",
-            configuration_version=protocol_version,
-            **review_detector_options(guarded),
-            noise_standard_deviation=cast(
-                float,
-                cast(dict[str, object], scenario["telemetry"])["noise_standard_deviation"],
+            DetectorProfile(
+                id="detector-profile-diagnostic",
+                configuration_version=protocol_version,
+                **review_detector_options(guarded),
+                noise_standard_deviation=cast(
+                    float,
+                    cast(dict[str, object], scenario["telemetry"])["noise_standard_deviation"],
+                ),
             ),
-        ),
-    ).generate_many(DeterministicScheduler(scheduled_events).run())
+        ).generate_many(DeterministicScheduler(scheduled_events).run())
 
     rows: list[dict[str, object]] = []
 
@@ -775,7 +780,9 @@ def _expected_event_rows(
             upcoming = next(changes, None)
         return reviews.advance(target, start)
 
+    source_keys: dict[str, int] = {}
     for ordinal, observation in enumerate(observations, start=1):
+        source_key = source_keys.setdefault(observation.sensor_id, len(source_keys) + 1)
         if queue is not None:
             state = advance(observation.tick, state, queue)
         sensing_fields: dict[str, object] = {}
@@ -818,11 +825,15 @@ def _expected_event_rows(
         evidence_items.append(evidence)
         benign = evidence.category == "benign_context"
         classification = "benign_negative_control" if benign else "synthetic_adversary_indicator"
+        evidence_outcome = "not_compromised" if benign else "indicator_retained"
+        if source_records:
+            classification = "unlabelled_sensor_measurement"
+            evidence_outcome = "measurement_retained"
         emit(
             "evidence",
             tick=evidence.tick,
             entity_id=evidence.subject_id or "synthetic-unknown",
-            outcome="not_compromised" if benign else "indicator_retained",
+            outcome=evidence_outcome,
             payload={
                 "classification": classification,
                 "confidence": evidence.confidence,
@@ -1164,7 +1175,7 @@ def _expected_event_rows(
                     # The signal reflects the sensing profile in effect at delivery.
                     reading = EvidenceReading(
                         observation_key=ordinal,
-                        source_key=1,
+                        source_key=source_key,
                         subject_id=evidence.subject_id,
                         measured_tick=observation.event_tick,
                         delivered_tick=observation.tick,
@@ -1184,6 +1195,7 @@ def _expected_event_rows(
     if guarded is not None and queue is not None:
         final_tick = float(guarded.end_tick)
         advance(guarded.end_tick, state, queue)
+    rows.extend(source_records)
     emit(
         "manifest",
         tick=final_tick,

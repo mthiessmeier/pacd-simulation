@@ -1,0 +1,73 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+protocol_version: BOOTSTRAP_DRAFT_v1
+name: diagnostic_sensor_fabric
+synthetic: true
+default_seed: 424242
+telemetry:
+  noise_standard_deviation: 0.0
+  delay_ticks: 0
+guarded_review:
+  capacity: 2
+  delay_ticks: 4
+  validity_ticks: 4
+  end_tick: 8
+  response: deny
+  rollback: false
+  matched_signal_mean: 0.9
+  override_policy: retain_approval
+  decision_brief: operator-preview-v1
+availability_model: required_dependencies_v1
+critical_mission_ids: [mission-b]
+observation_sources:
+  - {kind: identity, event_ids: [event-a, event-b, event-c], delay_ticks: 1, delivery_probability: 1.0, signal_mean: 0.85}
+  - {kind: endpoint, event_ids: [event-a, event-b], delay_ticks: 3, delivery_probability: 1.0, signal_mean: 0.15}
+  - {kind: saas, event_ids: [event-a, event-c], delay_ticks: 0, delivery_probability: 0.65, signal_mean: 0.7}
+  - {kind: cloud_service, event_ids: [event-a, event-b, event-c], delay_ticks: 7, delivery_probability: 1.0, signal_mean: 0.5}
+  - {kind: deception, event_ids: [event-b], delay_ticks: 0, delivery_probability: 1.0, signal_mean: 0.9}
+  - {kind: mission, event_ids: [event-a, event-b, event-c], delay_ticks: 2, delivery_probability: 0.5, signal_mean: 0.6}
+identities:
+  - id: identity-a
+    role: synthetic_user
+  - id: identity-b
+    role: synthetic_user
+sessions:
+  - id: session-a
+    identity_id: identity-a
+    service_id: service-a
+  - id: session-b
+    identity_id: identity-b
+    service_id: service-b
+services:
+  - id: service-a
+    mission_id: mission-a
+  - id: service-b
+    mission_id: mission-b
+missions:
+  - id: mission-a
+    criticality: 0.5
+  - id: mission-b
+    criticality: 0.5
+dependencies:
+  - id: dependency-a
+    upstream_id: session-a
+    downstream_id: service-a
+    weight: 1.0
+  - id: dependency-b
+    upstream_id: session-b
+    downstream_id: service-b
+    weight: 1.0
+events:
+  - id: event-a
+    tick: 1
+    kind: benign_administrative
+    identity_id: identity-a
+  - id: event-b
+    tick: 2
+    kind: benign_administrative
+    identity_id: identity-b
+  - id: event-c
+    tick: 5
+    kind: benign_administrative
+    identity_id: identity-a
+actions: []

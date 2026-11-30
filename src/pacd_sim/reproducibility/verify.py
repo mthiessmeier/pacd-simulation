@@ -51,6 +51,7 @@ from pacd_sim.reproducibility.receipts import (
     IDENTITY_ASSURANCE_SCOPE,
     verify_execution_receipt,
 )
+from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
 
 _REQUIRED_ARTIFACTS = (
     "NON_REPORTABLE_DIAGNOSTIC",
@@ -125,6 +126,7 @@ class VerificationResult:
     limitations: RunLimitations | None = None
     episode_provenance: EpisodeProvenance | None = None
     policy_trace: PolicyTrace | None = None
+    sensor_coverage: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -132,7 +134,13 @@ class VerificationResult:
             field.name: getattr(self, field.name)
             for field in fields(self)
             if field.name
-            not in {"event_sequence", "limitations", "episode_provenance", "policy_trace"}
+            not in {
+                "event_sequence",
+                "limitations",
+                "episode_provenance",
+                "policy_trace",
+                "sensor_coverage",
+            }
         }
         value["run_dir"] = str(self.run_dir)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -142,6 +150,8 @@ class VerificationResult:
             value["episode_provenance"] = self.episode_provenance.model_dump()
         if self.policy_trace is not None:
             value["policy_trace"] = self.policy_trace.model_dump(mode="json")
+        if self.sensor_coverage is not None:
+            value["sensor_coverage"] = self.sensor_coverage
         if self.event_sequence is not None:
             events = [
                 event.model_dump(mode="json", include={"id", "tick", "kind", "identity_id"})
@@ -407,6 +417,7 @@ def _verify_run_impl(
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_policy_trace: bool = False,
+    include_sensor_coverage: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -855,6 +866,10 @@ def _verify_run_impl(
                     "manifest",
                 )
             )
+            passive_sources = isinstance(scenario, Mapping) and "observation_sources" in scenario
+            if passive_sources and "observation" not in event_types:
+                # Independent replay also requires every source opportunity at the horizon.
+                required_chain = ("run_started", "sensor_opportunity", "manifest")
             if not _is_ordered_subsequence(event_types, required_chain):
                 errors.append("Required ordered diagnostic event chain is incomplete")
             prohibited = {
@@ -939,7 +954,7 @@ def _verify_run_impl(
                     for event in ScenarioConfig.model_validate(scenario).events
                 )
             )
-            if not benign_negative_control and not guarded_adverse:
+            if not benign_negative_control and not guarded_adverse and not passive_sources:
                 errors.append("Benign negative control is absent from the retained raw audit")
             if any(
                 row.get("event_type") == "simulated_execution"
@@ -985,6 +1000,17 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if (
+            include_sensor_coverage
+            and isinstance(scenario, Mapping)
+            and "observation_sources" in scenario
+        ):
+            result = replace(
+                result,
+                sensor_coverage=verified_sensor_coverage(
+                    raw_rows, ScenarioConfig.model_validate(scenario)
+                ),
+            )
         if include_policy_trace:
             definition = cast(dict[str, object], safety_policy)
             result = replace(
@@ -1042,10 +1068,14 @@ def _verify_run_impl(
             # scenario and authenticated the retained documents and rows in this pass.
             # Keep observed order, but take source tick and nullable subject from the script.
             by_id = {event.id: event for event in ScenarioConfig.model_validate(scenario).events}
-            sequence = tuple(
-                by_id[json.loads(cast(str, row["payload_json"]))["event_id"]]
-                for row in raw_rows
-                if row["event_type"] == "observation"
+            sequence = (
+                tuple(sorted(by_id.values(), key=lambda item: (item.tick, item.id)))
+                if isinstance(scenario, Mapping) and "observation_sources" in scenario
+                else tuple(
+                    by_id[json.loads(cast(str, row["payload_json"]))["event_id"]]
+                    for row in raw_rows
+                    if row["event_type"] == "observation"
+                )
             )
             result = replace(result, event_sequence=sequence)
         observations: tuple[BaselineObservation, ...] = ()
@@ -1165,6 +1195,7 @@ def verify_run_with_summary(
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_policy_trace: bool = False,
+    include_sensor_coverage: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1195,6 +1226,7 @@ def verify_run_with_summary(
             include_event_sequence=include_event_sequence,
             include_episode_provenance=include_episode_provenance,
             include_policy_trace=include_policy_trace,
+            include_sensor_coverage=include_sensor_coverage,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_coordination_evidence=include_coordination_evidence,
@@ -1240,6 +1272,7 @@ def verify_run(
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_policy_trace: bool = False,
+    include_sensor_coverage: bool = False,
 ) -> VerificationResult:
     """Return the public verification report without the optional regeneration material."""
     result, _ = verify_run_with_summary(
@@ -1249,5 +1282,6 @@ def verify_run(
         include_event_sequence=include_event_sequence,
         include_episode_provenance=include_episode_provenance,
         include_policy_trace=include_policy_trace,
+        include_sensor_coverage=include_sensor_coverage,
     )
     return result

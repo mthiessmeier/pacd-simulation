@@ -72,7 +72,7 @@ class SyntheticTelemetryGenerator:
     def generate(self, event: ScheduledEvent) -> Observation | None:
         """Generate at most one observation for an event, using no ambient RNG state."""
 
-        if not self._sensor.enabled:
+        if not self._sensor.enabled or self._sensor.coverage == 0.0:
             return None
         rng = create_rng(
             self._run_seed,

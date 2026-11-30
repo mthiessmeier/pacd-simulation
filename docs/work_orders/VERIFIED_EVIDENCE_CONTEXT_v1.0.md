@@ -27,6 +27,20 @@ A repeated observation with identical contents cannot refresh its support. A con
 
 Full WP03 also requires broader telemetry, competing beliefs and calibration. WP08/WP09 retain all six variation classes, portfolios and coordination. The [remaining plan](../REMAINING_IMPLEMENTATION_PLAN.md) and [source ledger](../../status/REMAINING_SCOPE_RECONCILIATION.csv) carry every residual. The output remains `NON_REPORTABLE_DIAGNOSTIC`. H6 retains its separate human-study requirement.
 
+## Passive synthetic source coverage
+
+Launch `diagnostic_sensor_fabric.yaml` or `diagnostic_sensor_outage.yaml` with the governed `static_review.yaml` defender and `diagnostic_safety.yaml` policy. Each fixture declares identity, endpoint, SaaS, cloud-service, deception and mission measurements of three synthetic events. These source models use declared event eligibility, delay, delivery probability and signal levels. They provide development controls for data routing and replay. Their parameters do not carry empirical reliability estimates.
+
+```powershell
+pacd-sim diagnostic --scenario configs/scenarios/diagnostic_sensor_fabric.yaml --baseline configs/defenders/static_review.yaml
+pacd-sim verify RUN_DIR --show-sensor-coverage --show-event-sequence
+pacd-sim evidence-trace RUN_DIR
+```
+
+The evaluator reconciles all source/event pairs at the guarded horizon. An uncovered event has no scheduled delivery. An eligible reading due beyond the horizon is censored. In-window eligibility splits into delivered and lost. Only an actual delivery enters normalization, the defender's chronological input and any review brief. Acquisition order breaks ties in delivery time, followed by event and sensor IDs. Sender names and source-script labels stay in evaluator records. The defender receives the measured signal, delivery time and visible subject. The retrospective evidence trace also carries the acquisition clock and opaque source and observation keys.
+
+The fully degraded fixture retains every opportunity and releases an empty evidence trace. Original source events remain visible to the evaluator when no measurement arrives. `tests/scenario/test_passive_sources.py` checks source identities, both development seeds, simultaneous deliveries, rehashed malformed records, and replay after total in-window loss.
+
 ## Reproduction
 
 Use the frozen environment from a clean checkout in the PACD workspace. Replace `RUN_DIR` with the directory printed by the diagnostic.

@@ -74,6 +74,16 @@ class CredentialConfig(StrictFrozenModel):
 type EntityRows[T] = Annotated[tuple[T, ...], Field(max_length=100), BeforeValidator(_freeze_array)]
 
 
+class ObservationSource(StrictFrozenModel):
+    """A passive synthetic sensor, its declared event coverage and delivery model."""
+
+    kind: Literal["identity", "endpoint", "saas", "cloud_service", "deception", "mission"]
+    event_ids: EntityRows[AuditId]
+    delay_ticks: Annotated[int, Field(ge=0, le=100)]
+    delivery_probability: Probability
+    signal_mean: Probability
+
+
 class IdentityConfig(StrictFrozenModel):
     id: StableId
     role: StableId
@@ -255,6 +265,9 @@ class ScenarioConfig(DiagnosticRecord):
     synthetic: Enabled
     default_seed: Signed64Count
     telemetry: TelemetryConfig
+    observation_sources: BoundedArray[ObservationSource] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     assets: EntityRows[AssetConfig] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
@@ -296,6 +309,32 @@ class ScenarioConfig(DiagnosticRecord):
     def _unique_event_ids(self) -> Self:
         if len({event.id for event in self.events}) != len(self.events):
             raise ValueError("diagnostic event IDs must be unique")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_observation_sources(self) -> Self:
+        sources = self.observation_sources
+        if sources is None:
+            return self
+        if (
+            self.guarded_review is None
+            or self.sensing_operator is not None
+            or self.service_schedule is not None
+            or self.limitations_profile is not None
+            or self.telemetry.delay_ticks != 0
+        ):
+            raise ValueError(
+                "observation sources require a passive guarded horizon and source delays"
+            )
+        if len({source.kind for source in sources}) != len(sources):
+            raise ValueError("observation source kinds must be unique")
+        if len(sources) * len(self.events) > 100:
+            raise ValueError("observation sources exceed the 100-opportunity episode bound")
+        events = {event.id for event in self.events}
+        for source in sources:
+            covered = set(source.event_ids)
+            if len(covered) != len(source.event_ids) or not covered.issubset(events):
+                raise ValueError("source coverage requires distinct configured event IDs")
         return self
 
     @model_validator(mode="after")
@@ -372,6 +411,7 @@ class ScenarioConfig(DiagnosticRecord):
         "profile_beliefs",
         "critical_mission_ids",
         "service_schedule",
+        "observation_sources",
         mode="before",
     )
     @classmethod
