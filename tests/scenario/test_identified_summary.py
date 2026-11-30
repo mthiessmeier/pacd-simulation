@@ -22,6 +22,7 @@ from pacd_sim.reproducibility.manifest import semantic_summary_hash
 from pacd_sim.reproducibility.verify import verify_run_with_summary
 
 from .test_approval_burden import Command
+from .test_comparison_plan import example
 
 
 def _digest(value: object) -> str:
@@ -36,6 +37,56 @@ def _run(ws: IsolatedWorkspace, command: Command) -> Path:
             "run_dir"
         ]
     )
+
+
+@pytest.mark.reproducibility
+def test_malformed_csv_denies_metrics_and_preserves_every_slot(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    from pacd_sim.harness.run import validate_diagnostic_configuration_files
+
+    ws = isolated_workspace
+    doc = example(ws)
+    for row in doc["attempts"]:
+        row["expected"]["config_sha256"] = validate_diagnostic_configuration_files(
+            ws.repo_root, metric_file=EPISODE_SUMMARY_FILE
+        )["config_hash"]
+    path = ws.root / "summary-plan.json"
+    path.write_bytes(canonical_json_bytes(doc))
+    args = ["--plan", str(path), "--plan-sha256", _digest(doc)]
+    run = Path(
+        command(
+            "diagnostic",
+            *args,
+            "--invocation-id",
+            doc["attempts"][0]["invocation_id"],
+            "--metrics",
+            str(ws.config_root / "metrics" / EPISODE_SUMMARY_FILE),
+        )["run_dir"]
+    )
+    csv_path = run / "derived/episode_summary.csv"
+    with csv_path.open(encoding="utf-8", newline="") as stream:
+        keys, data = list(csv.reader(stream))
+    for fields, values in (
+        (keys + ["scenario_id"], data + [data[keys.index("scenario_id")]]),
+        (keys + ["summary_semantic_hash"], data + [data[keys.index("summary_semantic_hash")]]),
+        (keys[:-1], data[:-1]),
+        (keys, data + ["extra"]),
+        (keys, data[:-1]),
+        (keys, ["x" * (csv.field_size_limit() + 1), *data[1:]]),
+    ):
+        with csv_path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            writer.writerow(fields)
+            writer.writerow(values)
+        _refresh_integrity_closure(run, ("derived/episode_summary.csv",))
+        observed = command("verify", str(run), code=1)
+        assert not observed["semantic_content_valid"] and any(
+            "CSV" in e for e in observed["errors"]
+        )
+        report = command("metrics", *args)
+        assert [r["status"] for r in report["attempts"]] == ["INVALID", *(["INCOMPLETE"] * 4)]
+        assert report["observed_counts"] is None
 
 
 @pytest.mark.reproducibility

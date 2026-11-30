@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import os
@@ -42,6 +41,7 @@ from pacd_sim.reproducibility.evidence_validation import (
 )
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
+    read_episode_csv,
     semantic_events_hash,
     semantic_summary_hash,
 )
@@ -404,9 +404,6 @@ def _verify_labelled_rows(
                 errors.append(f"No bounded Parquet ingestion is available for {path.name}")
                 return
             labels = [row.get("evidence_label") for row in parquet_rows]
-        elif path.suffix == ".csv":
-            with path.open("r", encoding="utf-8", newline="") as handle:
-                labels = [row.get("evidence_label") for row in csv.DictReader(handle)]
         else:
             labels = []
             with path.open("r", encoding="utf-8") as handle:
@@ -672,7 +669,6 @@ def _verify_run_impl(
     for name in (
         "raw/events.jsonl",
         "raw/events.parquet",
-        "derived/episode_summary.csv",
         "derived/episode_summary.parquet",
     ):
         path = artifacts.get(name)
@@ -850,8 +846,12 @@ def _verify_run_impl(
             summary_hash = semantic_summary_hash(summary_rows)
             if manifest.get("summary_semantic_hash") != summary_hash:
                 errors.append("Manifest summary semantic hash does not match derived summary")
-            if summary_csv is not None and semantic_summary_hash(summary_csv) != summary_hash:
-                errors.append("CSV and Parquet summary semantics differ")
+            if summary_csv is not None:
+                csv_row = read_episode_csv(summary_csv, summary_table.schema.names)
+                if csv_row.get("evidence_label") != EVIDENCE_LABEL:
+                    errors.append("Evidence label missing or invalid in episode_summary.csv")
+                if semantic_summary_hash([csv_row]) != summary_hash or (csv_row,) != summary_rows:
+                    errors.append("CSV and Parquet summary semantics differ")
             if raw_table is not None:
                 expected_summary = summary_from_raw_table(raw_table)
                 if semantic_summary_hash([expected_summary]) != summary_hash or summary_rows != (

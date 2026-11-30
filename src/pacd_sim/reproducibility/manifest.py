@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
 import re
@@ -488,9 +489,45 @@ def semantic_events_hash(events: Path | str | Iterable[Mapping[str, object]]) ->
     return semantic_records_hash(events, sort_fields=("sequence",))
 
 
+def read_episode_csv(
+    path: Path, expected_columns: Sequence[str] | None = None
+) -> dict[str, object]:
+    """Decode one bounded summary peer without losing duplicated columns or extra cells."""
+    with path.open("rb") as stream:
+        contents = stream.read(65537)
+    if len(contents) > 65536:
+        raise ValueError("Episode summary CSV exceeds the 64 KiB limit")
+    try:
+        reader = csv.reader(io.StringIO(contents.decode("utf-8"), newline=""), strict=True)
+        columns = next(reader, [])
+        values = next(reader, [])
+        if (
+            not columns
+            or len(columns) != len(set(columns))
+            or "" in columns
+            or len(values) != len(columns)
+            or next(reader, None) is not None
+            or (expected_columns is not None and list(expected_columns) != columns)
+        ):
+            raise ValueError("Episode summary CSV columns or row shape differ from its schema")
+        if any(len(v.encode("utf-8")) > 1024 for v in values):
+            raise ValueError("Episode summary CSV scalar exceeds the bounded size")
+        return {k: _coerce_csv_scalar(k, v) for k, v in zip(columns, values, strict=True)}
+    except csv.Error as error:
+        raise ValueError("Malformed episode summary CSV") from error
+
+
 def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) -> str:
     """Check a versioned row's self-digest and return the normalized summary identity."""
-    rows = _records_from_path(Path(summary)) if isinstance(summary, (Path, str)) else list(summary)
+    if isinstance(summary, (Path, str)):
+        path = Path(summary)
+        rows: list[Mapping[str, object]] = (
+            [read_episode_csv(path)]
+            if path.suffix.lower() == ".csv"
+            else list(_records_from_path(path))
+        )
+    else:
+        rows = list(summary)
     if any(row.get("summary_format") == "episode_identity_v1" for row in rows):
         if len(rows) != 1:
             raise ValueError("The identified summary requires exactly one episode")
