@@ -10,6 +10,7 @@ from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.metrics.negative_controls import control_status_from_inventory
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.control_inventory import ControlInventory
+from pacd_sim.reproducibility.episode_observations import validate_episode_observations
 from pacd_sim.reproducibility.policy_trace import policy_observations
 from pacd_sim.reproducibility.reading_bindings import validate_reading_bindings
 
@@ -269,6 +270,7 @@ def native_control_fields(rows: list[dict[str, object]]) -> dict[str, object]:
         raise ValueError("Evaluator scenario does not match the original scenario identity")
     scenario = ScenarioConfig.model_validate(declaration)
     validate_reading_bindings(scenario, rows)
+    validate_episode_observations(scenario, rows)
     inventory = ControlInventory.from_scenario(scenario, digest)
     status = control_status_from_inventory(
         inventory,

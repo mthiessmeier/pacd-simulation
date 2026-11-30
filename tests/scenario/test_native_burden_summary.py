@@ -2,6 +2,7 @@
 
 import csv
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pyarrow as pa
@@ -28,6 +29,7 @@ from .test_approval_burden import Command
     [
         ("diagnostic_identity_smoke", "diagnostic_baseline"),
         ("diagnostic_review_contention", "static_review"),
+        ("diagnostic_review_burden", "static_review"),
         ("diagnostic_review_override_veto", "static_review"),
         ("diagnostic_guarded_benign", "review_coordinated"),
     ],
@@ -122,6 +124,68 @@ def test_native_operational_burden_matches_original_observations(
         assert native.observed_vetoes == queue["override_count"]
         if scenario == "diagnostic_review_override_veto":
             assert native.observed_vetoes == 1
+
+    def rejects_changed_event(index: int, *changes: tuple[str, object]) -> None:
+        copy = deepcopy(lines)
+        payload = json.loads(copy[index]["payload_json"])
+        payload.update(dict(changes))
+        copy[index]["payload_json"] = canonical_json(payload)
+        with pytest.raises(ValueError):
+            summary_from_raw_table(pa.Table.from_pylist(copy, schema=raw.schema))
+
+    if scenario == "diagnostic_review_burden":
+        assert native.pending_at_horizon == 1 and native.observed_request_ticks == 7
+        late = deepcopy(lines)
+        late[-1]["tick"] += 20
+        with pytest.raises(ValueError, match="horizon"):
+            summary_from_raw_table(pa.Table.from_pylist(late, schema=raw.schema))
+    if scenario == "diagnostic_review_override_veto":
+        i = next(i for i, r in enumerate(lines) if r["outcome"] == "override_assessment")
+        for key, value in (
+            ("direction", "none"),
+            ("request_digest", "a" * 64),
+            ("final_response", "approve"),
+        ):
+            rejects_changed_event(i, (key, value))
+    if condition == "review_coordinated":
+        i = next(
+            i
+            for i, r in enumerate(lines)
+            if r["event_type"] == "baseline_decision"
+            and json.loads(r["payload_json"])["candidate_action_id"] is not None
+        )
+        original = json.loads(lines[i]["payload_json"])
+        ballot = original["specialist_review"]
+        malformed_offers: tuple[object, ...] = ("not-a-list", ballot["offered_action_ids"] * 2, [])
+        for offers in malformed_offers:
+            rejects_changed_event(i, ("specialist_review", ballot | {"offered_action_ids": offers}))
+        rejects_changed_event(i, ("specialist_review", None))
+        rejects_changed_event(i, ("candidate_action_id", ballot["arbitration_suppressed_ids"][0]))
+        rejects_changed_event(i, ("policy", "static_signal_review_v1"))
+        rejects_changed_event(i + 1, ("proposer", "diagnostic-safety-probe"))
+        effect = next(i for i, r in enumerate(lines) if r["outcome"] == "mission_effect")
+        observed = json.loads(lines[effect]["payload_json"])
+        before = observed["availability_before"]
+        counts = observed["mission_continuity"]
+        assert counts["interrupted_mission_count"] == 1
+        rejects_changed_event(
+            effect,
+            (
+                "availability_before",
+                before | {"operational_mission_count": before["operational_mission_count"] - 1},
+            ),
+            (
+                "mission_continuity",
+                counts
+                | {
+                    "interrupted_mission_count": 0,
+                    "unavailable_throughout_mission_count": counts[
+                        "unavailable_throughout_mission_count"
+                    ]
+                    + 1,
+                },
+            ),
+        )
     foreign = json.loads(lines[-1]["payload_json"])
     foreign["evaluator_condition"]["name"] = "unrelated"
     lines[-1]["payload_json"] = canonical_json(foreign)
