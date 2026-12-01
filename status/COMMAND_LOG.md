@@ -64,3 +64,21 @@ The workspace's `review/phase2-i1-20261121` directory retains individual command
 ## November 30 mission, sensing and verification campaign
 
 The private workspace packet `review/mission-campaign-20261130` holds the original and replacement command identities, separated streams and exit status where retained, frozen gate logs, source and deployment readback, both independent reviews, and the restore record. Its `DELIVERY.md` is the continuation handoff. Original failure records with incomplete streams are labeled there. Local and hosted failures at intermediate revisions remain attributable to those revisions. The passive-grid cohort changed only with the additional static half-delivery fixture.
+
+## December 1, 2026 · GitHub integration closeout
+
+Actions used the connected GitHub API; no Windows shell or local workspace was
+accessed. No credentials are included in this record.
+
+| Operation | Target | Observed result |
+| --- | --- | --- |
+| Read PR state, branch state, review/workflow evidence and governed instructions | PRs #43, #45, #46 and main | #45 and #46 mergeable; #43 conflicting draft; main initially `ed1bea6a`. |
+| Merge with method `merge` and expected head `e335acbdce254cff8450c3aab2018f9fc69bb144` | PR #46 | Merged as `547509ef3930c56dd0873c4f1c0347987856f34f`. |
+| Mark ready and merge with method `merge` and expected head `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` | PR #45 | Merged as `034eec57350616bfe56d68bed89bd64f63c3c363`. |
+| Read Git commit/tree metadata | Reviewed head and engineering merge | Both trees equal `3dea829c8f34f64232dcf767709cb1cf547c4e08`; reviewed head retained as merge parent. |
+| Read hosted job conclusions | Actions run 46581423802 | Both named validation jobs succeeded on the engineering merge. |
+| Parse authoritative CSV without changing it | `status/REMAINING_SCOPE_RECONCILIATION.csv` | 32 accepted, 307 outstanding, 339 scoped requirements; 558 total source rows. |
+| Prepare closeout documentation on a separate branch and PR | README, handoff, integration status and logs | Documentation only; no new implementation campaign or formal closure. |
+
+The closeout documentation PR and its checks provide the resulting documentation
+revision. No historical branch or private evidence was deleted.

@@ -48,3 +48,22 @@ The owner approved local phase delivery, the run-limitations pilot and in-scope 
 ## 2026-11-21 · Phase 2 schema candidate
 
 Verified the accepted base, reconstructed the lock offline, reproduced the bootstrap control case, and added typed diagnostic input and output contracts. See [preflight and source reconciliation](PHASE2_INCREMENT1.md) and the [reviewer reproduction guide](../docs/application_demo/README.md). Dated evidence and exact-head review live in the bounded workspace under `review/phase2-i1-20261121`.
+
+## December 1, 2026 · Reviewed integration and pause
+
+Under the owner's closeout instruction, merged workflow PR #46 and simulator
+PR #45 with expected-head checks and ordinary merge commits. Preserved candidate
+history, all branches, the failed invocation record and pending owner decisions.
+The engineering merge `034eec57350616bfe56d68bed89bd64f63c3c363` has exactly the
+reviewed candidate's tree `3dea829c8f34f64232dcf767709cb1cf547c4e08`.
+
+Verified both hosted jobs succeeded on the integrated revision in run
+46581423802. Parsed the published reconciliation CSV: 558 source rows, including
+339 implementation and acceptance/control rows, with 32 accepted and 307
+outstanding. No closure status was changed during this closeout.
+
+Prepared documentation-only updates to the README, current handoff, integration
+procedure status, decision record and execution logs. The historical Phase 2
+walkthrough remains pinned to its original accepted revision. Private campaign
+evidence remains in its existing local custody; this remote session did not
+reverify or transfer it. Development is paused pending a new owner instruction.
