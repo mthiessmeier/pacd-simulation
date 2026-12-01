@@ -1,6 +1,7 @@
 """A Git query can fail closed while preserving a bounded reason for a diagnostic."""
 
 import errno
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -89,5 +90,57 @@ def test_recheck_is_distinguished_from_initial_capture(
     repo = isolated_workspace.repo_root
     captured = harness._ProducerRevision.capture(repo, sensing=False)
     monkeypatch.setattr(shutil, "which", lambda _: None)
-    with pytest.raises(harness.ConfigurationError, match=r"stage=recheck, query=rev-parse"):
+    with pytest.raises(harness.ProducerGitRecheckFailed, match=r"stage=recheck, query=rev-parse"):
         captured.recheck(repo)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "failed_recheck", [1, 2, 3], ids=["worker-start", "worker-end", "parent-final"]
+)
+def test_owned_git_refusal_agrees_with_registered_failure(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_recheck: int,
+) -> None:
+    ws = isolated_workspace
+    invocation = "c" * 32
+    original = harness._ProducerRevision.recheck
+    observed = 0
+
+    def with_missing_git(producer: harness._ProducerRevision, repository: Path) -> None:
+        nonlocal observed
+        observed += 1
+        if observed == failed_recheck:
+            with monkeypatch.context() as failure:
+                failure.setattr(shutil, "which", lambda _: None)
+                original(producer, repository)
+        else:
+            original(producer, repository)
+
+    monkeypatch.setattr(harness._ProducerRevision, "recheck", with_missing_git)
+    failed = command("diagnostic", "--invocation-id", invocation, code=1)
+    assert failed["status"] == "FAILED"
+    assert "stage=recheck, query=rev-parse, failure=executable_unavailable" in failed["reason"]
+    assert not failed["execution_identity_assured"] and not failed["reportable"]
+    (run,) = ws.output_root.iterdir()
+    assert json.loads((run / "status.json").read_bytes())["completion_status"] == "FAILED"
+    assert not (ws.root / "var/receipts" / (invocation + ".json")).exists()
+    register = ws.root / "git-refusal-register.json"
+    register.write_text(
+        json.dumps(
+            {
+                "format": "pacd-attempt-register-v1",
+                "attempts": [{"attempt_id": "owned", "invocation_id": invocation, "seed": 424242}],
+            }
+        ),
+        encoding="utf8",
+    )
+    (row,) = command("metrics", "--register", str(register))["attempts"]
+    assert row["status"] == "FAILED" and row["metrics"] is None
+
+
+def test_worker_channel_preserves_git_recheck_failure() -> None:
+    with pytest.raises(harness.ProducerGitRecheckFailed):
+        harness._raise_worker_error("ProducerGitRecheckFailed", "bounded diagnostic")

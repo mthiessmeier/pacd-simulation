@@ -47,3 +47,6 @@ The hosted Windows unit suite at 838cfa49 found two forbidden imports in the mod
 ### Diagnostic Git query observations
 
 A legitimate preallocation refusal at the 7b1c3b31 checkout retained a generic Git-state reason. Record which of the two fixed reads failed and a bounded reason in future diagnostic error output. Keep the reportable exception's type and message and the ten-second per-command deadline. Neither Git command output nor host paths belong in the additional evidence. A public attempt register has no allocated occurrence to bind in this case. The launcher's exit and an unobserved register slot therefore describe different observations. Preserve the original error and the separately enrolled later successes.
+
+
+Exact-revision review found two allocated parent recheck refusals at 0d431cff with a failed manifest and register status but an INVALID launcher result. After an invocation owns its paths, inability to reestablish Git state is an interrupted diagnostic. Classify it as a runtime failure, preserve that type through the existing worker channel, retain FAILED records and withhold the completion receipt. An initial Git preflight refusal still precedes allocation. This aligns the command's disposition with the evidence it actually created.

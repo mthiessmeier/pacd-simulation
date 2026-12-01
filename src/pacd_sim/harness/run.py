@@ -199,6 +199,10 @@ class DiagnosticTimeoutError(RuntimeError):
     """Raised after the bounded worker is terminated at the runtime limit."""
 
 
+class ProducerGitRecheckFailed(RuntimeError):
+    """An allocated diagnostic could no longer establish its producer Git state."""
+
+
 class ParentReplayConfigurationMismatch(RuntimeError):
     """The worker's declared configuration differs from the parent's prospective digest."""
 
@@ -1076,6 +1080,8 @@ class _ProducerRevision:
             if error.git_diagnostic is not None:
                 stage = "recheck" if recheck else "preallocation"
                 reason += f" (stage={stage}, {error.git_diagnostic})"
+            if recheck:
+                raise ProducerGitRecheckFailed(reason) from error
             raise ConfigurationError(reason) from error
         return cls(executing, commit, dirty, sensing)
 
@@ -3197,6 +3203,7 @@ def _raise_worker_error(error_type: str, message: str) -> None:
     exception_types: dict[str, type[Exception]] = {
         "ConfigurationError": ConfigurationError,
         "DiagnosticTimeoutError": DiagnosticTimeoutError,
+        "ProducerGitRecheckFailed": ProducerGitRecheckFailed,
         "FileExistsError": FileExistsError,
         "FileNotFoundError": FileNotFoundError,
         "OSError": OSError,
