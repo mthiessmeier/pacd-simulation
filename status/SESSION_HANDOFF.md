@@ -14,8 +14,8 @@ implementation campaign. Resume only after a new owner instruction.
 | Mission/process candidate | PR #45 merged at `034eec57350616bfe56d68bed89bd64f63c3c363`, preserving reviewed head `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`. |
 | Integration identity | Both the reviewed candidate and engineering merge have tree `3dea829c8f34f64232dcf767709cb1cf547c4e08`. Later closeout commits update documentation only. |
 | Hosted validation | Both `PACD lint and types` and `PACD unit tests` passed on the engineering merge in [run 46581423802](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802). |
-| Formal ledger | 32 accepted and 307 outstanding among 339 implementation and acceptance/control requirements. The three previously approved closures, R-EC-025, R-TM-042 and R-MD-099, are now on main. R-MD-099 remains limited to the draft-charter reference. |
-| Further acceptance | All 15 additional recommendations remain pending. R-MD-084 is open. No scientific freeze, reportability approval, or additional formal closure was inferred from the integration instruction. |
+| Formal ledger | 46 accepted and 293 outstanding among 339 implementation and acceptance/control requirements. The December 1 owner disposition accepts 14 criteria against reviewed candidate `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`. It follows the three earlier closures for R-EC-025, R-TM-042 and R-MD-099. R-MD-099 remains limited to the draft-charter reference. [Acceptance register](DECISIONS.md#december-1-owner-acceptance-of-14-requirements) |
+| Further acceptance | R-MD-109 is deferred and remains partial. R-MD-084 is open. Draft methodology, scientific freeze and reportable execution remain outside this disposition. |
 
 The technical candidate retains its recorded ten local gates, independent behavior
 and compatibility dispositions, full regression of 1,260 passes and one Windows
@@ -29,7 +29,8 @@ counts without rerunning the private suite.
 - The original limitations invocation at `337b6aef` remains `FAILED`, with
   unresolved specific cause, no receipt and no completed measurements. Its
   original sweep remains 91/92. Subsequent successful sweeps are distinct cohorts.
-  R-MD-109's pending recommendation remains qualified by that occurrence.
+  Reopen R-MD-109's recommendation after the historical failure's relevance
+  to the original criterion has been explicitly dispositioned.
 - The deep-Windows unit record retains 53 Git fixture setup errors. The reported
   unchanged checkout passed all 441 tests with process-scoped Git long-path
   support. Preserve all occurrences; do not change global Git or host settings
