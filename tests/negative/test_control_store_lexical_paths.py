@@ -15,6 +15,7 @@ from conftest import IsolatedWorkspace, controlled_config_files
 
 import pacd_sim.cli as cli_module
 import pacd_sim.harness.run as run_module
+import pacd_sim.reproducibility.paths as paths_module
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_exact_control_path,
@@ -361,3 +362,59 @@ def test_control_store_rejects_alternate_lexical_spelling(
             isolated_workspace.root,
             "receipts",
         )
+
+
+@pytest.mark.parametrize(
+    ("observations", "indirect_on_recheck", "accepted", "expected_resolves"),
+    [
+        (("extended", "direct"), False, True, 2),
+        (("extended", "extended"), False, False, 2),
+        (("extended", "other"), False, False, 2),
+        (("other",), False, False, 1),
+        (("extended",), True, False, 1),
+    ],
+)
+def test_concurrent_first_use_requires_direct_second_observation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    observations: tuple[str, ...],
+    indirect_on_recheck: bool,
+    accepted: bool,
+    expected_resolves: int,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    candidate = workspace / "var" / "invocations"
+    original_resolve = Path.resolve
+    original_scan = paths_module.path_has_symlink_or_reparse
+    seen: list[Path] = []
+    scans: list[Path] = []
+
+    def observed_resolve(path: Path, strict: bool = False) -> Path:
+        if path != candidate:
+            return original_resolve(path, strict=strict)
+        observation = observations[len(seen)]
+        seen.append(path)
+        if observation == "extended":
+            return Path("\\\\?\\" + str(path))
+        if observation == "other":
+            return path.with_name("another-store")
+        return original_resolve(path, strict=strict)
+
+    def observed_scan(path: Path | str) -> bool:
+        if path == candidate:
+            scans.append(candidate)
+            if len(scans) == 2 and indirect_on_recheck:
+                return True
+        return original_scan(path)
+
+    monkeypatch.setattr(Path, "resolve", observed_resolve)
+    monkeypatch.setattr(paths_module, "path_has_symlink_or_reparse", observed_scan)
+    if accepted:
+        assert assert_exact_control_path(candidate, workspace, "invocations") == candidate
+    else:
+        with pytest.raises(PathBoundaryError):
+            assert_exact_control_path(candidate, workspace, "invocations")
+    assert len(seen) == expected_resolves
+    assert len(scans) == (2 if observations[0] == "extended" else 1)
+    assert list(workspace.iterdir()) == []

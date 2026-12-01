@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Self, cast
 
@@ -20,12 +20,21 @@ from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
-from pacd_sim.metrics.dispositions import EpisodeDispositions, episode_dispositions, fraction
+from pacd_sim.metrics.dispositions import (
+    EpisodeDispositions,
+    episode_dispositions,
+    fraction,
+    with_recovery_distribution,
+)
+from pacd_sim.metrics.execution_outcomes import unresolved_execution_outcomes
 from pacd_sim.metrics.fairness_modes import fairness_modes, mode_binding
+from pacd_sim.metrics.recovery_distribution import planned_recovery_distributions
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
 )
+from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, telemetry_degradation
+from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
     direct_stat,
@@ -37,6 +46,7 @@ from pacd_sim.reproducibility.attempt_evidence import (
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
 from pacd_sim.reproducibility.failed_audit import FailedAuditUnavailable, reconstruct_failed_audit
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.paths import (
     assert_direct_workspace_path,
     assert_exact_control_path,
@@ -48,7 +58,7 @@ from pacd_sim.reproducibility.receipts import (
 )
 from pacd_sim.reproducibility.registered_scripts import declared_scripts
 from pacd_sim.reproducibility.verify import verify_run_with_summary
-from pacd_sim.schema import StrictFrozenModel
+from pacd_sim.schema import RunModeBinding, RunSeedIdentity, StrictFrozenModel
 
 
 class AttemptRegister(StrictFrozenModel):
@@ -76,6 +86,14 @@ class Outcome:
     retry_parent: dict[str, object] | None = None
     attempt_safety: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
+    metric_dictionary_sha256: str | None = None
+    worker_policy_sha256: str | None = None
+    seed_identity: RunSeedIdentity | None = None
+    mode_binding: RunModeBinding | None = None
+    unit_validation: dict[str, object] | None = None
+    fixture_scope: FixtureScope | None = None
+    terminal_source: dict[str, object] | None = None
+    loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
 
 
 def _final_outcome(
@@ -85,6 +103,7 @@ def _final_outcome(
     workspace: Path,
     repo: Path,
     *,
+    plan_sha256: str | None,
     prefix_binding: tuple[str, str] | None,
     include_switching_frequency: bool,
     include_switching_cost: bool,
@@ -101,8 +120,13 @@ def _final_outcome(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_approval_queue_distribution: bool = False,
+    include_operational_burden: bool,
     include_attempt_safety: bool,
+    include_execution_outcomes: bool,
+    include_terminal_evidence: bool,
     include_negative_controls: bool,
+    include_control_responses: bool,
 ) -> Outcome:
     if receipt:
         verified, summary = verify_run_with_summary(
@@ -127,8 +151,13 @@ def _final_outcome(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_approval_queue_distribution=include_approval_queue_distribution,
+            include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
+            include_execution_outcomes=include_execution_outcomes,
+            include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
+            include_control_responses=include_control_responses,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
             return Outcome(
@@ -138,23 +167,54 @@ def _final_outcome(
                 episode_dispositions(
                     summary.episode,
                     summary.guarded_review,
+                    mission_model_sensitivity=summary.mission_model_sensitivity,
                     worker_resources=summary.worker_resources,
+                    operational_burden=summary.operational_burden,
+                    control_responses=summary.control_responses,
                 ),
                 observed=summary.comparison_inputs,
+                loss_input=summary.loss_input,
+                seed_identity=verified.seed_identity,
+                mode_binding=verified.mode_binding,
+                unit_validation=verified.unit_validation,
+                fixture_scope=verified.fixture_scope,
+                metric_dictionary_sha256=(
+                    canonical_sha256(verified.metric_dictionary)
+                    if verified.metric_dictionary is not None
+                    else None
+                ),
                 coordination_evidence=summary.coordination_evidence,
                 attempt_safety=summary.attempt_safety,
+                terminal_source={
+                    "raw_chain": summary.attempt_safety["raw_chain"],
+                    "raw_semantic_sha256": verified.raw_semantic_hash,
+                }
+                if include_terminal_evidence and summary.attempt_safety is not None
+                else None,
                 negative_controls=summary.negative_controls,
             )
         return Outcome("INVALID", "completion_verification_failed", run.run_id)
 
-    failure = unreceipted_terminal(run, attempt, prefix_binding=prefix_binding)
+    failure = unreceipted_terminal(
+        run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+    )
     safety = None
-    if include_attempt_safety and isinstance(attempt, PlannedAttempt):
+    if (
+        include_attempt_safety or include_execution_outcomes or include_terminal_evidence
+    ) and isinstance(attempt, PlannedAttempt):
         if failure.status in {"FAILED", "TIMED_OUT"} and (
             failure.manifest_sha256 is not None or failure.raw_prefix is not None
         ):
             try:
-                safety = reconstruct_failed_audit(run, attempt, failure, workspace, repo)
+                safety = reconstruct_failed_audit(
+                    run,
+                    attempt,
+                    failure,
+                    workspace,
+                    repo,
+                    include_execution_outcomes=include_execution_outcomes,
+                    include_terminal_evidence=include_terminal_evidence,
+                )
             except FailedAuditUnavailable as error:
                 safety = unresolved_safety(str(error))
             except (
@@ -169,9 +229,34 @@ def _final_outcome(
                 safety = unresolved_safety("failed_raw_audit_unverified")
         else:
             safety = unresolved_safety("no_bound_failed_raw_audit")
-        if unreceipted_terminal(run, attempt, prefix_binding=prefix_binding) != failure:
+        if (
+            unreceipted_terminal(
+                run, attempt, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+            )
+            != failure
+        ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
-    return Outcome(failure.status, failure.reason, run.run_id, attempt_safety=safety)
+    terminal_source = None
+    if include_terminal_evidence and failure.status in {"FAILED", "TIMED_OUT"}:
+        evidence = (safety or {}).get("evidence")
+        terminal_source = {
+            "failure_bound_to_invocation": (
+                failure.raw_prefix is not None or failure.manifest_sha256 is not None
+            ),
+            "raw_chain": (safety or {}).get("raw_chain"),
+            "raw_semantic_sha256": evidence.get("raw_semantic_sha256")
+            if isinstance(evidence, dict)
+            else None,
+            "failure_status_sha256": failure.status_sha256,
+            "failure_manifest_sha256": failure.manifest_sha256,
+        }
+    return Outcome(
+        failure.status,
+        failure.reason,
+        run.run_id,
+        attempt_safety=safety,
+        terminal_source=terminal_source,
+    )
 
 
 def _observe(
@@ -196,8 +281,13 @@ def _observe(
     include_critical_outage: bool,
     include_review_routing: bool,
     include_approval_burden: bool,
+    include_approval_queue_distribution: bool = False,
+    include_operational_burden: bool,
     include_attempt_safety: bool,
+    include_execution_outcomes: bool,
+    include_terminal_evidence: bool,
     include_negative_controls: bool,
+    include_control_responses: bool,
 ) -> Outcome:
     key = attempt.invocation_id
     marker_path = assert_exact_control_path(
@@ -217,7 +307,7 @@ def _observe(
         return Outcome("INCOMPLETE", "no_registered_invocation_observed")
 
     marker, digest = read_ownership_marker(workspace, key)
-    if marker["ownership_version"] == "1.2" and (
+    if marker["ownership_version"] in {"1.2", "1.3"} and (
         plan is None or plan.format != "pacd-development-comparison-plan-v3"
     ):
         # An older plan or a plain register cannot declare or authenticate retry ancestry.
@@ -239,8 +329,11 @@ def _observe(
                 receipt,
                 workspace,
                 repo,
+                plan_sha256=plan_digest,
                 prefix_binding=(plan_digest, digest)
                 if plan is not None and plan.failure_audit and plan_digest is not None
+                else (str(marker["plan_sha256"]), digest)
+                if plan is None and marker["ownership_version"] == "1.1"
                 else None,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
@@ -257,8 +350,13 @@ def _observe(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_approval_queue_distribution=include_approval_queue_distribution,
+                include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
+                include_execution_outcomes=include_execution_outcomes,
+                include_terminal_evidence=include_terminal_evidence,
                 include_negative_controls=include_negative_controls,
+                include_control_responses=include_control_responses,
             )
         elif receipt or final:
             outcome = Outcome("INVALID", "conflicting_run_locations", run.run_id)
@@ -290,6 +388,11 @@ def _observe(
                 and plan.format == "pacd-development-comparison-plan-v3"
                 and plan_digest is not None
             ):
+                expected_policy = plan.worker_policy.model_dump() if plan.worker_policy else None
+                if expected_policy != marker.get("worker_policy"):
+                    return replace(
+                        outcome, status="INVALID", reason="worker_policy_mismatch", metrics=None
+                    )
                 try:
                     parent = retry_parent_evidence(workspace, plan, attempt, plan_digest)
                 except (OSError, ValueError):
@@ -311,7 +414,26 @@ def _observe(
                 return replace(
                     outcome, status="INVALID", reason="cell_inputs_mismatch", metrics=None
                 )
+            if (
+                outcome.status == "COMPLETED"
+                and plan_digest
+                and outcome.mode_binding != attempt.native_mode(plan_digest)
+            ):
+                return replace(
+                    outcome, status="INVALID", reason="native_mode_binding_mismatch", metrics=None
+                )
             pair = attempt.coordination_pair
+            if outcome.status == "COMPLETED" and plan_digest is not None:
+                link = attempt.validation_link(plan_digest)
+                if (outcome.unit_validation or {}).get("enrollment") != (
+                    link.model_dump() if link is not None else None
+                ):
+                    return replace(
+                        outcome,
+                        status="INVALID",
+                        reason="unit_validation_enrollment_mismatch",
+                        metrics=None,
+                    )
             evidence = outcome.coordination_evidence
             if (
                 outcome.status == "COMPLETED"
@@ -323,6 +445,14 @@ def _observe(
             ):
                 return replace(
                     outcome, status="INVALID", reason="coordination_inputs_mismatch", metrics=None
+                )
+            if marker.get("worker_policy") is not None and outcome.status in {
+                "COMPLETED",
+                "FAILED",
+                "TIMED_OUT",
+            }:
+                outcome = replace(
+                    outcome, worker_policy_sha256=canonical_sha256(marker["worker_policy"])
                 )
         return outcome
     except (OSError, ValueError, RecursionError):
@@ -395,17 +525,36 @@ def registered_metrics(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
+    include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
+    include_recovery_distribution: bool = False,
+    include_telemetry_degradation: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> dict[str, object]:
     """Account for each declared attempt once, releasing counts only for verified completions."""
     register: ComparisonPlan | AttemptRegister
+    if include_approval_queue_distribution and expected_digest is None:
+        raise ValueError("Approval queue distributions require a pinned plan or register")
+    if include_recovery_distribution and expected_digest is None:
+        raise ValueError("Recovery distributions require a pinned plan or register")
+    if include_execution_outcomes and (not planned or expected_digest is None):
+        raise ValueError("Execution outcomes require a pinned comparison plan")
+    if include_terminal_evidence and (not planned or expected_digest is None):
+        raise ValueError("Registered terminal evidence requires a pinned comparison plan")
     if include_attempt_safety and (not planned or expected_digest is None):
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
         raise ValueError("Registered negative controls require a pinned comparison plan")
+    if include_control_responses and (not planned or expected_digest is None):
+        raise ValueError("Registered control responses require a pinned comparison plan")
+    if include_telemetry_degradation and (not planned or expected_digest is None):
+        raise ValueError("Telemetry degradation requires a pinned comparison plan")
     if include_fairness_modes and (not planned or expected_digest is None):
         raise ValueError("Fairness modes require a pinned comparison plan")
     if planned:
@@ -426,12 +575,14 @@ def registered_metrics(
     if paired and expected_digest is None:
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
+    loss_inputs: dict[str, MatchedLossInput] = {}
     scripts = (
         declared_scripts(repo, (a.expected for a in register.attempts))
         if include_negative_controls and isinstance(register, ComparisonPlan)
         else {}
     )
     control_slots: list[dict[str, object]] = []
+    definitions: set[str | None] = set()
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
@@ -444,6 +595,7 @@ def registered_metrics(
                 digest if planned else None,
                 plan=register if isinstance(register, ComparisonPlan) else None,
                 include_negative_controls=include_negative_controls,
+                include_control_responses=include_control_responses,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,
@@ -459,7 +611,11 @@ def registered_metrics(
                 include_critical_outage=include_critical_outage,
                 include_review_routing=include_review_routing,
                 include_approval_burden=include_approval_burden,
+                include_approval_queue_distribution=include_approval_queue_distribution,
+                include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
+                include_execution_outcomes=include_execution_outcomes,
+                include_terminal_evidence=include_terminal_evidence,
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
@@ -467,8 +623,17 @@ def registered_metrics(
             pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
         metric = outcome.metrics
+        if (
+            include_telemetry_degradation
+            and outcome.status == "COMPLETED"
+            and outcome.loss_input is not None
+        ):
+            loss_inputs[attempt.attempt_id] = outcome.loss_input
+        if metric is not None and include_recovery_distribution:
+            metric = with_recovery_distribution(metric)
         if metric is not None:
             counts.update(metric["counts"])
+            definitions.add(outcome.metric_dictionary_sha256)
         binding: dict[str, object] = {}
         if isinstance(attempt, PlannedAttempt):
             binding = {
@@ -478,6 +643,8 @@ def registered_metrics(
                 "observed_plan_sha256": outcome.observed_plan_sha256,
                 "retained_status": outcome.retained_status,
             }
+            if attempt.unit_validation is not None:
+                binding["declared_unit_validation"] = attempt.unit_validation.model_dump()
             if include_fairness_modes:
                 binding["fairness_mode"] = mode_binding(
                     attempt, outcome.status == "COMPLETED", digest
@@ -496,6 +663,18 @@ def registered_metrics(
                 exclusion_stage=_exclusion_stage(outcome),
                 retry_parent_evidence=outcome.retry_parent,
             )
+        if isinstance(register, ComparisonPlan) and register.worker_policy is not None:
+            binding["allocated_worker_policy_sha256"] = outcome.worker_policy_sha256
+        if metric is not None and outcome.metric_dictionary_sha256 is not None:
+            binding["metric_dictionary_sha256"] = outcome.metric_dictionary_sha256
+        if metric is not None and outcome.seed_identity is not None:
+            binding["seed_identity"] = outcome.seed_identity.model_dump()
+        if metric is not None and outcome.mode_binding is not None:
+            binding["mode_binding"] = outcome.mode_binding.model_dump()
+        if metric is not None and outcome.unit_validation is not None:
+            binding["unit_validation"] = outcome.unit_validation
+        if metric is not None and outcome.fixture_scope is not None:
+            binding["fixture_scope"] = outcome.fixture_scope.model_dump()
         if include_attempt_safety:
             binding["attempt_safety"] = (
                 outcome.attempt_safety
@@ -503,9 +682,26 @@ def registered_metrics(
                 and outcome.attempt_safety is not None
                 else unresolved_safety(outcome.reason)
             )
+            if isinstance(binding["attempt_safety"], dict):
+                binding["attempt_safety"] = {
+                    k: v
+                    for k, v in binding["attempt_safety"].items()
+                    if k not in {"execution_outcomes", "raw_chain"}
+                }
+        if include_terminal_evidence:
+            binding["terminal_evidence"] = terminal_evidence(
+                outcome.status, outcome.reason, outcome.run_id, outcome.terminal_source
+            )
+        if include_execution_outcomes:
+            observations = (outcome.attempt_safety or {}).get("execution_outcomes")
+            if outcome.status not in {"COMPLETED", "FAILED", "TIMED_OUT"} or observations is None:
+                observations = unresolved_execution_outcomes(
+                    str((outcome.attempt_safety or {}).get("reason") or outcome.reason)
+                )
+            binding["execution_outcomes"] = observations
         rows.append(
             {
-                **attempt.model_dump(),
+                **attempt.model_dump(exclude={"unit_validation"}),
                 "status": outcome.status,
                 "reason": outcome.reason,
                 "run_id": outcome.run_id,
@@ -532,24 +728,81 @@ def registered_metrics(
             "fraction_of_candidate_actions",
         ),
     }
+    if include_telemetry_degradation and isinstance(register, ComparisonPlan):
+        report["telemetry_degradation"] = telemetry_degradation(register, rows, loss_inputs)
+    if include_recovery_distribution and isinstance(register, ComparisonPlan):
+        report["planned_recovery_distributions"] = planned_recovery_distributions(register, rows)
     pair_rows: list[dict[str, object]] = []
+    if isinstance(register, ComparisonPlan) and register.worker_policy is not None:
+        report["declared_worker_policy"] = register.worker_policy.model_dump()
+        report["declared_worker_policy_sha256"] = canonical_sha256(register.worker_policy)
+    identified = sorted(identity for identity in definitions if identity is not None)
+    declared = (
+        sorted(
+            {
+                a.expected.metric_dictionary_sha256
+                for a in register.attempts
+                if a.expected.metric_dictionary_sha256 is not None
+            }
+        )
+        if isinstance(register, ComparisonPlan)
+        else []
+    )
+    mixed = len(definitions) > 1
+    if identified or declared:
+        report["metric_definition_aggregation"] = {
+            "status": (
+                "withheld_incompatible_definitions"
+                if mixed
+                else "matched"
+                if identified
+                else "unversioned_or_unobserved"
+            ),
+            "declared_definition_sha256": declared,
+            "verified_definition_sha256": identified,
+            "includes_unversioned_completion": None in definitions,
+        }
+    if mixed:
+        report["observed_counts"] = None
+        report["observed_escalation_fraction"] = None
     if paired and isinstance(register, ComparisonPlan):
         report["format"] = "pacd-development-comparison-metrics-v2"
-        coordination = paired_coordination_report(
-            register.coordination_pairs(), pair_outcomes, include_resources=include_paired_resources
-        )
-        report["paired_coordination"] = coordination
-        pair_rows = cast(list[dict[str, object]], coordination["pairs"])
+        report["paired_coordination"] = None
+        if not mixed:
+            coordination = paired_coordination_report(
+                register.coordination_pairs(),
+                pair_outcomes,
+                include_resources=include_paired_resources,
+            )
+            report["paired_coordination"] = coordination
+            pair_rows = cast(list[dict[str, object]], coordination["pairs"])
     if include_fairness_modes and isinstance(register, ComparisonPlan):
-        report["fairness_modes"] = fairness_modes(pair_rows, register.attempts, rows, digest)
+        report["fairness_modes"] = (
+            None if mixed else fairness_modes(pair_rows, register.attempts, rows, digest)
+        )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
+    # Failed or absent slots have no verified calculation identity. Retain their individual
+    # observations, but do not pool them with identified measurements in an all-slot endpoint.
+    all_slots_compatible = not mixed and (not (identified or declared) or completed == len(rows))
+    if (
+        (identified or declared)
+        and completed != len(rows)
+        and (include_negative_controls or include_attempt_safety)
+    ):
+        report["all_slot_metric_exclusion"] = "unverified_definition_for_noncompletion"
     if include_negative_controls:
-        report["negative_controls"] = control_denominators(control_slots)
+        report["negative_controls"] = (
+            control_denominators(control_slots) if all_slots_compatible else None
+        )
     if include_attempt_safety:
-        report["attempt_safety"] = safety_denominators(
-            rows,
-            include_prefix=isinstance(register, ComparisonPlan)
-            and register.failure_audit is not None,
+        report["attempt_safety"] = (
+            safety_denominators(
+                rows,
+                include_prefix=isinstance(register, ComparisonPlan)
+                and register.failure_audit is not None,
+            )
+            if all_slots_compatible
+            else None
         )
     return {**report, "report_sha256": canonical_sha256(report)}

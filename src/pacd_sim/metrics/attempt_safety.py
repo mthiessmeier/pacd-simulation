@@ -5,6 +5,8 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import cast
 
+from pacd_sim.metrics.execution_outcomes import execution_outcomes
+from pacd_sim.metrics.terminal import raw_chain_boundary
 from pacd_sim.reproducibility.canonical import canonical_sha256
 
 SAFETY_ENDPOINTS = (
@@ -26,7 +28,12 @@ def unresolved_safety(reason: str) -> dict[str, object]:
 
 
 def reconstructed_safety(
-    rows: Sequence[Mapping[str, object]], evidence: dict[str, object], *, prefix: bool = False
+    rows: Sequence[Mapping[str, object]],
+    evidence: dict[str, object],
+    *,
+    prefix: bool = False,
+    execution_scenario: Mapping[str, object] | None = None,
+    include_terminal_evidence: bool = False,
 ) -> dict[str, object]:
     facts: list[dict[str, object]] = []
     counts: Counter[str] = Counter()
@@ -75,6 +82,17 @@ def reconstructed_safety(
     measured = {
         key: counts[key] if key != "catastrophic_events" else None for key in SAFETY_ENDPOINTS
     }
+    extra: dict[str, object] = {}
+    if include_terminal_evidence:
+        extra["raw_chain"] = raw_chain_boundary(rows)
+    if execution_scenario is not None:
+        review = execution_scenario.get("guarded_review")
+        extra["execution_outcomes"] = execution_outcomes(
+            rows,
+            evidence,
+            prefix=prefix,
+            rollback_enabled=isinstance(review, Mapping) and review.get("rollback") is True,
+        )
     return {
         "observation": "reconstructed_raw_prefix" if prefix else "reconstructed_raw_audit",
         "reason": None,
@@ -82,6 +100,7 @@ def reconstructed_safety(
         **({"prefix_counts": measured} if prefix else {}),
         "events": facts,
         "evidence": evidence,
+        **extra,
     }
 
 

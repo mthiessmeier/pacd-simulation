@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import os
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import cast
 
@@ -22,15 +21,19 @@ from pacd_sim.evidence.context import EvidenceReading
 from pacd_sim.harness.run import _build_policy
 from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
+from pacd_sim.metrics.control_responses import control_responses
 from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.negative_controls import negative_control_status
+from pacd_sim.metrics.operational_burden import operational_burden
 from pacd_sim.metrics.resource_pairs import ResourceRuntime
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
-from pacd_sim.metrics.summarize import EpisodeRecord, summary_from_raw_table
+from pacd_sim.metrics.source_conflict import source_conflict
+from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
+from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_loss_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
-from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
     EmbeddedRegistryDigests,
     EpisodeProvenance,
@@ -40,11 +43,14 @@ from pacd_sim.reproducibility.evidence_validation import (
     strict_json_loads,
     validate_retained_evidence,
 )
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
+    read_episode_csv,
     semantic_events_hash,
     semantic_summary_hash,
 )
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
     assert_existing_run_directory,
@@ -59,6 +65,8 @@ from pacd_sim.reproducibility.receipts import (
     verify_execution_receipt,
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
+from pacd_sim.reproducibility.unit_validation import read_unit_validation
+from pacd_sim.schema import EnrolledUnitValidation, RunModeBinding, RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
     "NON_REPORTABLE_DIAGNOSTIC",
@@ -135,6 +143,12 @@ class VerificationResult:
     policy_trace: PolicyTrace | None = None
     sensor_coverage: dict[str, object] | None = None
     registry_provenance: RegistryProvenance | None = None
+    metric_dictionary: MetricDefinitionIdentity | None = None
+    seed_identity: RunSeedIdentity | None = None
+    mode_binding: RunModeBinding | None = None
+    unit_validation: dict[str, object] | None = None
+    fixture_scope: FixtureScope | None = None
+    source_conflict: dict[str, object] | None = field(default=None, kw_only=True)
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
@@ -147,11 +161,28 @@ class VerificationResult:
                 "limitations",
                 "episode_provenance",
                 "registry_provenance",
+                "metric_dictionary",
+                "seed_identity",
+                "mode_binding",
+                "unit_validation",
+                "fixture_scope",
                 "policy_trace",
                 "sensor_coverage",
+                "source_conflict",
             }
         }
         value["run_dir"] = str(self.run_dir)
+        if self.valid and self.metric_dictionary is not None:
+            value["metric_dictionary"] = self.metric_dictionary.model_dump(mode="json")
+            value["metric_dictionary_sha256"] = canonical_sha256(self.metric_dictionary)
+        if self.valid and self.seed_identity is not None:
+            value["seed_identity"] = self.seed_identity.model_dump()
+        if self.valid and self.unit_validation is not None:
+            value["unit_validation"] = self.unit_validation
+        if self.valid and self.fixture_scope is not None:
+            value["fixture_scope"] = self.fixture_scope.model_dump()
+        if self.valid and self.mode_binding is not None:
+            value["mode_binding"] = self.mode_binding.model_dump()
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
         if self.limitations is not None:
             value["limitations"] = self.limitations.model_dump()
@@ -161,6 +192,8 @@ class VerificationResult:
             value["registry_provenance"] = self.registry_provenance.model_dump()
         if self.policy_trace is not None:
             value["policy_trace"] = self.policy_trace.model_dump(mode="json")
+        if self.valid and self.source_conflict is not None:
+            value["source_conflict"] = self.source_conflict
         if self.sensor_coverage is not None:
             value["sensor_coverage"] = self.sensor_coverage
         if self.event_sequence is not None:
@@ -192,6 +225,10 @@ class VerifiedSummary:
     attempt_safety: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
     negative_controls: dict[str, object] | None = None
+    operational_burden: dict[str, object] | None = None
+    control_responses: dict[str, object] | None = None
+    mission_model_sensitivity: dict[str, object] | None = field(default=None, kw_only=True)
+    loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -398,9 +435,6 @@ def _verify_labelled_rows(
                 errors.append(f"No bounded Parquet ingestion is available for {path.name}")
                 return
             labels = [row.get("evidence_label") for row in parquet_rows]
-        elif path.suffix == ".csv":
-            with path.open("r", encoding="utf-8", newline="") as handle:
-                labels = [row.get("evidence_label") for row in csv.DictReader(handle)]
         else:
             labels = []
             with path.open("r", encoding="utf-8") as handle:
@@ -428,11 +462,13 @@ def _verify_run_impl(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -452,8 +488,13 @@ def _verify_run_impl(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
+    include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Implement complete verification behind the public defensive boundary."""
     errors: list[str] = []
@@ -666,7 +707,6 @@ def _verify_run_impl(
     for name in (
         "raw/events.jsonl",
         "raw/events.parquet",
-        "derived/episode_summary.csv",
         "derived/episode_summary.parquet",
     ):
         path = artifacts.get(name)
@@ -844,11 +884,17 @@ def _verify_run_impl(
             summary_hash = semantic_summary_hash(summary_rows)
             if manifest.get("summary_semantic_hash") != summary_hash:
                 errors.append("Manifest summary semantic hash does not match derived summary")
-            if summary_csv is not None and semantic_summary_hash(summary_csv) != summary_hash:
-                errors.append("CSV and Parquet summary semantics differ")
+            if summary_csv is not None:
+                csv_row = read_episode_csv(summary_csv, summary_table.schema.names)
+                if csv_row.get("evidence_label") != EVIDENCE_LABEL:
+                    errors.append("Evidence label missing or invalid in episode_summary.csv")
+                if semantic_summary_hash([csv_row]) != summary_hash or (csv_row,) != summary_rows:
+                    errors.append("CSV and Parquet summary semantics differ")
             if raw_table is not None:
                 expected_summary = summary_from_raw_table(raw_table)
-                if canonical_sha256([expected_summary]) != summary_hash:
+                if semantic_summary_hash([expected_summary]) != summary_hash or summary_rows != (
+                    expected_summary,
+                ):
                     errors.append("Derived summary was not reproduced solely from raw events")
         except (OSError, ValueError, json.JSONDecodeError) as error:
             errors.append(f"Summary semantic verification failed: {error}")
@@ -998,6 +1044,26 @@ def _verify_run_impl(
     errors.extend(_revalidate_artifact_snapshots(artifact_snapshots))
     if expected_summary is None and not errors:
         errors.append("Verified raw-derived summary is unavailable")
+    fixture_scope = None
+    if (
+        "fixture_scope" in manifest
+        and not errors
+        and expected_summary is not None
+        and raw_hash is not None
+    ):
+        fixture_scope = FixtureScope.from_episode(
+            root.name,
+            canonical_config,
+            raw_hash,
+            int(cast(float, raw_rows[-1]["tick"])),
+            cast(int, expected_summary["observation_count"]),
+        )
+        if canonical_json_bytes(manifest.get("fixture_scope")) != canonical_json_bytes(
+            fixture_scope
+        ):
+            errors.append(
+                "Manifest fixture limitations differ from the verified inputs or raw episode"
+            )
     semantic_content_valid = not errors
     errors.extend(receipt.errors)
     result = VerificationResult(
@@ -1017,17 +1083,60 @@ def _verify_run_impl(
         receipt_path=receipt.receipt_path,
     )
     if result.valid and not result.errors and expected_summary is not None:
+        if fixture_scope is not None:
+            result = replace(result, fixture_scope=fixture_scope)
+        enrolled_validation = None
+        if "unit_validation_link" in manifest:
+            enrolled_validation = EnrolledUnitValidation.model_validate(
+                manifest["unit_validation_link"]
+            )
+            native_pin = (enrolled_validation.record_id, enrolled_validation.record_sha256)
+            if unit_validation is not None and unit_validation != native_pin:
+                return replace(
+                    result,
+                    valid=False,
+                    errors=("A different witness cannot replace the enrolled unit validation",),
+                ), None
+            unit_validation = native_pin
+        if unit_validation is not None:
+            try:
+                assessment = read_unit_validation(workspace, *unit_validation, manifest)
+            except (OSError, ValueError) as error:
+                return replace(
+                    result, valid=False, errors=(f"Unit validation link rejected: {error}",)
+                ), None
+            if enrolled_validation is not None:
+                assessment["enrollment"] = enrolled_validation.model_dump()
+            result = replace(result, unit_validation=assessment)
+        if "mode_binding" in manifest:
+            result = replace(
+                result, mode_binding=RunModeBinding.model_validate(manifest["mode_binding"])
+            )
+        if "seed_identity" in manifest:
+            result = replace(
+                result, seed_identity=RunSeedIdentity.model_validate(manifest["seed_identity"])
+            )
+        if "metric_dictionary" in manifest:
+            result = replace(
+                result,
+                metric_dictionary=MetricDefinitionIdentity.model_validate(
+                    manifest["metric_dictionary"]
+                ),
+            )
         if (
-            include_sensor_coverage
+            (include_sensor_coverage or include_source_conflict)
             and isinstance(scenario, Mapping)
             and "observation_sources" in scenario
         ):
-            result = replace(
-                result,
-                sensor_coverage=verified_sensor_coverage(
-                    raw_rows, ScenarioConfig.model_validate(scenario)
-                ),
-            )
+            passive_scenario = ScenarioConfig.model_validate(scenario)
+            if include_sensor_coverage:
+                result = replace(
+                    result, sensor_coverage=verified_sensor_coverage(raw_rows, passive_scenario)
+                )
+            if include_source_conflict:
+                result = replace(
+                    result, source_conflict=source_conflict(raw_rows, passive_scenario)
+                )
         if include_policy_trace:
             definition = cast(dict[str, object], safety_policy)
             result = replace(
@@ -1119,6 +1228,7 @@ def _verify_run_impl(
                 if row["event_type"] == "observation"
             )
         guarded_review = None
+        queue_burden: dict[str, object] | None = None
         if isinstance(scenario, Mapping) and "guarded_review" in scenario:
             governed = ScenarioConfig.model_validate(scenario)
             guarded_review = guarded_review_metrics(
@@ -1173,35 +1283,64 @@ def _verify_run_impl(
                 guarded_review["mission_recovery"] = retained_validation.mission_recovery
             if include_critical_outage and retained_validation.critical_outage is not None:
                 guarded_review["critical_outage"] = retained_validation.critical_outage
-            if include_review_routing or include_approval_burden:
-                guarded_review.update(
-                    guarded_review_projections(
-                        raw_rows,
-                        include_review_routing=include_review_routing,
-                        include_approval_burden=include_approval_burden,
-                        override_policy=(
-                            governed.guarded_review.override_policy
-                            if governed.guarded_review is not None
-                            else None
-                        ),
-                    )
+            if (
+                include_review_routing
+                or include_approval_burden
+                or include_operational_burden
+                or include_approval_queue_distribution
+            ):
+                projections = guarded_review_projections(
+                    raw_rows,
+                    include_review_routing=include_review_routing,
+                    include_approval_burden=include_approval_burden or include_operational_burden,
+                    include_approval_queue_distribution=include_approval_queue_distribution,
+                    override_policy=(
+                        governed.guarded_review.override_policy
+                        if governed.guarded_review is not None
+                        else None
+                    ),
                 )
+                if include_operational_burden:
+                    queue_burden = projections["approval_burden"]
+                    if not include_approval_burden:
+                        projections.pop("approval_burden")
+                        projections.pop("review_overrides", None)
+                guarded_review.update(projections)
             if include_sensing_freshness and isinstance(baseline_definition, Mapping):
                 condition = baseline_definition.get("name")
                 if condition in (CONTEXTUAL, SCHEDULED):
                     guarded_review["sensing_freshness"] = sensing_freshness_metrics(
                         raw_rows, condition
                     )
-        return result, VerifiedSummary(
-            negative_controls=negative_control_status(
+        controls = (
+            negative_control_status(
                 ScenarioConfig.model_validate(scenario),
                 raw_rows,
                 run_id=root.name,
                 config_sha256=str(manifest["config_hash_start"]),
             )
-            if include_negative_controls
+            if include_negative_controls or include_control_responses
+            else None
+        )
+        return result, VerifiedSummary(
+            control_responses=control_responses(controls, raw_rows)
+            if include_control_responses and controls is not None
             else None,
+            operational_burden=operational_burden(
+                raw_rows,
+                run_id=root.name,
+                config_sha256=str(manifest["config_hash_start"]),
+                raw_sha256=str(manifest["raw_semantic_hash"]),
+                matched_review=isinstance(baseline_definition, Mapping)
+                and baseline_definition.get("name") in MATCHED_REVIEW_NAMES,
+                approval_burden=queue_burden,
+                worker_resources=retained_validation.worker_resources,
+            )
+            if include_operational_burden
+            else None,
+            negative_controls=controls if include_negative_controls else None,
             worker_resources=retained_validation.worker_resources,
+            mission_model_sensitivity=retained_validation.mission_model_sensitivity,
             attempt_safety=reconstructed_safety(
                 raw_rows,
                 {
@@ -1210,10 +1349,14 @@ def _verify_run_impl(
                     "raw_semantic_sha256": raw_hash,
                     "raw_row_count": len(raw_rows),
                 },
+                execution_scenario=cast(dict[str, object], scenario)
+                if include_execution_outcomes
+                else None,
+                include_terminal_evidence=include_terminal_evidence,
             )
-            if include_attempt_safety
+            if include_attempt_safety or include_execution_outcomes or include_terminal_evidence
             else None,
-            episode=EpisodeRecord.model_validate(expected_summary),
+            episode=episode_record(expected_summary),
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
             parquet_sha256=artifact_snapshots["derived/episode_summary.parquet"].sha256,
             observations=observations,
@@ -1240,6 +1383,9 @@ def _verify_run_impl(
             and isinstance(baseline_definition, Mapping)
             and baseline_definition.get("name") in MATCHED_REVIEW_NAMES
             else None,
+            loss_input=matched_loss_input(canonical_config, raw_hash)
+            if include_comparison_inputs and raw_hash is not None
+            else None,
             comparison_inputs=ComparisonInputs.from_inputs(
                 canonical_config, seed_registry, cast(str, manifest["code_commit"])
             )
@@ -1254,11 +1400,13 @@ def verify_run_with_summary(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_coordination_evidence: bool = False,
@@ -1278,8 +1426,13 @@ def verify_run_with_summary(
     include_critical_outage: bool = False,
     include_review_routing: bool = False,
     include_approval_burden: bool = False,
+    include_approval_queue_distribution: bool = False,
+    include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_execution_outcomes: bool = False,
+    include_terminal_evidence: bool = False,
     include_negative_controls: bool = False,
+    include_control_responses: bool = False,
 ) -> tuple[VerificationResult, VerifiedSummary | None]:
     """Release the summary and requested sensor fields only after full local verification."""
 
@@ -1288,11 +1441,13 @@ def verify_run_with_summary(
             run_dir,
             workspace_root=workspace_root,
             repo_root=repo_root,
+            unit_validation=unit_validation,
             include_event_sequence=include_event_sequence,
             include_episode_provenance=include_episode_provenance,
             include_registry_provenance=include_registry_provenance,
             include_policy_trace=include_policy_trace,
             include_sensor_coverage=include_sensor_coverage,
+            include_source_conflict=include_source_conflict,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_coordination_evidence=include_coordination_evidence,
@@ -1312,8 +1467,13 @@ def verify_run_with_summary(
             include_critical_outage=include_critical_outage,
             include_review_routing=include_review_routing,
             include_approval_burden=include_approval_burden,
+            include_approval_queue_distribution=include_approval_queue_distribution,
+            include_operational_burden=include_operational_burden,
             include_attempt_safety=include_attempt_safety,
+            include_execution_outcomes=include_execution_outcomes,
+            include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
+            include_control_responses=include_control_responses,
         )
     except RecursionError as error:
         return VerificationResult(
@@ -1337,21 +1497,25 @@ def verify_run(
     workspace_root: Path | str | None = None,
     *,
     repo_root: Path | str | None = None,
+    unit_validation: tuple[str, str] | None = None,
     include_event_sequence: bool = False,
     include_episode_provenance: bool = False,
     include_registry_provenance: bool = False,
     include_policy_trace: bool = False,
     include_sensor_coverage: bool = False,
+    include_source_conflict: bool = False,
 ) -> VerificationResult:
     """Return the public verification report without the optional regeneration material."""
     result, _ = verify_run_with_summary(
         run_dir,
         workspace_root=workspace_root,
         repo_root=repo_root,
+        unit_validation=unit_validation,
         include_event_sequence=include_event_sequence,
         include_episode_provenance=include_episode_provenance,
         include_registry_provenance=include_registry_provenance,
         include_policy_trace=include_policy_trace,
         include_sensor_coverage=include_sensor_coverage,
+        include_source_conflict=include_source_conflict,
     )
     return result

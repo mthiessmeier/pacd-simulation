@@ -1,0 +1,16 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+metrics: [event_count, approved_action_count, prohibited_action_count]
+comparative_claims: false
+raw_event_format: episode_calibration_v1
+calibration_study:
+  format: declared_subject_state_at_delivery_v1
+  scenario_sha256: 43d95062245130206f9cb92ff9a4e446d3d537599aca73efd0af9ef238988669
+  bin_edges: [0.0, 0.25, 0.5, 0.75, 1.0]
+  log_clip: 0.01
+  confidence_thresholds: [0.5, 0.75, 0.9]
+  outcomes:
+    - {event_id: event-benign-admin, subject_id: identity-synthetic-admin, forecast_tick: 2, release_tick: 3, compromised: false}
+    - {event_id: event-simulated-adversary, subject_id: identity-synthetic-user, forecast_tick: 3, release_tick: 4, compromised: true}
+    - {event_id: event-synthetic-corroboration-tie, subject_id: identity-synthetic-user, forecast_tick: 3, release_tick: 4, compromised: true}
+    - {event_id: event-synthetic-corroboration-followup, subject_id: identity-synthetic-user, forecast_tick: 5, release_tick: 6, compromised: false}

@@ -35,6 +35,7 @@ from pacd_sim.reproducibility.paths import (
     path_has_symlink_or_reparse,
     resolve_workspace_root,
 )
+from pacd_sim.schema import DedicatedWorkerPolicy
 
 IDENTITY_ASSURANCE_SCOPE = "LOCAL_COOPERATIVE_CONTENT_PATH_AND_RUN_BINDING"
 HISTORICAL_CONTROL_FILE_INODE_CONTINUITY_ASSURED = False
@@ -262,11 +263,19 @@ def valid_ownership_shape(marker: dict[str, object]) -> bool:
     if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
         return False
     planned_keys = _OWNERSHIP_KEYS | {"plan_sha256"}
+    if marker.get("ownership_version") == "1.3":
+        try:
+            DedicatedWorkerPolicy.model_validate(marker.get("worker_policy"))
+        except ValueError:
+            return False
+        planned_keys |= {"worker_policy"}
+        if "retry_parent_sha256" not in marker:
+            return marker.keys() == planned_keys
     if marker.get("ownership_version") == "1.1":
         return marker.keys() == planned_keys
     parent = marker.get("retry_parent_sha256")
     return (
-        marker.get("ownership_version") == "1.2"
+        marker.get("ownership_version") in ("1.2", "1.3")
         and marker.keys() == planned_keys | {"retry_parent_sha256"}
         and isinstance(parent, str)
         and _SHA256.fullmatch(parent) is not None
@@ -728,6 +737,17 @@ def verify_execution_receipt(
             "staging_inode": receipt.get("owned_directory_inode"),
             "staging_path": str(expected_staging),
         }
+        mode = manifest.get("mode_binding")
+        if isinstance(mode, Mapping):
+            marker_expected["plan_sha256"] = mode.get("plan_sha256")
+            if mode.get("invocation_id") != invocation_id:
+                errors.append("Manifest mode binding differs from the original invocation")
+        validation = manifest.get("unit_validation_link")
+        if isinstance(validation, Mapping) and (
+            marker.get("plan_sha256") != validation.get("plan_sha256")
+            or validation.get("invocation_id") != invocation_id
+        ):
+            errors.append("Manifest unit validation differs from original ownership")
         for key, expected_value in marker_expected.items():
             if marker.get(key) != expected_value:
                 errors.append(f"Invocation ownership marker {key} does not bind this run")

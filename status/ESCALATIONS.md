@@ -26,3 +26,8 @@
 ## 2026-11-21 · Frozen dependency audit
 
 The unchanged accepted lock reports 83 advisory entries across six distributions in a fresh audit. The builder retained all IDs and fix-version lists, including repeats, in the local reviewer packet. Dependency updates fall outside the continuation's locked-toolchain scope. Before merge, the owner and reviewer must disposition the findings under the project dependency policy. A separate reviewed lock change can be built and tested inside a new environment. The existing environment can be retained throughout. No host software change, paid resource or cleanup is required.
+
+
+## November 30 owner decisions pending
+
+R-MD-084 requires a decision on the placement of verified overall attempt status alongside the raw-only episode summary. R-MD-097 remains the raw-only regeneration control. Fifteen existing closure recommendations await individual owner disposition. The original 337b6aef refusal remains an unsuccessful, unreceipted invocation with an unresolved historical subcause. The prepared main protection requires separated owner and development authority. The development-side session currently has administrative reach under the owner's identity. Use the exact remaining owner setup, evidence and decision table in `review/mission-campaign-20261130/DELIVERY.md` under the dedicated workspace. Upstream merge and scientific adoption remain reserved.

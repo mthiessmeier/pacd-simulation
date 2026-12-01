@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from pacd_sim.evidence.context import MAX_AGE_TICKS
-from pacd_sim.metrics.dispositions import fraction
+from pacd_sim.metrics.fractions import fraction
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 
 

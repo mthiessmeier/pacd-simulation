@@ -6,35 +6,18 @@ from pacd_sim.execution.broker import ExecutionResult
 from pacd_sim.governance.governor import GovernanceContext, SafetyGovernor
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.schema import (
-    ConsequentialRecord,
     PolicyDisposition,
     RollbackDisposition,
-    StableId,
     StrictFrozenModel,
     VerificationDisposition,
 )
+from pacd_sim.schema import (
+    RollbackRecord as RollbackRecord,
+)
+from pacd_sim.schema import (
+    VerificationRecord as VerificationRecord,
+)
 from pacd_sim.state.snapshot import create_snapshot
-
-
-class VerificationRecord(ConsequentialRecord):
-    """Independent check of an observed simulated outcome."""
-
-    execution_id: StableId
-    action_id: StableId
-    disposition: VerificationDisposition
-    state_hashes_valid: bool
-    expected_effect_observed: bool
-    reason: str
-
-
-class RollbackRecord(ConsequentialRecord):
-    """Record of a rollback to the broker-retained prior immutable state."""
-
-    execution_id: StableId
-    action_id: StableId
-    disposition: RollbackDisposition
-    restored_state_digest: str
-    reason: str
 
 
 class RollbackResult(StrictFrozenModel):

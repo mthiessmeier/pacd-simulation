@@ -8,7 +8,17 @@ from pydantic import Field, field_validator, model_validator
 from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import MATCHED_REVIEW_FILES, MATCHED_REVIEW_NAMES, diagnostic_pair_supported
 from pacd_sim.reproducibility.canonical import canonical_sha256
-from pacd_sim.schema import Sha256Digest, Signed64Count, StrictFrozenModel
+from pacd_sim.reproducibility.metric_definition import enrollment_definition
+from pacd_sim.schema import (
+    ConditionContract,
+    DedicatedWorkerPolicy,
+    EnrolledUnitValidation,
+    RunModeBinding,
+    Sha256Digest,
+    Signed64Count,
+    StrictFrozenModel,
+    UnitValidationPin,
+)
 
 type PlanId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
@@ -26,6 +36,19 @@ class ComparisonInputs(StrictFrozenModel):
     config_sha256: Sha256Digest
     seed_registry_sha256: Sha256Digest
     events_sha256: Sha256Digest
+    metric_dictionary_sha256: Sha256Digest | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    condition_contract: ConditionContract | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("metric_dictionary_sha256", "condition_contract", mode="before")
+    @classmethod
+    def _require_declared_digest(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit optional declarations for an unversioned input")
+        return value
 
     @classmethod
     def from_inputs(
@@ -34,16 +57,40 @@ class ComparisonInputs(StrictFrozenModel):
         """Identify actual governed input content, including the ordered exogenous script."""
         scenario = config["scenario"]
         baseline = config["baseline_definition"]
+        metric_input = config.get("metric_definition")
         if not isinstance(scenario, Mapping) or not isinstance(baseline, Mapping):
             raise ValueError("Missing governed scenario or condition")
-        return cls(
-            scenario=scenario["name"],
-            condition=baseline["name"],
-            code_commit=code_commit,
-            config_sha256=canonical_sha256(config),
-            seed_registry_sha256=canonical_sha256(seed_registry),
-            events_sha256=canonical_sha256(scenario["events"]),
-        )
+        fields: dict[str, object] = {
+            "scenario": scenario["name"],
+            "condition": baseline["name"],
+            "code_commit": code_commit,
+            "config_sha256": canonical_sha256(config),
+            "seed_registry_sha256": canonical_sha256(seed_registry),
+            "events_sha256": canonical_sha256(scenario["events"]),
+        }
+        if isinstance(metric_input, Mapping):
+            fields.update(enrollment_definition(metric_input))
+            if "comparison_profile" in metric_input:
+                fields["condition_contract"] = condition_contract(config)
+        return cls.model_validate(fields)
+
+
+def condition_contract(config: Mapping[str, object]) -> ConditionContract:
+    """Identify the selected condition and independently pin all other governed inputs."""
+    baseline = config["baseline_definition"]
+    if not isinstance(baseline, Mapping):
+        raise ValueError("Comparison mode requires a governed condition")
+    return ConditionContract.model_validate(
+        {
+            "condition": baseline["name"],
+            "definition_sha256": canonical_sha256(baseline),
+            "comparison_context_sha256": canonical_sha256(
+                {k: v for k, v in config.items() if k != "baseline_definition"}
+            ),
+            "observations": baseline["observations"],
+            "actions": baseline["actions"],
+        }
+    )
 
 
 def coordinated_config_sha256(config: Mapping[str, object]) -> str:
@@ -72,11 +119,40 @@ class PlannedAttempt(RegisteredAttempt):
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
 
-    @field_validator("coordination_pair", mode="before")
+    unit_validation: UnitValidationPin | None = Field(
+        default=None, validate_default=False, exclude_if=lambda v: v is None
+    )
+
+    def validation_link(self, plan_sha256: str) -> EnrolledUnitValidation | None:
+        if self.unit_validation is None:
+            return None
+        return EnrolledUnitValidation.model_validate(
+            self.unit_validation.model_dump()
+            | {
+                "plan_sha256": plan_sha256,
+                "attempt_id": self.attempt_id,
+                "invocation_id": self.invocation_id,
+            }
+        )
+
+    def native_mode(self, plan_sha256: str) -> RunModeBinding | None:
+        contract = self.expected.condition_contract
+        if contract is None:
+            return None
+        return RunModeBinding(
+            profile="condition_contract_v1",
+            mode=self.comparison_mode,
+            plan_sha256=plan_sha256,
+            invocation_id=self.invocation_id,
+            attempt_id=self.attempt_id,
+            contract=contract,
+        )
+
+    @field_validator("coordination_pair", "unit_validation", mode="before")
     @classmethod
     def _reject_null_binding(cls, value: object) -> object:
         if value is None:
-            raise ValueError("Omit coordination_pair on standalone attempts")
+            raise ValueError("Omit absent attempt bindings")
         return value
 
     @field_validator("retry_of", mode="before")
@@ -105,6 +181,16 @@ class ComparisonPlan(StrictFrozenModel):
     failure_audit: Literal["raw_prefix_v1"] | None = Field(
         default=None, validate_default=False, exclude_if=lambda value: value is None
     )
+    worker_policy: DedicatedWorkerPolicy | None = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("worker_policy", mode="before")
+    @classmethod
+    def _require_declared_worker_policy(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit worker_policy to retain the original worker contract")
+        return value
 
     @field_validator("failure_audit", mode="before")
     @classmethod
@@ -116,12 +202,30 @@ class ComparisonPlan(StrictFrozenModel):
     @model_validator(mode="after")
     def _consistent_cells(self) -> Self:
         validate_attempt_ids(self.attempts)
+        if self.worker_policy is not None and self.format != "pacd-development-comparison-plan-v3":
+            raise ValueError("A prospective worker policy requires a v3 plan")
         if self.failure_audit is not None and self.format != "pacd-development-comparison-plan-v3":
             raise ValueError("Predeclared failed raw prefix retention requires a v3 plan")
-        cells: dict[str, tuple[str, ComparisonInputs, int]] = {}
+        cells: dict[str, tuple[str, ComparisonInputs, int, UnitValidationPin | None]] = {}
         prior_cells: dict[str, str] = {}
         for attempt in self.attempts:
-            binding = (attempt.comparison_mode, attempt.expected, attempt.seed)
+            if (
+                attempt.unit_validation is not None
+                and self.format != "pacd-development-comparison-plan-v3"
+            ):
+                raise ValueError("An enrolled unit validation requires a v3 plan")
+            binding = (
+                attempt.comparison_mode,
+                attempt.expected,
+                attempt.seed,
+                attempt.unit_validation,
+            )
+            contract = attempt.expected.condition_contract
+            if contract and (
+                self.format != "pacd-development-comparison-plan-v3"
+                or contract.condition != attempt.expected.condition
+            ):
+                raise ValueError("Condition contracts require their declared v3 condition")
             if cells.setdefault(attempt.cell_id, binding) != binding:
                 raise ValueError("Retries for a cell must preserve mode, inputs and seed")
             if attempt.retry_of is not None:

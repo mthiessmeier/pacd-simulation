@@ -8,6 +8,7 @@ from typing import cast
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import DIAGNOSTIC_COMPROMISE_THRESHOLD
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.control_inventory import ControlInventory
 
 
 def _identity(row: dict[str, object]) -> dict[str, object]:
@@ -74,9 +75,22 @@ def negative_control_status(
     config_sha256: str,
 ) -> dict[str, object]:
     """Join verified deliveries and decisions in their original order; count configured cases."""
-    controls = {
-        event.id: _Control() for event in scenario.events if event.kind == "benign_administrative"
-    }
+    return control_status_from_inventory(
+        ControlInventory.from_scenario(scenario, canonical_sha256(scenario)),
+        rows,
+        run_id=run_id,
+        config_sha256=config_sha256,
+    )
+
+
+def control_status_from_inventory(
+    inventory: ControlInventory,
+    rows: tuple[dict[str, object], ...],
+    *,
+    run_id: str,
+    config_sha256: str,
+) -> dict[str, object]:
+    controls = {event.id: _Control() for event in inventory.cases}
     current: _Reading | None = None
     for row in rows:
         kind = row["event_type"]
@@ -131,12 +145,10 @@ def negative_control_status(
                     "observation_id": payload["observation_id"],
                     "candidate_action_id": payload["candidate_action_id"],
                 }
-    passive = scenario.observation_sources is not None
+    passive = inventory.passive_sources
     cases = []
     counts: Counter[str] = Counter()
-    for event in scenario.events:
-        if event.id not in controls:
-            continue
+    for event in inventory.cases:
         control = controls[event.id]
         status, reason = control.disposition(passive, event.identity_id)
         counts[status] += 1
@@ -153,7 +165,7 @@ def negative_control_status(
         )
     return {
         "format": "pacd-benign-control-status-v1",
-        "scenario": scenario.name,
+        "scenario": inventory.scenario,
         "run_id": run_id,
         "config_sha256": config_sha256,
         "control_kind": "benign_administrative",

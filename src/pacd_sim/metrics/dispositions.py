@@ -6,14 +6,17 @@ from collections.abc import Iterable, Mapping
 from typing import NotRequired, TypedDict, cast
 
 from pacd_sim.configuration import SensingOperatorConfig
-from pacd_sim.metrics.summarize import EpisodeRecord
-
-
-class Fraction(TypedDict):
-    numerator: int
-    denominator: int
-    unit: str
-    value: float | None
+from pacd_sim.metrics.fractions import Fraction as Fraction
+from pacd_sim.metrics.fractions import fraction as fraction
+from pacd_sim.metrics.native_mission import NativeMission
+from pacd_sim.metrics.recovery_distribution import recovery_distribution
+from pacd_sim.metrics.summarize import (
+    CalibrationEpisodeRecord,
+    EpisodeRecord,
+    MissionEpisodeRecord,
+    ProcessEpisodeRecord,
+    SensingEpisodeRecord,
+)
 
 
 class EpisodeDispositions(TypedDict):
@@ -24,17 +27,17 @@ class EpisodeDispositions(TypedDict):
     counts: dict[str, int]
     escalation_fraction: Fraction
     guarded_review: NotRequired[dict[str, object]]
+    sensing_evidence: NotRequired[dict[str, object]]
+    calibration: NotRequired[dict[str, object]]
+    sampled_burden: NotRequired[dict[str, object]]
+    mission_model_sensitivity: NotRequired[dict[str, object]]
+    mission_measurements: NotRequired[dict[str, object]]
+    recovery_distribution: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
     negative_controls: NotRequired[dict[str, object]]
-
-
-def fraction(numerator: int, denominator: int, unit: str) -> Fraction:
-    return Fraction(
-        numerator=numerator,
-        denominator=denominator,
-        unit=unit,
-        value=numerator / denominator if denominator else None,
-    )
+    execution_outcomes: NotRequired[dict[str, object]]
+    operational_burden: NotRequired[dict[str, object]]
+    control_responses: NotRequired[dict[str, object]]
 
 
 def guarded_review_metrics(
@@ -194,12 +197,26 @@ def guarded_review_metrics(
     return result
 
 
+def with_recovery_distribution(metrics: EpisodeDispositions) -> EpisodeDispositions:
+    """Add a descriptive distribution only for a verified native mission measurement."""
+    mission = metrics.get("mission_measurements")
+    if mission is None:
+        return metrics
+    return {
+        **metrics,
+        "recovery_distribution": recovery_distribution(NativeMission.model_validate(mission)),
+    }
+
+
 def episode_dispositions(
     episode: EpisodeRecord,
     guarded_review: dict[str, object] | None = None,
     *,
+    mission_model_sensitivity: dict[str, object] | None = None,
     worker_resources: dict[str, object] | None = None,
     negative_controls: dict[str, object] | None = None,
+    operational_burden: dict[str, object] | None = None,
+    control_responses: dict[str, object] | None = None,
 ) -> EpisodeDispositions:
     """Summarize one complete episode with one governor disposition per candidate."""
     if episode.completion_status != "EVENT_CHAIN_COMPLETED":
@@ -228,8 +245,22 @@ def episode_dispositions(
     if guarded_review is not None:
         result["format"] = "pacd-episode-dispositions-guarded-review-v1"
         result["guarded_review"] = guarded_review
+    if mission_model_sensitivity is not None:
+        result["mission_model_sensitivity"] = mission_model_sensitivity
+    if isinstance(episode, SensingEpisodeRecord):
+        result["sensing_evidence"] = json.loads(episode.sensing_evidence_json)
+    if isinstance(episode, CalibrationEpisodeRecord):
+        result["calibration"] = json.loads(episode.calibration_json)
+    if isinstance(episode, ProcessEpisodeRecord):
+        result["sampled_burden"] = json.loads(episode.operational_burden_json)
+    if isinstance(episode, MissionEpisodeRecord):
+        result["mission_measurements"] = json.loads(episode.mission_measurements_json)
     if worker_resources is not None:
         result["worker_resources"] = worker_resources
     if negative_controls is not None:
         result["negative_controls"] = negative_controls
+    if operational_burden is not None:
+        result["operational_burden"] = operational_burden
+    if control_responses is not None:
+        result["control_responses"] = control_responses
     return result

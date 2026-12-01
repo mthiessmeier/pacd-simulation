@@ -7,19 +7,85 @@ EVIDENCE_LABEL: Final = "NON_REPORTABLE_DIAGNOSTIC"
 SCHEMA_VERSION: Final = "1.0"
 DEFAULT_PROTOCOL_VERSION: Final = "BOOTSTRAP_DRAFT_v1"
 DEFAULT_SCENARIO_FILE: Final = "diagnostic_identity_smoke.yaml"
+DEFAULT_SEED_FILE: Final = "diagnostic_seeds.json"
+DEVELOPMENT_SEED_FILES: Final = MappingProxyType(
+    {
+        "diagnostic_debug_seeds.json": "development",
+        "diagnostic_calibration_seeds.json": "calibration",
+    }
+)
 DEFAULT_BASELINE_FILE: Final = "diagnostic_baseline.yaml"
 DEFAULT_METRIC_FILE: Final = "diagnostic_metrics.yaml"
 PROVENANCE_METRIC_FILE: Final = "diagnostic_event_provenance.yaml"
 ATTRIBUTED_METRIC_FILE: Final = "diagnostic_attributed_events.yaml"
 RESOURCE_METRIC_FILE: Final = "diagnostic_worker_resources.yaml"
 CHARTER_METRIC_FILE: Final = "diagnostic_draft_charter.yaml"
-type RawEventFormat = Literal["provenance_v1", "attributed_v1"]
+DICTIONARY_METRIC_FILE: Final = "diagnostic_draft_dictionary.yaml"
+DEFINITION_EVENT_FILE: Final = "diagnostic_definition_events.yaml"
+EPISODE_SUMMARY_FILE: Final = "diagnostic_episode_identity.yaml"
+ACCOUNTING_METRIC_FILE: Final = "diagnostic_episode_accounting.yaml"
+EXECUTION_METRIC_FILE: Final = "diagnostic_execution_outcomes.yaml"
+CONTROL_METRIC_FILE: Final = "diagnostic_control_responses.yaml"
+BURDEN_METRIC_FILE: Final = "diagnostic_episode_burden.yaml"
+SENSING_EVIDENCE_FILE: Final = "diagnostic_sensing_evidence.yaml"
+SENSING_EVIDENCE_FIELD_BYTES: Final = 4096
+CALIBRATION_METRIC_FILE: Final = "diagnostic_episode_calibration.yaml"
+MODEL_ERROR_METRIC_FILE: Final = "diagnostic_mission_model_error.yaml"
+PROCESS_METRIC_FILE: Final = "diagnostic_process_burden.yaml"
+MISSION_METRIC_FILE: Final = "diagnostic_episode_mission.yaml"
+CALIBRATION_FIELD_BYTES: Final = 32768
+PROCESS_FIELD_BYTES: Final = 4096
+MISSION_FIELD_BYTES: Final = 32768
+REGISTRY_METRIC_FILE: Final = "diagnostic_embedded_registries.yaml"
+MODE_METRIC_FILE: Final = "diagnostic_comparison_contracts.yaml"
+SCOPE_METRIC_FILE: Final = "diagnostic_fixture_scope.yaml"
+type RawEventFormat = Literal[
+    "provenance_v1",
+    "attributed_v1",
+    "definition_ids_v1",
+    "episode_ids_v1",
+    "episode_accounting_v1",
+    "episode_execution_v1",
+    "episode_controls_v1",
+    "episode_burden_v1",
+    "episode_mission_v1",
+    "episode_process_v1",
+    "episode_calibration_v1",
+    "episode_sensing_evidence_v1",
+]
+DEFINITION_EVENT_FORMATS: Final = (
+    "definition_ids_v1",
+    "episode_ids_v1",
+    "episode_accounting_v1",
+    "episode_execution_v1",
+    "episode_controls_v1",
+    "episode_burden_v1",
+    "episode_mission_v1",
+    "episode_process_v1",
+    "episode_calibration_v1",
+    "episode_sensing_evidence_v1",
+)
 METRIC_EVENT_FORMATS: Final = MappingProxyType(
     {
         PROVENANCE_METRIC_FILE: "provenance_v1",
         ATTRIBUTED_METRIC_FILE: "attributed_v1",
         RESOURCE_METRIC_FILE: "attributed_v1",
         CHARTER_METRIC_FILE: "attributed_v1",
+        DICTIONARY_METRIC_FILE: "attributed_v1",
+        DEFINITION_EVENT_FILE: "definition_ids_v1",
+        EPISODE_SUMMARY_FILE: "episode_ids_v1",
+        ACCOUNTING_METRIC_FILE: "episode_accounting_v1",
+        REGISTRY_METRIC_FILE: "episode_ids_v1",
+        MODE_METRIC_FILE: "episode_ids_v1",
+        SCOPE_METRIC_FILE: "episode_ids_v1",
+        EXECUTION_METRIC_FILE: "episode_execution_v1",
+        CONTROL_METRIC_FILE: "episode_controls_v1",
+        BURDEN_METRIC_FILE: "episode_burden_v1",
+        MISSION_METRIC_FILE: "episode_mission_v1",
+        MODEL_ERROR_METRIC_FILE: "episode_mission_v1",
+        PROCESS_METRIC_FILE: "episode_process_v1",
+        CALIBRATION_METRIC_FILE: "episode_calibration_v1",
+        SENSING_EVIDENCE_FILE: "episode_sensing_evidence_v1",
     }
 )
 SENSING_POLICY_FILE: Final = "diagnostic_sensing.yaml"
@@ -95,7 +161,11 @@ LIMITATIONS_MISSION_FILE: Final = "diagnostic_limitations_mission.yaml"
 SERVICE_INTERRUPTION_FILE: Final = "diagnostic_service_interruptions.yaml"
 STALE_SERVICE_REVIEW_FILE: Final = "diagnostic_service_interruptions_stale.yaml"
 CREDENTIAL_LIFECYCLE_FILE: Final = "diagnostic_credential_lifecycle.yaml"
-PASSIVE_SOURCE_FILES: Final = ("diagnostic_sensor_fabric.yaml", "diagnostic_sensor_outage.yaml")
+PASSIVE_SOURCE_FILES: Final = (
+    "diagnostic_sensor_fabric.yaml",
+    "diagnostic_sensor_outage.yaml",
+    "diagnostic_sensor_half_delivery.yaml",
+)
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
     DEFAULT_SCENARIO_FILE,

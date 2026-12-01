@@ -1,0 +1,21 @@
+evidence_label: NON_REPORTABLE_DIAGNOSTIC
+schema_version: "1.0"
+metrics: [event_count, approved_action_count, prohibited_action_count]
+comparative_claims: false
+raw_event_format: episode_mission_v1
+mission_model_study:
+  format: diagnostic_mission_model_error_v1
+  truth_scenario_sha256: 80170c5a7081c6db22962bf727b60a0eff72bf0a8144a0ec255237a1e86edaf0
+  variants:
+    - name: omit-session-support
+      omitted_dependencies: [dependency-a]
+      changed_weights: []
+    - name: emphasize-a
+      omitted_dependencies: []
+      changed_weights: [{mission_id: mission-a, weight: 0.75}, {mission_id: mission-b, weight: 0.25}]
+    - name: emphasize-b
+      omitted_dependencies: []
+      changed_weights: [{mission_id: mission-a, weight: 0.25}, {mission_id: mission-b, weight: 0.75}]
+    - name: omit-support-emphasize-b
+      omitted_dependencies: [dependency-a]
+      changed_weights: [{mission_id: mission-a, weight: 0.25}, {mission_id: mission-b, weight: 0.75}]

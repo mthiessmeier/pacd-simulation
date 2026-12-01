@@ -15,12 +15,13 @@ from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
-from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, PrefixRecord
+from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, CapturedPrefix, PrefixRecord
 from pacd_sim.reproducibility.receipts import (
     read_ownership_marker,
     read_stable_bytes,
     receipt_path_for,
 )
+from pacd_sim.schema import RunSeedIdentity
 
 
 def direct_stat(path: Path) -> os.stat_result | None:
@@ -100,7 +101,11 @@ class TerminalEvidence:
 
 
 def unreceipted_terminal(
-    run: OwnedRun, attempt: RegisteredAttempt, *, prefix_binding: tuple[str, str] | None = None
+    run: OwnedRun,
+    attempt: RegisteredAttempt,
+    *,
+    plan_sha256: str | None = None,
+    prefix_binding: tuple[str, str] | None = None,
 ) -> TerminalEvidence:
     status_path = run.final / "status.json"
     manifest_path = run.final / "manifest.json"
@@ -121,7 +126,11 @@ def unreceipted_terminal(
     error = status.get("error_type")
     prefix = None
     extra = {"error_type"}
-    if prefix_binding is not None:
+    # A pinned plan can require a prefix. A retrospective register may authenticate
+    # the status extension against this actual marker, without releasing its raw data.
+    if prefix_binding is not None and (
+        isinstance(attempt, PlannedAttempt) or "raw_prefix" in status
+    ):
         extra.add("raw_prefix")
         try:
             prefix = PREFIX_RECORD.validate_python(status.get("raw_prefix"))
@@ -132,6 +141,14 @@ def unreceipted_terminal(
             or (prefix.plan_sha256, prefix.ownership_sha256) != prefix_binding
             or prefix.run_id != run.run_id
             or prefix.invocation_id != attempt.invocation_id
+            or (
+                isinstance(attempt, PlannedAttempt)
+                and isinstance(prefix, CapturedPrefix)
+                and (
+                    prefix.registry_sha256 != attempt.expected.seed_registry_sha256
+                    or prefix.config_sha256 != attempt.expected.config_sha256
+                )
+            )
             or datetime.fromisoformat(prefix.captured_at) < datetime.fromisoformat(run.started_at)
         ):
             return TerminalEvidence("INVALID", "invalid_failure_prefix")
@@ -145,6 +162,7 @@ def unreceipted_terminal(
     ):
         return TerminalEvidence("INVALID", "invalid_failure_status")
     manifest_hash = None
+    manifest = None
     if direct_stat(manifest_path) is not None:
         manifest_data = retained_object(manifest_path, 4 * 1024**2)
         manifest = RunManifest.model_validate(manifest_data)
@@ -154,12 +172,52 @@ def unreceipted_terminal(
             or manifest.seed != attempt.seed
             or manifest.completion_status != "FAILED"
             or manifest.failure_type != error
+            or (
+                isinstance(attempt, PlannedAttempt)
+                and (
+                    manifest.seed_registry_hash != attempt.expected.seed_registry_sha256
+                    or manifest.config_hash_start != attempt.expected.config_sha256
+                    or manifest.code_commit != attempt.expected.code_commit
+                    or (
+                        plan_sha256 is not None
+                        and manifest.unit_validation_link != attempt.validation_link(plan_sha256)
+                    )
+                    or (
+                        plan_sha256 is not None
+                        and manifest.mode_binding != attempt.native_mode(plan_sha256)
+                    )
+                )
+            )
         ):
             return TerminalEvidence("INVALID", "conflicting_failure_manifest")
+    if isinstance(attempt, PlannedAttempt):
+        required_inputs = manifest is not None or isinstance(prefix, CapturedPrefix)
+        for filename, pinned in (
+            ("canonical_config.json", attempt.expected.config_sha256),
+            ("seed_registry.json", attempt.expected.seed_registry_sha256),
+        ):
+            path = run.final / filename
+            if not required_inputs and direct_stat(path) is None:
+                continue
+            data = retained_object(path, 4 * 1024**2)
+            if canonical_sha256(data) != pinned:
+                return TerminalEvidence("INVALID", "conflicting_failure_inputs")
+            if (
+                filename == "seed_registry.json"
+                and manifest is not None
+                and manifest.seed_identity != RunSeedIdentity.bind(data, attempt.seed, pinned)
+            ):
+                return TerminalEvidence("INVALID", "conflicting_failure_registry")
     kind: Literal["TIMED_OUT", "FAILED"] = (
         "TIMED_OUT" if error == "DiagnosticTimeoutError" else "FAILED"
     )
-    return TerminalEvidence(kind, error, canonical_sha256(status), manifest_hash, prefix)
+    return TerminalEvidence(
+        kind,
+        error,
+        canonical_sha256(status),
+        manifest_hash,
+        prefix if isinstance(attempt, PlannedAttempt) else None,
+    )
 
 
 def retry_parent_evidence(
@@ -180,6 +238,8 @@ def retry_parent_evidence(
         if (
             marker.get("plan_sha256") != plan_sha256
             or marker.get("retry_parent_sha256") != previous_hash
+            or marker.get("worker_policy")
+            != (plan.worker_policy.model_dump() if plan.worker_policy else None)
         ):
             raise ValueError("Retry parent does not bind the plan and its declared ancestry")
         run = owned_run(parent, workspace, marker)
@@ -191,7 +251,9 @@ def retry_parent_evidence(
         ):
             raise ValueError("Retry requires a retained failed or timed-out parent")
         prefix_binding = (plan_sha256, marker_hash) if plan.failure_audit else None
-        failure = unreceipted_terminal(run, parent, prefix_binding=prefix_binding)
+        failure = unreceipted_terminal(
+            run, parent, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+        )
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
         if (
@@ -199,7 +261,10 @@ def retry_parent_evidence(
             or direct_stat(receipt) is not None
             or directory_present(run.staging, run.identity)
             or not directory_present(run.final, run.identity)
-            or unreceipted_terminal(run, parent, prefix_binding=prefix_binding) != failure
+            or unreceipted_terminal(
+                run, parent, plan_sha256=plan_sha256, prefix_binding=prefix_binding
+            )
+            != failure
         ):
             raise ValueError("Retry parent evidence changed during observation")
         proof = {

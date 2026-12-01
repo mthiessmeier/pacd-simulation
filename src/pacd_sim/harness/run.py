@@ -28,11 +28,12 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from pacd_sim.actions.models import DefensiveAction, RequestedAuthority
 from pacd_sim.audit.attribution import SourceModule
-from pacd_sim.audit.writer import AuditWriter, EventType
+from pacd_sim.audit.writer import AuditWriter, EventDefinitionBinding, EventType
 from pacd_sim.comparison import (
     ComparisonInputs,
     ComparisonPlan,
     PlannedAttempt,
+    condition_contract,
     coordinated_config_sha256,
 )
 from pacd_sim.configuration import (
@@ -43,24 +44,35 @@ from pacd_sim.configuration import (
     SensingReviewConfig,
 )
 from pacd_sim.constants import (
+    CALIBRATION_METRIC_FILE,
     CHARTER_METRIC_FILE,
     CREDENTIAL_LIFECYCLE_FILE,
     DEFAULT_BASELINE_FILE,
     DEFAULT_METRIC_FILE,
     DEFAULT_SCENARIO_FILE,
+    DEFAULT_SEED_FILE,
+    DEFINITION_EVENT_FORMATS,
+    DEVELOPMENT_SEED_FILES,
     DIAGNOSTIC_BASELINE_FILES,
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
+    DICTIONARY_METRIC_FILE,
     EVIDENCE_LABEL,
     LIMITATIONS_IDENTITY_FILE,
     LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
+    MODE_METRIC_FILE,
+    MODEL_ERROR_METRIC_FILE,
     PASSIVE_SOURCE_FILES,
+    PROCESS_METRIC_FILE,
+    REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
+    SCOPE_METRIC_FILE,
     SENSING_BASELINE_FILES,
+    SENSING_EVIDENCE_FILE,
     SENSING_POLICY_FILE,
     SENSING_SCENARIO_FILES,
     SERVICE_INTERRUPTION_FILE,
@@ -108,13 +120,17 @@ from pacd_sim.harness.static_review import (
     static_review_candidate,
 )
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
+from pacd_sim.metrics.process_sample import PreterminalProcess
+from pacd_sim.metrics.sensing_episode import sensing_evidence_kind
 from pacd_sim.metrics.summarize import summarize_raw_events
 from pacd_sim.metrics.worker_resources import DecisionCPU, WorkerResources
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent, ReviewStep
 from pacd_sim.polymorphism.selection import select_profile
 from pacd_sim.polymorphism.sensing import project_sensing_observation, sensing_decision
-from pacd_sim.reproducibility.attempt_evidence import retry_parent_evidence
+from pacd_sim.reproducibility.attempt_evidence import retained_object, retry_parent_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
     build_manifest,
@@ -126,6 +142,10 @@ from pacd_sim.reproducibility.manifest import (
     write_canonical_json,
     write_manifest,
     write_sha256s,
+)
+from pacd_sim.reproducibility.metric_definition import (
+    MetricDefinitionIdentity,
+    enrollment_definition,
 )
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
@@ -149,7 +169,15 @@ from pacd_sim.reproducibility.reportable import (
     git_is_dirty,
     validate_reportable_approval,
 )
-from pacd_sim.schema import STABLE_ID_MAX_LENGTH, PolicyDisposition, VerificationDisposition
+from pacd_sim.reproducibility.unit_validation import read_unit_validation
+from pacd_sim.schema import (
+    STABLE_ID_MAX_LENGTH,
+    DedicatedWorkerPolicy,
+    DevelopmentSeedStream,
+    PolicyDisposition,
+    RunSeedIdentity,
+    VerificationDisposition,
+)
 from pacd_sim.state.snapshot import create_snapshot
 from pacd_sim.telemetry.generator import DetectorProfile, Sensor, SyntheticTelemetryGenerator
 from pacd_sim.telemetry.sources import ordered_deliveries, source_opportunities
@@ -169,6 +197,18 @@ class ConfigurationError(ValueError):
 
 class DiagnosticTimeoutError(RuntimeError):
     """Raised after the bounded worker is terminated at the runtime limit."""
+
+
+class ProducerGitRecheckFailed(RuntimeError):
+    """An allocated diagnostic could no longer establish its producer Git state."""
+
+
+class ParentReplayConfigurationMismatch(RuntimeError):
+    """The worker's declared configuration differs from the parent's prospective digest."""
+
+
+class ParentSemanticVerificationFailed(RuntimeError):
+    """The parent rejected the worker's retained artifacts before issuing a receipt."""
 
 
 class _StrictSafeLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -389,12 +429,54 @@ def _assert_controlled_config(path: Path | str, repo_root: Path) -> Path:
     return resolved
 
 
+def _load_seed_registry(repository: Path, path: Path | str) -> dict[str, object]:
+    source = _assert_controlled_config(path, repository)
+    registry = _load_json_config(source)
+    if "stream" in registry or source.name in DEVELOPMENT_SEED_FILES:
+        if (
+            source.name not in DEVELOPMENT_SEED_FILES
+            or source != repository / "configs/seeds" / source.name
+        ):
+            raise ConfigurationError("A development stream requires its governed seed registry")
+        stream = DevelopmentSeedStream.model_validate(registry.get("stream"))
+        base = _load_json_config(
+            _assert_controlled_config(repository / "configs/seeds" / DEFAULT_SEED_FILE, repository)
+        )
+        if canonical_sha256(base) != stream.exposure_registry_sha256:
+            raise ConfigurationError(
+                "Public exposure requires the original published seed registry"
+            )
+        if stream.seed_class != DEVELOPMENT_SEED_FILES[source.name] or registry.get(
+            "seeds"
+        ) != base.get("seeds"):
+            raise ConfigurationError(
+                "Development stream must bind the enrolled class and existing public numeric seeds"
+            )
+    return registry
+
+
 def _validate_metric_source(repository: Path, source: Path, metrics: Mapping[str, object]) -> None:
+    if ("scope_profile" in metrics) != (source.name == SCOPE_METRIC_FILE):
+        raise ConfigurationError("Episode scope requires its governed metrics fixture")
+    if ("comparison_profile" in metrics) != (source.name == MODE_METRIC_FILE):
+        raise ConfigurationError("A comparison contract requires the governed mode fixture")
+    if ("registry_profile" in metrics) != (source.name == REGISTRY_METRIC_FILE):
+        raise ConfigurationError(
+            "Manifest registry identities require the governed metrics fixture"
+        )
+    if ("metric_dictionary" in metrics) != (source.name == DICTIONARY_METRIC_FILE):
+        raise ConfigurationError("Draft metric dictionary requires its governed metrics fixture")
     if ("experimental_charter" in metrics) != (source.name == CHARTER_METRIC_FILE):
         raise ConfigurationError(
             "Experimental charter provenance requires its governed metrics fixture"
         )
-    if ("resource_profile" in metrics) != (source.name == RESOURCE_METRIC_FILE):
+    if ("calibration_study" in metrics) != (source.name == CALIBRATION_METRIC_FILE):
+        raise ConfigurationError("Calibration study requires its governed metric file")
+    if ("mission_model_study" in metrics) != (source.name == MODEL_ERROR_METRIC_FILE):
+        raise ConfigurationError("Mission model error study requires its governed metric file")
+    if ("resource_profile" in metrics) != (
+        source.name in (RESOURCE_METRIC_FILE, PROCESS_METRIC_FILE)
+    ):
         raise ConfigurationError(
             "Worker resource measurement requires its governed metrics fixture"
         )
@@ -766,6 +848,12 @@ def _validate_loaded_configuration_bundle(
         inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
     ):
         raise ConfigurationError("Worker resource measurement requires a matched review condition")
+    if inputs.metrics.raw_event_format == "episode_sensing_evidence_v1":
+        sensing_evidence_kind(inputs.scenario, inputs.baseline.name)
+    if inputs.metrics.calibration_study is not None:
+        inputs.metrics.calibration_study.bind(inputs.scenario, canonical_sha256(scenario))
+    if inputs.metrics.mission_model_study is not None:
+        inputs.metrics.mission_model_study.bind(inputs.scenario, canonical_sha256(scenario))
     registered_seeds = inputs.seeds.seeds
     default_seed = inputs.scenario.default_seed
     if default_seed not in registered_seeds:
@@ -821,6 +909,7 @@ def validate_diagnostic_configuration_files(
     scenario_file: str = DEFAULT_SCENARIO_FILE,
     defender_file: str = DEFAULT_BASELINE_FILE,
     metric_file: str = DEFAULT_METRIC_FILE,
+    seed_file: str = DEFAULT_SEED_FILE,
 ) -> dict[str, str]:
     """Validate the shipped pairs and return canonical hashes for the selected pair."""
     repository = Path(repo_root).resolve(strict=True)
@@ -828,6 +917,7 @@ def validate_diagnostic_configuration_files(
         scenario_file not in DIAGNOSTIC_SCENARIO_FILES
         or defender_file not in DIAGNOSTIC_BASELINE_FILES
         or metric_file not in (DEFAULT_METRIC_FILE, *METRIC_EVENT_FORMATS)
+        or seed_file not in (DEFAULT_SEED_FILE, *DEVELOPMENT_SEED_FILES)
     ):
         raise ConfigurationError(
             "Select governed diagnostic scenario, defender and metrics filenames"
@@ -839,12 +929,7 @@ def validate_diagnostic_configuration_files(
         configs / "policies" / policy_file_for_scenario(scenario_file),
         configs / "defenders" / defender_file,
     )
-    seed_registry = _load_json_config(
-        _assert_controlled_config(
-            repository / "configs" / "seeds" / "diagnostic_seeds.json",
-            repository,
-        )
-    )
+    seed_registry = _load_seed_registry(repository, configs / "seeds" / seed_file)
     metric_definition = _load_metric_input(repository, configs / "metrics" / metric_file)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
@@ -857,7 +942,14 @@ def validate_diagnostic_configuration_files(
     scenarios = {scenario_file: scenario}
     ordinary_metrics = (
         _load_metric_input(repository, configs / "metrics" / DEFAULT_METRIC_FILE)
-        if metric_file == RESOURCE_METRIC_FILE
+        if metric_file
+        in (
+            RESOURCE_METRIC_FILE,
+            PROCESS_METRIC_FILE,
+            MODEL_ERROR_METRIC_FILE,
+            CALIBRATION_METRIC_FILE,
+            SENSING_EVIDENCE_FILE,
+        )
         else metric_definition
     )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
@@ -896,7 +988,13 @@ def validate_diagnostic_configuration_files(
                 policies[policy_file],
                 seed_registry,
                 definition,
-                applicable_metrics,
+                ordinary_metrics
+                if metric_file == SENSING_EVIDENCE_FILE
+                or (
+                    metric_file in (MODEL_ERROR_METRIC_FILE, CALIBRATION_METRIC_FILE)
+                    and other_scenario != scenario_file
+                )
+                else applicable_metrics,
             )
     canonical_config = _canonical_bundle(
         protocol_version, scenario, policy_config, baseline_definition, metric_definition
@@ -909,6 +1007,16 @@ def validate_diagnostic_configuration_files(
         "seed_registry_hash": canonical_sha256(seed_registry),
         "baseline_definition_hash": canonical_sha256(baseline_definition),
         "metric_definition_hash": canonical_sha256(metric_definition),
+        **(
+            {
+                "comparison_context_sha256": condition_contract(
+                    canonical_config
+                ).comparison_context_sha256
+            }
+            if "comparison_profile" in metric_definition
+            else {}
+        ),
+        **enrollment_definition(metric_definition),
     }
 
 
@@ -951,9 +1059,14 @@ class _ProducerRevision:
     commit: str
     dirty: bool
     sensing: bool
+    replay_config_sha256: str | None = None
+    expects_fixture_scope: bool = False
+    expects_preterminal_process: bool = False
 
     @classmethod
-    def capture(cls, repository: Path, *, sensing: bool) -> _ProducerRevision:
+    def capture(
+        cls, repository: Path, *, sensing: bool, recheck: bool = False
+    ) -> _ProducerRevision:
         executing = Path(__file__).resolve().parents[3]
         if executing != repository:
             raise ConfigurationError(
@@ -963,13 +1076,22 @@ class _ProducerRevision:
             commit = git_commit(executing)
             dirty = git_is_dirty(executing)
         except ReportableModeDenied as error:
-            raise ConfigurationError(
-                "Diagnostic producer Git state could not be established"
-            ) from error
+            reason = "Diagnostic producer Git state could not be established"
+            if error.git_diagnostic is not None:
+                stage = "recheck" if recheck else "preallocation"
+                reason += f" (stage={stage}, {error.git_diagnostic})"
+            if recheck:
+                raise ProducerGitRecheckFailed(reason) from error
+            raise ConfigurationError(reason) from error
         return cls(executing, commit, dirty, sensing)
 
     def recheck(self, repository: Path) -> None:
-        if self != self.capture(repository, sensing=self.sensing):
+        if replace(
+            self,
+            replay_config_sha256=None,
+            expects_fixture_scope=False,
+            expects_preterminal_process=False,
+        ) != self.capture(repository, sensing=self.sensing, recheck=True):
             raise RuntimeError("Diagnostic producer checkout, revision or dirty state changed")
 
 
@@ -997,6 +1119,7 @@ class _InvocationOwnership:
     planned_attempt: PlannedAttempt | None = None
     retry_parent_sha256: str | None = None
     retain_raw_prefix: bool = False
+    worker_policy: DedicatedWorkerPolicy | None = None
 
 
 def _validate_invocation_id(invocation_id: str) -> None:
@@ -1075,6 +1198,7 @@ def _create_invocation_ownership(
     *,
     invocation_id: str | None = None,
     plan: ComparisonPlan | None = None,
+    dedicated_worker: bool = False,
 ) -> _InvocationOwnership:
     """Exclusively establish exact staging ownership before a worker starts."""
 
@@ -1083,6 +1207,9 @@ def _create_invocation_ownership(
     if plan is not None:
         # Public Python callers may pass an unvalidated model_copy of a typed plan.
         plan = ComparisonPlan.model_validate(plan.model_dump())
+    policy = plan.worker_policy if plan is not None else None
+    if policy is not None and not dedicated_worker:
+        raise ValueError("The enrolled worker policy requires a dedicated spawned worker")
     attempt = plan.select(invocation_id) if plan is not None else None
     plan_digest = canonical_sha256(plan) if plan is not None else None
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -1180,6 +1307,8 @@ def _create_invocation_ownership(
         marker.update(ownership_version="1.1", plan_sha256=plan_digest)
     if retry_hash is not None:
         marker.update(ownership_version="1.2", retry_parent_sha256=retry_hash)
+    if policy is not None:
+        marker.update(ownership_version="1.3", worker_policy=policy.model_dump())
     if _invocation_control_path(workspace, selected_invocation_id, marker=True) != marker_path:
         raise PathBoundaryError("Invocation marker lexical path changed before creation")
     with marker_path.open("xb") as handle:
@@ -1214,6 +1343,7 @@ def _create_invocation_ownership(
         planned_attempt=attempt,
         retry_parent_sha256=retry_hash,
         retain_raw_prefix=plan is not None and plan.failure_audit == "raw_prefix_v1",
+        worker_policy=policy,
     )
 
 
@@ -1368,6 +1498,10 @@ def _validate_invocation_ownership(
     if ownership.retry_parent_sha256 is not None:
         expected_marker_values["ownership_version"] = "1.2"
         expected_marker_values["retry_parent_sha256"] = ownership.retry_parent_sha256
+    if ownership.worker_policy is not None:
+        expected_marker_values.update(
+            ownership_version="1.3", worker_policy=ownership.worker_policy.model_dump()
+        )
     if canonical_json_bytes(marker) != marker_bytes or any(
         marker.get(key) != expected for key, expected in expected_marker_values.items()
     ):
@@ -1511,9 +1645,12 @@ class RunResult:
     invocation_id: str
     receipt_path: Path | None = None
     evidence_label: str = EVIDENCE_LABEL
+    preterminal_process_sha256: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         value = asdict(self)
+        if self.preterminal_process_sha256 is None:
+            value.pop("preterminal_process_sha256")
         value["run_dir"] = str(self.run_dir)
         value["manifest_path"] = str(self.manifest_path)
         value["receipt_path"] = str(self.receipt_path) if self.receipt_path is not None else None
@@ -1614,15 +1751,16 @@ def _run_diagnostic_worker(
             "Repository must be a direct child of the designated PACD workspace repo directory"
         )
     _validate_invocation_ownership(_ownership, workspace)
+    if _ownership.worker_policy is not None and not _dedicated_process:
+        raise ConfigurationError("The enrolled worker policy requires a dedicated spawned worker")
     _producer.recheck(repository)
 
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_file = _assert_controlled_config(seed_registry_path, repository)
 
     evaluate_missions = "availability_model" in scenario
-    seed_registry = _load_json_config(seed_file)
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
@@ -1763,6 +1901,16 @@ def _run_diagnostic_worker(
             selected_seed,
             workspace_root=workspace,
             raw_event_format=metric_contract.raw_event_format,
+            definition_binding=(
+                EventDefinitionBinding(
+                    scenario_id=canonical_sha256(scenario),
+                    condition_id=canonical_sha256(baseline_definition),
+                    policy_version=safety_policy.policy_version,
+                    code_commit=_producer.commit,
+                )
+                if metric_contract.raw_event_format in DEFINITION_EVENT_FORMATS
+                else None
+            ),
         )
         start_payload: dict[str, object] = {
             "scheduler": "simpy",
@@ -2309,6 +2457,29 @@ def _run_diagnostic_worker(
                 outcome=item.status,
                 payload=item.audit_payload(),
             )
+        preterminal = None
+        if metric_contract.raw_event_format == "episode_process_v1":
+            if cpu_start is None:
+                raise ValueError("Native process observations require the governed clock")
+            stop_cpu = time.process_time_ns()
+            early_method, early_peak = process_peak(_dedicated_process)
+            previous = audit.events[-1]
+            preterminal = PreterminalProcess.model_validate(
+                {
+                    "run_id": run_id,
+                    "config_sha256": config_hash,
+                    "condition_id": canonical_sha256(baseline_definition),
+                    "preceding_sequence": previous["sequence"],
+                    "preceding_row_sha256": canonical_sha256(previous),
+                    "scope": "dedicated_worker" if _dedicated_process else "shared_test_process",
+                    "os_class": platform.system(),
+                    "start_process_ns": cpu_start if _dedicated_process else None,
+                    "end_process_ns": stop_cpu if _dedicated_process else None,
+                    "episode_cpu_ns": stop_cpu - cpu_start if _dedicated_process else None,
+                    "peak_method": early_method,
+                    "peak_resident_bytes": early_peak,
+                }
+            )
         audit.emit(
             "manifest",
             source_module="harness.run",
@@ -2317,12 +2488,39 @@ def _run_diagnostic_worker(
             payload={
                 "event_chain_status": "COMPLETED",
                 "manifest_format": "canonical_json",
+                **(
+                    {"process_observation": preterminal.model_dump()}
+                    if preterminal is not None
+                    else {}
+                ),
+                **(
+                    {"evaluator_config": canonical_config}
+                    if metric_contract.raw_event_format
+                    in (
+                        "episode_mission_v1",
+                        "episode_calibration_v1",
+                        "episode_sensing_evidence_v1",
+                    )
+                    else {}
+                ),
+                **(
+                    {"evaluator_scenario": scenario}
+                    if metric_contract.raw_event_format
+                    in ("episode_controls_v1", "episode_burden_v1", "episode_process_v1")
+                    else {}
+                ),
+                **(
+                    {"evaluator_condition": baseline_definition}
+                    if metric_contract.raw_event_format
+                    in ("episode_burden_v1", "episode_process_v1")
+                    else {}
+                ),
             },
         )
         audit.close()
         _log(log_handle, "raw JSONL and fixed-schema Parquet retained")
 
-        summarize_raw_events(
+        summary_row = summarize_raw_events(
             audit.parquet_path,
             run_dir / "derived",
             workspace_root=workspace,
@@ -2354,6 +2552,8 @@ def _run_diagnostic_worker(
         if config_hash_end != config_hash_start:
             raise RuntimeError("Canonical configuration changed during diagnostic execution")
         elapsed = time.perf_counter() - start_counter
+        if _ownership.worker_policy and elapsed >= _ownership.worker_policy.wall_seconds:
+            raise DiagnosticTimeoutError("Diagnostic exceeded the enrolled worker runtime boundary")
         if elapsed >= _MAX_DIAGNOSTIC_SECONDS:
             raise RuntimeError("Diagnostic exceeded the five-minute runtime boundary")
         _log(log_handle, "canonical configuration end hash matches start hash")
@@ -2392,6 +2592,17 @@ def _run_diagnostic_worker(
             completion_status="COMPLETED",
             code_commit=_producer.commit,
             dirty_state=_producer.dirty,
+            fixture_scope=(
+                FixtureScope.from_episode(
+                    run_id,
+                    canonical_config,
+                    raw_semantic_hash,
+                    int(final_tick),
+                    cast(int, summary_row["observation_count"]),
+                )
+                if metric_contract.scope_profile is not None
+                else None
+            ),
             producer_commit=_producer.commit if _producer.sensing else None,
             limitations=(
                 RunLimitations.for_run(run_id, config_hash_start, guarded=guarded is not None)
@@ -2403,7 +2614,32 @@ def _run_diagnostic_worker(
             os_class=platform.system(),
             cpu_worker_count=1,
             worker_resources=resources,
+            preterminal_process_sha256=canonical_sha256(preterminal)
+            if preterminal is not None
+            else None,
             experimental_charter=metric_contract.experimental_charter,
+            unit_validation_link=(
+                _ownership.planned_attempt.validation_link(_ownership.plan_sha256)
+                if _ownership.planned_attempt is not None and _ownership.plan_sha256 is not None
+                else None
+            ),
+            mode_binding=(
+                _ownership.planned_attempt.native_mode(_ownership.plan_sha256)
+                if metric_contract.comparison_profile
+                and _ownership.planned_attempt
+                and _ownership.plan_sha256
+                else None
+            ),
+            registry_identity=(
+                ManifestRegistryIdentity.bind(scenario)
+                if metric_contract.registry_profile
+                else None
+            ),
+            metric_dictionary=(
+                MetricDefinitionIdentity.from_config(metric_definition)
+                if metric_contract.metric_dictionary is not None
+                else None
+            ),
             protocol_version=protocol_version,
             config_hash_start=config_hash_start,
             config_hash_end=config_hash_end,
@@ -2413,6 +2649,7 @@ def _run_diagnostic_worker(
             baseline_definition_hash=baseline_definition_hash,
             metric_definition_hash=metric_definition_hash,
             raw_semantic_hash=raw_semantic_hash,
+            seed_identity=RunSeedIdentity.bind(seed_registry, selected_seed, seed_registry_hash),
             summary_semantic_hash=summary_semantic_hash,
             artifact_hashes=artifact_hashes,
         )
@@ -2431,6 +2668,9 @@ def _run_diagnostic_worker(
             raw_semantic_hash=raw_semantic_hash,
             summary_semantic_hash=summary_semantic_hash,
             manifest_path=manifest_path,
+            preterminal_process_sha256=canonical_sha256(preterminal)
+            if preterminal is not None
+            else None,
             elapsed_seconds=elapsed,
             invocation_id=_ownership.invocation_id,
         )
@@ -2550,6 +2790,72 @@ def _finalize_owned_result(
     if finalized != ownership.final_run_dir:
         raise RuntimeError("Parent finalization did not preserve exact directory identity")
     manifest = _read_parent_manifest(finalized)
+    if ("fixture_scope" in manifest) != producer.expects_fixture_scope:
+        raise RuntimeError("Final manifest scope differs from parent selection")
+    if producer.replay_config_sha256 is not None:
+        # The worker has stopped and the receipt has not been issued. Reuse the verifier's
+        # independent governed replay and stable snapshots for this field's actual counts.
+        from pacd_sim.reproducibility.verify import verify_run
+
+        if manifest.get("config_hash_start") != producer.replay_config_sha256:
+            raise ParentReplayConfigurationMismatch(
+                "Worker configuration differs from the prospective parent replay digest"
+            )
+        verified = verify_run(finalized, workspace_root, repo_root=producer.repository)
+        if not verified.semantic_content_valid:
+            # The verifier orders semantic errors before any expected missing-receipt error.
+            detail = verified.errors[0] if verified.errors else "semantic evidence unavailable"
+            raise ParentSemanticVerificationFailed(
+                f"Parent verification of retained artifacts failed: {detail[:800]}"
+            )
+    planned_mode = (
+        ownership.planned_attempt.native_mode(ownership.plan_sha256)
+        if ownership.planned_attempt is not None and ownership.plan_sha256 is not None
+        else None
+    )
+    if ("mode_binding" in manifest) != (planned_mode is not None) or (
+        planned_mode is not None and manifest.get("mode_binding") != planned_mode.model_dump()
+    ):
+        raise RuntimeError("Final manifest comparison mode differs from parent enrollment")
+    planned_validation = (
+        ownership.planned_attempt.validation_link(ownership.plan_sha256)
+        if ownership.planned_attempt is not None and ownership.plan_sha256 is not None
+        else None
+    )
+    if ("unit_validation_link" in manifest) != (planned_validation is not None) or (
+        planned_validation is not None
+        and manifest.get("unit_validation_link") != planned_validation.model_dump()
+    ):
+        raise RuntimeError("Final manifest unit validation differs from parent enrollment")
+    if planned_validation is not None:
+        read_unit_validation(
+            workspace_root, planned_validation.record_id, planned_validation.record_sha256, manifest
+        )
+    if ownership.planned_attempt is not None:
+        config = retained_object(finalized / "canonical_config.json", 4 * 1024**2)
+        registry = retained_object(finalized / "seed_registry.json", 4 * 1024**2)
+        _check_planned_inputs(
+            ownership.planned_attempt, producer.commit, ownership.seed, config, registry
+        )
+        registry_hash = canonical_sha256(registry)
+        expected_seed = RunSeedIdentity.bind(registry, ownership.seed, registry_hash)
+        if (
+            manifest.get("seed_registry_hash") != registry_hash
+            or ("seed_identity" in manifest) != (expected_seed is not None)
+            or (
+                expected_seed is not None
+                and manifest.get("seed_identity") != expected_seed.model_dump()
+            )
+        ):
+            raise RuntimeError("Final manifest seed allocation differs from parent enrollment")
+    process_digest = result.preterminal_process_sha256
+    if producer.expects_preterminal_process != (process_digest is not None) or (
+        ("preterminal_process_sha256" in manifest) != producer.expects_preterminal_process
+        or manifest.get("preterminal_process_sha256") != process_digest
+    ):
+        raise RuntimeError(
+            "Final process observation differs from the independently transported worker result"
+        )
     parent_bindings = {
         "run_id": ownership.run_id,
         "seed": ownership.seed,
@@ -2649,6 +2955,7 @@ def _prepare_invocation(
     *,
     baseline_path: Path | str | None,
     metric_path: Path | str | None,
+    workspace: Path,
     planned_attempt: PlannedAttempt | None = None,
 ) -> tuple[int, _ProducerRevision]:
     """Fully validate controlled inputs in the parent before allocating ownership."""
@@ -2656,7 +2963,7 @@ def _prepare_invocation(
     scenario, policy, baseline = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metrics = _load_metric_input(repository, metric_path)
     protocol_version, registered = _validate_loaded_configuration_bundle(
         scenario,
@@ -2675,13 +2982,48 @@ def _prepare_invocation(
     if selected not in registered:
         raise ConfigurationError("Selected seed is not present in the controlled seed registry")
     producer = _ProducerRevision.capture(repository, sensing="sensing_operator" in scenario)
-    if producer.dirty and (producer.sensing or planned_attempt is not None):
+    if planned_attempt is not None and planned_attempt.unit_validation is not None:
+        pin = planned_attempt.unit_validation
+        read_unit_validation(
+            workspace,
+            pin.record_id,
+            pin.record_sha256,
+            {
+                "code_commit": producer.commit,
+                "dirty_state": producer.dirty,
+                "lockfile_hash": sha256_file(repository / "uv.lock"),
+                "python_version": platform.python_version(),
+                "test_status": "NOT_RUN",
+            },
+        )
+    if "comparison_profile" in metrics and planned_attempt is None:
+        raise ConfigurationError(
+            "The comparison contract requires a prospectively enrolled v3 plan"
+        )
+    parent_replay = "scope_profile" in metrics or metrics.get("raw_event_format") in {
+        "episode_execution_v1",
+        "episode_controls_v1",
+        "episode_burden_v1",
+        "episode_mission_v1",
+        "episode_process_v1",
+        "episode_calibration_v1",
+        "episode_sensing_evidence_v1",
+    }
+    if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(
             "Planned and sensing diagnostics require a clean producer checkout"
         )
-    if planned_attempt is not None:
+    if planned_attempt is not None or parent_replay:
         config = _canonical_bundle(protocol_version, scenario, policy, baseline, metrics)
-        _check_planned_inputs(planned_attempt, producer.commit, selected, config, seed_registry)
+        if planned_attempt is not None:
+            _check_planned_inputs(planned_attempt, producer.commit, selected, config, seed_registry)
+        if parent_replay:
+            producer = replace(
+                producer,
+                replay_config_sha256=canonical_sha256(config),
+                expects_fixture_scope="scope_profile" in metrics,
+                expects_preterminal_process=metrics.get("raw_event_format") == "episode_process_v1",
+            )
     return selected, producer
 
 
@@ -2699,7 +3041,7 @@ def _deny_reportable_without_invocation(
     scenario, policy_config, baseline_definition = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
-    seed_registry = _load_json_config(_assert_controlled_config(seed_registry_path, repository))
+    seed_registry = _load_seed_registry(repository, seed_registry_path)
     metric_definition = _load_metric_input(repository, metric_path)
     protocol_version, _registered_seeds = _validate_loaded_configuration_bundle(
         scenario,
@@ -2769,6 +3111,7 @@ def _run_diagnostic_in_process(
         seed,
         baseline_path=baseline_path,
         metric_path=metric_path,
+        workspace=workspace,
         planned_attempt=plan.select(invocation_id) if plan is not None else None,
     )
     ownership = _create_invocation_ownership(
@@ -2860,6 +3203,7 @@ def _raise_worker_error(error_type: str, message: str) -> None:
     exception_types: dict[str, type[Exception]] = {
         "ConfigurationError": ConfigurationError,
         "DiagnosticTimeoutError": DiagnosticTimeoutError,
+        "ProducerGitRecheckFailed": ProducerGitRecheckFailed,
         "FileExistsError": FileExistsError,
         "FileNotFoundError": FileNotFoundError,
         "OSError": OSError,
@@ -2899,7 +3243,7 @@ def _retain_timeout_evidence(workspace: Path, ownership: _InvocationOwnership) -
     _retain_interrupted_evidence(
         workspace,
         ownership,
-        DiagnosticTimeoutError("Diagnostic worker exceeded the five-minute runtime boundary"),
+        DiagnosticTimeoutError("Diagnostic worker exceeded its runtime boundary"),
     )
 
 
@@ -2990,6 +3334,7 @@ def run_diagnostic(
         seed,
         baseline_path=baseline_path,
         metric_path=metric_path,
+        workspace=workspace,
         planned_attempt=plan.select(invocation_id) if plan is not None else None,
     )
     ownership = _create_invocation_ownership(
@@ -2998,6 +3343,7 @@ def run_diagnostic(
         selected_seed,
         invocation_id=invocation_id,
         plan=plan,
+        dedicated_worker=True,
     )
     request = _DiagnosticRequest(
         scenario_path=str(Path(scenario_path)),
@@ -3013,7 +3359,8 @@ def run_diagnostic(
         ownership=_worker_ownership(ownership),
         producer=producer,
     )
-    context = multiprocessing.get_context("spawn")
+    policy = ownership.worker_policy
+    context = multiprocessing.get_context(policy.start_method if policy else "spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
         target=_diagnostic_process_entry,
@@ -3032,28 +3379,30 @@ def run_diagnostic(
         _retain_parent_failure(workspace, ownership, start_error)
         raise
     sender.close()
-    process.join(_MAX_DIAGNOSTIC_SECONDS)
+    process.join(policy.wall_seconds if policy else _MAX_DIAGNOSTIC_SECONDS)
     if process.is_alive():
         process.terminate()
-        process.join(5.0)
+        process.join(policy.terminate_grace_seconds if policy else 5.0)
         if process.is_alive():
             process.kill()
-            process.join(5.0)
+            process.join(policy.kill_grace_seconds if policy else 5.0)
         receiver.close()
         if process.is_alive():
             raise DiagnosticTimeoutError(
-                "Diagnostic worker exceeded five minutes and could not be terminated"
+                "Diagnostic worker exceeded its runtime boundary and could not be terminated"
             )
         process.close()
         try:
             _retain_timeout_evidence(workspace, ownership)
         except (OSError, RuntimeError, ValueError) as retention_error:
             raise DiagnosticTimeoutError(
-                "Diagnostic worker was terminated at five minutes, but timeout evidence "
+                "Diagnostic worker was terminated at its runtime boundary, but timeout evidence "
                 f"retention failed: {type(retention_error).__name__}"
             ) from retention_error
         raise DiagnosticTimeoutError(
-            "Diagnostic worker was terminated at the five-minute runtime boundary"
+            "Diagnostic worker was terminated at the enrolled runtime boundary"
+            if policy
+            else "Diagnostic worker was terminated at the five-minute runtime boundary"
         )
     if not receiver.poll():
         exit_code = process.exitcode
@@ -3098,6 +3447,11 @@ def run_diagnostic(
             raw_semantic_hash=str(value["raw_semantic_hash"]),
             summary_semantic_hash=str(value["summary_semantic_hash"]),
             manifest_path=Path(str(value["manifest_path"])),
+            preterminal_process_sha256=(
+                str(value["preterminal_process_sha256"])
+                if "preterminal_process_sha256" in value
+                else None
+            ),
             elapsed_seconds=float(value["elapsed_seconds"]),
             invocation_id=str(value["invocation_id"]),
             receipt_path=None,

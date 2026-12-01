@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
 import re
@@ -16,14 +17,29 @@ import pyarrow.parquet as pq
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
+from pacd_sim.constants import (
+    CALIBRATION_FIELD_BYTES,
+    EVIDENCE_LABEL,
+    MISSION_FIELD_BYTES,
+    PROCESS_FIELD_BYTES,
+    SCHEMA_VERSION,
+    SENSING_EVIDENCE_FIELD_BYTES,
+)
+from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.worker_resources import WorkerResources
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
+from pacd_sim.reproducibility.fixture_scope import FixtureScope
+from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
+    ConditionContract,
     DiagnosticRecord,
     DraftExperimentalCharter,
+    EnrolledUnitValidation,
     NonemptyText,
+    RunModeBinding,
+    RunSeedIdentity,
     Sha256Digest,
     Signed64Count,
     StableId,
@@ -103,7 +119,25 @@ class RunManifest(DiagnosticRecord):
     experimental_charter: DraftExperimentalCharter | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
+    metric_dictionary: MetricDefinitionIdentity | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    unit_validation_link: EnrolledUnitValidation | SkipJsonSchema[None] = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    fixture_scope: FixtureScope | SkipJsonSchema[None] = Field(
+        default=None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    mode_binding: RunModeBinding | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    registry_identity: ManifestRegistryIdentity | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     limitations: RunLimitations | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+    preterminal_process_sha256: Sha256Digest | SkipJsonSchema[None] = Field(
         default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
     )
     worker_resources: WorkerResources | SkipJsonSchema[None] = Field(
@@ -111,6 +145,9 @@ class RunManifest(DiagnosticRecord):
     )
     seed: Signed64Count
     started_at: str
+    seed_identity: RunSeedIdentity | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
     ended_at: str
     completion_status: Literal["COMPLETED", "FAILED"]
     failure_type: StableId | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -147,6 +184,13 @@ class RunManifest(DiagnosticRecord):
             raise ValueError("Diagnostic manifests require reportable=false")
         return False
 
+    @field_validator("preterminal_process_sha256", mode="before")
+    @classmethod
+    def _require_process_digest_when_enrolled(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit the process digest for profiles without an early sample")
+        return value
+
     @field_validator("producer_commit", mode="before")
     @classmethod
     def _require_present_producer_sha(cls, value: object) -> object:
@@ -156,6 +200,64 @@ class RunManifest(DiagnosticRecord):
 
     @model_validator(mode="after")
     def _bind_manifest_fields(self) -> Self:
+        if "fixture_scope" in self.model_fields_set:
+            if not isinstance(self.fixture_scope, FixtureScope):
+                raise ValueError("Manifest scope requires its typed episode limitations")
+            scope = FixtureScope.model_validate(self.fixture_scope)
+            if (
+                scope.run_id,
+                scope.config_sha256,
+                scope.raw_semantic_sha256,
+                scope.scenario_sha256,
+                scope.condition_sha256,
+            ) != (
+                self.run_id,
+                self.config_hash_start,
+                self.raw_semantic_hash,
+                self.configuration_hashes.scenario,
+                self.baseline_definition_hash,
+            ):
+                raise ValueError("Manifest scope differs from its observed source identities")
+        if "unit_validation_link" in self.model_fields_set:
+            if not isinstance(self.unit_validation_link, EnrolledUnitValidation):
+                raise ValueError("Manifest unit validation requires its typed prospective link")
+            link = EnrolledUnitValidation.model_validate(self.unit_validation_link)
+            if not self.run_id.endswith("-" + link.invocation_id):
+                raise ValueError("Unit validation link differs from original invocation")
+        if "mode_binding" in self.model_fields_set:
+            if not isinstance(self.mode_binding, RunModeBinding) or not isinstance(
+                self.mode_binding.contract, ConditionContract
+            ):
+                raise ValueError("Manifest comparison mode must retain its typed binding")
+            mode = RunModeBinding.model_validate(self.mode_binding)
+            if (
+                mode.contract.definition_sha256 != self.baseline_definition_hash
+                or not self.run_id.endswith("-" + mode.invocation_id)
+            ):
+                raise ValueError("Manifest mode must bind the enrolled condition and invocation")
+        if "seed_identity" in self.model_fields_set:
+            if not isinstance(self.seed_identity, RunSeedIdentity):
+                raise ValueError("A manifest seed identity must be a typed development allocation")
+            allocated = RunSeedIdentity.model_validate(self.seed_identity)
+            if (
+                allocated.selected_seed != self.seed
+                or allocated.registry_sha256 != self.seed_registry_hash
+            ):
+                raise ValueError(
+                    "Seed identity differs from the selected seed or governed registry"
+                )
+        if "registry_identity" in self.model_fields_set:
+            if not isinstance(self.registry_identity, ManifestRegistryIdentity):
+                raise ValueError("Manifest registries must retain a typed versioned identity")
+            bound = ManifestRegistryIdentity.model_validate(self.registry_identity)
+            if bound.scenario_sha256 != self.configuration_hashes.scenario:
+                raise ValueError("Manifest registries must bind the observed scenario")
+        if "metric_dictionary" in self.model_fields_set:
+            if not isinstance(self.metric_dictionary, MetricDefinitionIdentity):
+                raise ValueError("Manifest metric dictionary must be a typed definition")
+            definition = MetricDefinitionIdentity.model_validate(self.metric_dictionary)
+            if definition.metric_input_sha256 != self.metric_definition_hash:
+                raise ValueError("Metric dictionary input differs from the governed metric input")
         if "experimental_charter" in self.model_fields_set:
             if not isinstance(self.experimental_charter, DraftExperimentalCharter):
                 raise ValueError("Manifest charter must be a typed reference when present")
@@ -235,6 +337,20 @@ _SUMMARY_INTEGER_FIELDS = frozenset(
         "verified_execution_count",
         "benign_negative_control_count",
         "prohibited_execution_count",
+        "initial_approved_count",
+        "initial_escalated_count",
+        "initial_prohibited_count",
+        "review_approved_count",
+        "review_denied_count",
+        "review_expired_count",
+        "pending_at_horizon_count",
+        "verification_failed_count",
+        "verification_unobserved_count",
+        "rollback_attempt_count",
+        "rollback_restored_count",
+        "rollback_failed_count",
+        "execution_without_rollback_count",
+        "benign_case_count",
     }
 )
 
@@ -396,7 +512,42 @@ def _decode_payload(record: Mapping[str, object]) -> dict[str, object]:
     if isinstance(payload, str):
         parsed = _load_bounded_json(payload, source="semantic payload_json")
         decoded["payload_json"] = parsed
+    if (
+        decoded.get("raw_event_format") == "episode_process_v1"
+        and decoded.get("event_type") == "manifest"
+        and isinstance(decoded.get("payload_json"), dict)
+    ):
+        fields = dict(cast(dict[str, object], decoded["payload_json"]))
+        observation = PreterminalProcess.from_wire(fields.get("process_observation"))
+        fields["process_observation"] = observation.comparison_contract()
+        decoded["payload_json"] = fields
     return decoded
+
+
+def _bounded_csv_fields(columns: list[str], values: list[str]) -> bool:
+    cells = dict(zip(columns, values, strict=True))
+    for name, value in cells.items():
+        limit = 1024
+        if (name, cells.get("summary_format")) == (
+            "mission_measurements_json",
+            "episode_mission_v1",
+        ):
+            limit = MISSION_FIELD_BYTES
+        elif (name, cells.get("summary_format")) == (
+            "sensing_evidence_json",
+            "episode_sensing_evidence_v1",
+        ):
+            limit = SENSING_EVIDENCE_FIELD_BYTES
+        elif (name, cells.get("summary_format")) == ("calibration_json", "episode_calibration_v1"):
+            limit = CALIBRATION_FIELD_BYTES
+        elif (name, cells.get("summary_format")) == (
+            "operational_burden_json",
+            "episode_process_v1",
+        ):
+            limit = PROCESS_FIELD_BYTES
+        if len(value.encode("utf-8")) > limit:
+            return False
+    return True
 
 
 def _records_from_path(path: Path) -> list[dict[str, object]]:
@@ -420,10 +571,27 @@ def _records_from_path(path: Path) -> list[dict[str, object]]:
         return jsonl_rows
     if suffix == ".csv":
         with path.open("r", encoding="utf-8", newline="") as handle:
-            return [
-                {str(key): _coerce_csv_scalar(str(key), value) for key, value in row.items()}
-                for row in csv.DictReader(handle)
-            ]
+            try:
+                reader = csv.reader(handle, strict=True)
+                header = next(reader, [])
+                if len(header) != len(set(header)) or "" in header:
+                    raise ValueError("Summary CSV contains duplicate or empty column names")
+                result: list[dict[str, object]] = []
+                for values in reader:
+                    if not values:
+                        continue
+                    if len(values) != len(header):
+                        raise ValueError("Summary CSV row width differs from its header")
+                    if "summary_format" in header and (
+                        result or not _bounded_csv_fields(header, values)
+                    ):
+                        raise ValueError("Identified summary CSV requires one bounded row")
+                    result.append(
+                        {k: _coerce_csv_scalar(k, v) for k, v in zip(header, values, strict=True)}
+                    )
+                return result
+            except csv.Error as error:
+                raise ValueError("Malformed summary CSV") from error
     if suffix == ".json":
         value = _load_bounded_json(
             path.read_text(encoding="utf-8"),
@@ -478,9 +646,105 @@ def semantic_events_hash(events: Path | str | Iterable[Mapping[str, object]]) ->
     return semantic_records_hash(events, sort_fields=("sequence",))
 
 
+def read_episode_csv(
+    path: Path, expected_columns: Sequence[str] | None = None
+) -> dict[str, object]:
+    """Decode one bounded summary peer without losing duplicated columns or extra cells."""
+    with path.open("rb") as stream:
+        contents = stream.read(65537)
+    if len(contents) > 65536:
+        raise ValueError("Episode summary CSV exceeds the 64 KiB limit")
+    try:
+        reader = csv.reader(io.StringIO(contents.decode("utf-8"), newline=""), strict=True)
+        columns = next(reader, [])
+        values = next(reader, [])
+        if (
+            not columns
+            or len(columns) != len(set(columns))
+            or "" in columns
+            or len(values) != len(columns)
+            or next(reader, None) is not None
+            or (expected_columns is not None and list(expected_columns) != columns)
+        ):
+            raise ValueError("Episode summary CSV columns or row shape differ from its schema")
+        if not _bounded_csv_fields(columns, values):
+            raise ValueError("Episode summary CSV scalar exceeds the bounded size")
+        return {k: _coerce_csv_scalar(k, v) for k, v in zip(columns, values, strict=True)}
+    except csv.Error as error:
+        raise ValueError("Malformed episode summary CSV") from error
+
+
+def occurrence_episode_id(run_id: str) -> str:
+    """The current invocation produces exactly one episode."""
+    return canonical_sha256({"format": "pacd-run-episode-v1", "run_id": run_id, "episode_index": 0})
+
+
+def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:
+    fields = dict(row)
+    fields.pop("summary_semantic_hash", None)
+    if fields.get("summary_format") == "episode_process_v1":
+        burden = strict_json_loads(str(fields["operational_burden_json"]), source="sampled burden")
+        if not isinstance(burden, dict):
+            raise ValueError("Sampled burden requires the native process observation")
+        observation = PreterminalProcess.from_wire(burden.get("process_observation"))
+        if burden.get("process_observation_sha256") != canonical_sha256(observation):
+            raise ValueError("Process observation differs from its occurrence digest")
+        fields["operational_burden_json"] = {
+            **{
+                k: v
+                for k, v in burden.items()
+                if k not in ("process_observation", "process_observation_sha256")
+            },
+            "process_observation": observation.comparison_contract(),
+        }
+    if fields.get("summary_format") in (
+        "episode_accounting_v1",
+        "episode_execution_v1",
+        "episode_controls_v1",
+        "episode_burden_v1",
+        "episode_mission_v1",
+        "episode_process_v1",
+        "episode_calibration_v1",
+        "episode_sensing_evidence_v1",
+    ):
+        run_id = fields.pop("run_id", None)
+        if not isinstance(run_id, str) or fields.pop("episode_id", None) != occurrence_episode_id(
+            run_id
+        ):
+            raise ValueError("Episode occurrence does not identify its original run")
+    return fields
+
+
 def semantic_summary_hash(summary: Path | str | Iterable[Mapping[str, object]]) -> str:
-    """Return the normalized derived-summary hash used for replay."""
-    return semantic_records_hash(summary, sort_fields=())
+    """Check a versioned row's self-digest and return the normalized summary identity."""
+    if isinstance(summary, (Path, str)):
+        path = Path(summary)
+        rows: list[Mapping[str, object]] = list(_records_from_path(path))
+    else:
+        rows = list(summary)
+    if any(
+        row.get("summary_format")
+        in (
+            "episode_identity_v1",
+            "episode_accounting_v1",
+            "episode_execution_v1",
+            "episode_controls_v1",
+            "episode_burden_v1",
+            "episode_mission_v1",
+            "episode_process_v1",
+            "episode_calibration_v1",
+            "episode_sensing_evidence_v1",
+        )
+        for row in rows
+    ):
+        if len(rows) != 1:
+            raise ValueError("The identified summary requires exactly one episode")
+        row = rows[0]
+        digest = canonical_sha256([native_summary_preimage(row)])
+        if row.get("summary_semantic_hash") != digest:
+            raise ValueError("The retained summary semantic hash differs from its row")
+        return digest
+    return semantic_records_hash(rows, sort_fields=())
 
 
 def collect_artifact_hashes(run_dir: Path | str, relative_paths: Iterable[str]) -> dict[str, str]:
@@ -530,7 +794,14 @@ def build_manifest(
     producer_commit: str | None = None,
     limitations: RunLimitations | None = None,
     worker_resources: WorkerResources | None = None,
+    preterminal_process_sha256: str | None = None,
     experimental_charter: DraftExperimentalCharter | None = None,
+    metric_dictionary: MetricDefinitionIdentity | None = None,
+    registry_identity: ManifestRegistryIdentity | None = None,
+    mode_binding: RunModeBinding | None = None,
+    unit_validation_link: EnrolledUnitValidation | None = None,
+    fixture_scope: FixtureScope | None = None,
+    seed_identity: RunSeedIdentity | None = None,
 ) -> dict[str, object]:
     """Build the manifest data structure without performing any write."""
     return RunManifest.model_validate(
@@ -546,7 +817,22 @@ def build_manifest(
             "code_commit": code_commit,
             **({"producer_commit": producer_commit} if producer_commit is not None else {}),
             **({"limitations": limitations} if limitations is not None else {}),
+            **(
+                {"preterminal_process_sha256": preterminal_process_sha256}
+                if preterminal_process_sha256 is not None
+                else {}
+            ),
             **({"worker_resources": worker_resources} if worker_resources is not None else {}),
+            **({"metric_dictionary": metric_dictionary} if metric_dictionary is not None else {}),
+            **({"registry_identity": registry_identity} if registry_identity is not None else {}),
+            **({"mode_binding": mode_binding} if mode_binding is not None else {}),
+            **({"fixture_scope": fixture_scope} if fixture_scope is not None else {}),
+            **(
+                {"unit_validation_link": unit_validation_link}
+                if unit_validation_link is not None
+                else {}
+            ),
+            **({"seed_identity": seed_identity} if seed_identity is not None else {}),
             **(
                 {"experimental_charter": experimental_charter}
                 if experimental_charter is not None
