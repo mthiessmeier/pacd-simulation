@@ -1,5 +1,24 @@
 # Owner decision on protecting main
 
+## Closeout state · December 1, 2026
+
+The workflow bootstrap [PR #46](https://github.com/mthiessmeier/pacd-simulation/pull/46) and simulator
+[PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) are merged. The reviewed simulator head
+`0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` integrated at
+`034eec57350616bfe56d68bed89bd64f63c3c363` with an identical file tree.
+Both hosted validation jobs passed on that integrated revision in
+[run 46581423802](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802).
+
+Hosted validation is operational. The two ruleset JSON files below remain
+proposals: main is unprotected and required checks are not enforced. The reported
+local development environment still has owner credentials. This closeout did not
+activate repository rules or establish isolated owner/development environments.
+Those steps require the owner-controlled setup and effective-state verification
+described below. Development is paused; see the
+[current handoff](../../../status/SESSION_HANDOFF.md).
+
+The November 30 observations below are retained as historical proposal context.
+
 ## Observed integration boundary
 
 On November 30, 2026 the repository and collaborator API returned a public personal repository with one collaborator, `mthiessmeier` (user 3705277, admin). The authenticated development session could act as that owner. Main returned `protected=false`, zero effective rules and zero repository or inherited rulesets. The GitHub Actions app is 15368. The default workflow token has read permissions and cannot approve pull requests. The hosted workflow inventory contained Dependency Graph. The campaign's read-only evidence and exact candidate checks are retained in `review/dictionary-campaign-20261130`.

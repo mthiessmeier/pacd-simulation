@@ -50,3 +50,21 @@ A legitimate preallocation refusal at the 7b1c3b31 checkout retained a generic G
 
 
 Exact-revision review found two allocated parent recheck refusals at 0d431cff with a failed manifest and register status but an INVALID launcher result. After an invocation owns its paths, inability to reestablish Git state is an interrupted diagnostic. Classify it as a runtime failure, preserve that type through the existing worker channel, retain FAILED records and withhold the completion receipt. An initial Git preflight refusal still precedes allocation. This aligns the command's disposition with the evidence it actually created.
+
+## December 1 owner closeout instruction and integration
+
+The owner instructed that reviewed work be integrated and project records updated,
+then development paused until the owner resumes. This is the authority for
+merging PR #46 at `547509ef3930c56dd0873c4f1c0347987856f34f` and PR #45 at
+`034eec57350616bfe56d68bed89bd64f63c3c363`. The latter preserves reviewed head
+`0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` and its exact file tree.
+
+This instruction does not formally close the 15 pending recommendations, decide
+R-MD-084, freeze scientific choices, or authorize reportable execution. The three
+earlier dispositions are now included on main: the ledger records 32 accepted
+and 307 outstanding requirements. The original failed invocation and qualified
+R-MD-109 recommendation remain recorded.
+
+PR #43's conflicting integration and the separate owner-credential/ruleset setup
+remain outstanding. Historical drafts outside the campaign were preserved.
+The [handoff](SESSION_HANDOFF.md) records the exact pause and resumption boundary.

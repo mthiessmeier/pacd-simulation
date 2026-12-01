@@ -1,5 +1,76 @@
 # Autonomous implementation handoff
 
+## Owner-requested pause after integration · December 1, 2026
+
+**State: paused.** The owner authorized integration of reviewed work and updates to
+the project records, followed by a pause. This closeout does not authorize another
+implementation campaign. Resume only after a new owner instruction.
+
+### Integrated engineering and published acceptance state
+
+| Item | Recorded state |
+| --- | --- |
+| Workflow bootstrap | PR #46 merged at `547509ef3930c56dd0873c4f1c0347987856f34f`, preserving head `e335acbdce254cff8450c3aab2018f9fc69bb144`. |
+| Mission/process candidate | PR #45 merged at `034eec57350616bfe56d68bed89bd64f63c3c363`, preserving reviewed head `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`. |
+| Integration identity | Both the reviewed candidate and engineering merge have tree `3dea829c8f34f64232dcf767709cb1cf547c4e08`. Later closeout commits update documentation only. |
+| Hosted validation | Both `PACD lint and types` and `PACD unit tests` passed on the engineering merge in [run 46581423802](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802). |
+| Formal ledger | 32 accepted and 307 outstanding among 339 implementation and acceptance/control requirements. The three previously approved closures, R-EC-025, R-TM-042 and R-MD-099, are now on main. R-MD-099 remains limited to the draft-charter reference. |
+| Further acceptance | All 15 additional recommendations remain pending. R-MD-084 is open. No scientific freeze, reportability approval, or additional formal closure was inferred from the integration instruction. |
+
+The technical candidate retains its recorded ten local gates, independent behavior
+and compatibility dispositions, full regression of 1,260 passes and one Windows
+privilege skip, and final 93/93 prespecified fixture-pair sweep. Those local results
+are reported by [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) and its retained private packet; this
+remote closeout verified the merge, Git tree identity, hosted jobs and ledger
+counts without rerunning the private suite.
+
+### Findings and decisions preserved for resumption
+
+- The original limitations invocation at `337b6aef` remains `FAILED`, with
+  unresolved specific cause, no receipt and no completed measurements. Its
+  original sweep remains 91/92. Subsequent successful sweeps are distinct cohorts.
+  R-MD-109's pending recommendation remains qualified by that occurrence.
+- The deep-Windows unit record retains 53 Git fixture setup errors. The reported
+  unchanged checkout passed all 441 tests with process-scoped Git long-path
+  support. Preserve all occurrences; do not change global Git or host settings
+  merely to erase the earlier result.
+- The final candidate's live advisory audit reported zero known advisories for
+  72 installed third-party distributions. The earlier e8894df0 delivery retains
+  its snapshot-only audit and unperformed live refresh.
+- R-MD-084's proposed split between raw event-chain status and verified attempt
+  outcome remains a proposal, not an adopted requirement interpretation.
+- PR #43 remains a separate draft requiring conflict resolution, integration
+  validation and review. Its existing head and evidence are preserved.
+- The two proposed rulesets are committed but inactive. Main remained unprotected
+  at closeout. The local development environment was reported to retain owner
+  credentials. Neither credential separation nor protection activation was
+  performed by merging the workflow. Follow the [owner procedure](../docs/governance/integration/README.md).
+- Historical draft PRs #9, #11 and #24 were outside this campaign and remain
+  unchanged. Reconcile them against current content before any future integration.
+
+### Evidence custody and first action after resumption
+
+The authoritative private campaign packet remains
+`review/mission-campaign-20261130/DELIVERY.md` under the dedicated local workspace.
+The reported private evidence-index SHA-256 is
+`815f06e4742524c0287390f397a89f55b511dc03fdf6920cc00a89642b3c4bc8`.
+The local campaign reported verification of 16,225 retained evidence files.
+That private inventory and the Git restore bundle were not accessible through
+this GitHub closeout and were not copied or independently reverified here.
+Preserve the existing local originals and backups.
+
+On resumption, read this section first, fetch the current remote state, inspect
+local branches/worktrees and dirty paths, and reconcile the local packet against
+the integrated engineering commit above. Fast-forward a local main only when it
+is clean and compatible; preserve divergent work and private records.
+
+Then obtain the pending owner dispositions and activation steps as applicable.
+The recorded next engineering item is the passive telemetry-delay comparison.
+Its implementation requires a new campaign authorization. Keep all execution
+`NON_REPORTABLE_DIAGNOSTIC`.
+
+Everything below is historical campaign context and does not supersede this pause.
+
 ## Current mission and process campaign
 
 Use the single private continuation packet `review/mission-campaign-20261130/DELIVERY.md` under the dedicated workspace. It holds the actual published SHA, regression and independent review records, unresolved finding, 15 pending recommendations and owner actions. The owner authorized this four-hour campaign, dedicated draft PR #45 and the separate workflow bootstrap PR #46. The owner retains simulator integration. PR #43 remains independent. Earlier entries are historical.

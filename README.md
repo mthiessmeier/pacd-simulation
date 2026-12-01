@@ -10,6 +10,40 @@ book, commercial-architecture and internal workflow materials retain their
 separate status as described in the licensing scope.
 
 
+## Current engineering checkpoint
+
+The repository is public and development is paused at the owner's request after
+integration of the reviewed mission and process campaign.
+
+- [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) integrated reviewed candidate
+  `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` at
+  `034eec57350616bfe56d68bed89bd64f63c3c363`. The integration's file tree is
+  identical to the reviewed candidate.
+- [PR #46](https://github.com/mthiessmeier/pacd-simulation/pull/46) integrated the hosted validation workflow.
+  Both jobs passed on the integrated simulator revision:
+  [PACD validation](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802).
+- The [reconciliation ledger](status/REMAINING_SCOPE_RECONCILIATION.csv) records
+  **32 accepted and 307 outstanding** implementation and acceptance/control
+  requirements. Fifteen additional closure recommendations and R-MD-084 remain
+  pending owner disposition.
+- The delivered engineering covers versioned diagnostic definitions, verified
+  synthetic mission availability and recovery, calibration and sensing evidence,
+  process observations, and approval-queue distributions.
+- The delivery reports 1,260 full-regression passes, one Windows privilege skip,
+  and verification of its 93/93 prespecified fixture pairs. The original failed
+  limitations invocation and its separate 91/92 cohort remain in the record;
+  passing later cohorts do not replace that failure.
+- Classification remains `NON_REPORTABLE_DIAGNOSTIC`. Hosted validation is active;
+  branch-protection rules and isolation of owner credentials remain pending
+  owner-controlled activation.
+
+Use [the current handoff](status/SESSION_HANDOFF.md) for the pause state,
+pending integration work, private evidence references, and resumption procedure.
+The walkthrough below reproduces a historical accepted Phase 2 revision; it is
+not the current engineering checkpoint.
+
+## Historical Phase 2 walkthrough
+
 **Reproduce the final Phase 2 work sample at accepted main [`d5a2969`](https://github.com/mthiessmeier/pacd-simulation/commit/d5a29699e14409bfd54d30c51117c81077639ee6).**
 Run the [checkout](#reconstruct-inside-the-bounded-workspace) and [diagnostic](#run-the-diagnostic)
 blocks in order in the same PowerShell session. The walkthrough registers two attempts and
@@ -17,7 +51,7 @@ runs the planner on repeated sensor readings in one. Expect one verified complet
 incomplete attempt. The completed episode has one escalated candidate and zero simulated
 executions. The final commands replay the register and regenerate the episode summary.
 
-This private repository contains a bounded, local-first, CPU-only PACD simulation environment.
+This public repository contains a bounded, local-first, CPU-only PACD simulation environment.
 Its current outputs are environment diagnostics only. They do not establish PACD effectiveness,
 safety, generalization, operational readiness, or publication readiness.
 
@@ -56,7 +90,7 @@ contract and interpretation rules.
 
 ## Reconstruct inside the bounded workspace
 
-Use Git, authenticated private-repository access and the project's verified
+Use Git, public-repository read access and the project's verified
 uv 0.12.5, CPython 3.13.15 and frozen package cache. The following PowerShell
 block creates a fresh checkout on a named local branch so the doctor can
 record the branch and commit.
@@ -89,7 +123,7 @@ $env:MPLCONFIGDIR = $MatplotlibCache
 
 if (Test-Path -LiteralPath $RepoRoot) { throw 'Choose an unused checkout path' }
 git clone --no-checkout https://github.com/mthiessmeier/pacd-simulation.git $RepoRoot
-if ($LASTEXITCODE) { throw 'Private repository clone failed' }
+if ($LASTEXITCODE) { throw 'Repository clone failed' }
 Set-Location -LiteralPath $RepoRoot
 git switch --create reproduce-phase2 $Revision
 if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $Revision) { throw 'Reproduction checkout failed' }
