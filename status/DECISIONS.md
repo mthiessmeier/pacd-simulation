@@ -42,3 +42,8 @@ The two native measurement choices preserve the binary mission model, seed gover
 ### Hosted architecture finding on the mission model-error reader
 
 The hosted Windows unit suite at 838cfa49 found two forbidden imports in the model-error metric. The governing test remains unchanged. The verifier now computes the declared hypothetical memberships from its replayed environment, retains source digests and passes only data to the metric. The reducer accepts ordered ticks, membership lists, source digests, the governed study and mission weights. Other mission consumers receive no environment object through the timeline. The corrective evidence includes the unchanged isolation test and both independently calculated model scenarios. The original failed hosted run remains in the private continuation packet.
+
+
+### Diagnostic Git query observations
+
+A legitimate preallocation refusal at the 7b1c3b31 checkout retained a generic Git-state reason. Record which of the two fixed reads failed and a bounded reason in future diagnostic error output. Keep the reportable exception's type and message and the ten-second per-command deadline. Neither Git command output nor host paths belong in the additional evidence. A public attempt register has no allocated occurrence to bind in this case. The launcher's exit and an unobserved register slot therefore describe different observations. Preserve the original error and the separately enrolled later successes.

@@ -19,6 +19,8 @@ from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 class ReportableModeDenied(PermissionError):
     """Raised before output creation when reportable authorization is invalid."""
 
+    git_diagnostic: str | None = None
+
 
 _REQUIRED_APPROVAL_KEYS = frozenset(
     {
@@ -32,14 +34,25 @@ _REQUIRED_APPROVAL_KEYS = frozenset(
         "metric_definition_hash",
     }
 )
+_GIT_TIMEOUT_SECONDS = 10
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _git_denial(
+    query: str, detail: str, message: str = "Git state could not be established"
+) -> ReportableModeDenied:
+    # Keep the reportable denial and type stable. Diagnostics expose only fixed query
+    # names and bounded results, never the process streams, command lines or host paths.
+    error = ReportableModeDenied(message)
+    error.git_diagnostic = f"query={query}, {detail}"
+    return error
 
 
 def _run_git(repo_root: Path, arguments: tuple[str, ...]) -> str:
     git_executable = shutil.which("git")
     if git_executable is None:
-        raise ReportableModeDenied("Git state could not be established")
+        raise _git_denial(arguments[0], "failure=executable_unavailable")
     command = [git_executable, "-C", str(repo_root), *arguments]
     try:
         # Callers are private fixed argument tuples; shell expansion is disabled.
@@ -50,12 +63,21 @@ def _run_git(repo_root: Path, arguments: tuple[str, ...]) -> str:
             encoding="utf-8",
             errors="replace",
             shell=False,
-            timeout=10,
+            timeout=_GIT_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ReportableModeDenied("Git state could not be established") from error
+    except subprocess.TimeoutExpired as error:
+        raise _git_denial(
+            arguments[0], f"failure=timeout, limit_seconds={_GIT_TIMEOUT_SECONDS}"
+        ) from error
+    except OSError as error:
+        detail = "failure=os_error"
+        if type(error.errno) is int:
+            detail += f", errno={error.errno}"
+        raise _git_denial(arguments[0], detail) from error
+    except subprocess.SubprocessError as error:
+        raise _git_denial(arguments[0], "failure=subprocess_error") from error
     if completed.returncode != 0:
-        raise ReportableModeDenied("Git state could not be established")
+        raise _git_denial(arguments[0], f"failure=nonzero_exit, exit_code={completed.returncode}")
     return completed.stdout.strip()
 
 
@@ -63,7 +85,11 @@ def _git_commit(repo_root: Path) -> str:
     """Return the exact current commit using one fixed Git invocation."""
     commit = _run_git(repo_root, ("rev-parse", "--verify", "HEAD"))
     if not _COMMIT_RE.fullmatch(commit):
-        raise ReportableModeDenied("Git returned a noncanonical commit identifier")
+        raise _git_denial(
+            "rev-parse",
+            "failure=noncanonical_commit",
+            "Git returned a noncanonical commit identifier",
+        )
     return commit
 
 

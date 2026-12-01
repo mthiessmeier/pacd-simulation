@@ -1060,7 +1060,9 @@ class _ProducerRevision:
     expects_preterminal_process: bool = False
 
     @classmethod
-    def capture(cls, repository: Path, *, sensing: bool) -> _ProducerRevision:
+    def capture(
+        cls, repository: Path, *, sensing: bool, recheck: bool = False
+    ) -> _ProducerRevision:
         executing = Path(__file__).resolve().parents[3]
         if executing != repository:
             raise ConfigurationError(
@@ -1070,9 +1072,11 @@ class _ProducerRevision:
             commit = git_commit(executing)
             dirty = git_is_dirty(executing)
         except ReportableModeDenied as error:
-            raise ConfigurationError(
-                "Diagnostic producer Git state could not be established"
-            ) from error
+            reason = "Diagnostic producer Git state could not be established"
+            if error.git_diagnostic is not None:
+                stage = "recheck" if recheck else "preallocation"
+                reason += f" (stage={stage}, {error.git_diagnostic})"
+            raise ConfigurationError(reason) from error
         return cls(executing, commit, dirty, sensing)
 
     def recheck(self, repository: Path) -> None:
@@ -1081,7 +1085,7 @@ class _ProducerRevision:
             replay_config_sha256=None,
             expects_fixture_scope=False,
             expects_preterminal_process=False,
-        ) != self.capture(repository, sensing=self.sensing):
+        ) != self.capture(repository, sensing=self.sensing, recheck=True):
             raise RuntimeError("Diagnostic producer checkout, revision or dirty state changed")
 
 
