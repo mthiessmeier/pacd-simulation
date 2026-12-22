@@ -8,7 +8,7 @@
 | **[Acceptance queue](status/ACCEPTANCE_QUEUE.md)** · [CSV](status/ACCEPTANCE_QUEUE.csv) | Original criteria, formal status, pending integration and verified recommendations |
 | [Requirements progress](status/REQUIREMENTS_PROGRESS.md) | Engineering coverage across 147 implementation and 192 acceptance/control requirements |
 | [Campaign index](status/CAMPAIGN_INDEX.md) | Reviewed revisions, capabilities, validation and limitations |
-| [Integration status](status/INTEGRATION_STATUS.md) · [Control assurance](status/CONTROL_ASSURANCE.md) | Open pull requests, technical checks and operational safeguards |
+| [Integration status](status/INTEGRATION_STATUS.md) · [Control assurance](status/CONTROL_ASSURANCE.md) · [Branch lifecycle](docs/governance/integration/BRANCHES.md) | Open pull requests, technical checks and operational safeguards |
 
 Use the [owner workflow](docs/OWNER_WORKFLOW.md) to verify and refresh the records.
 The standing authorization permits sanitized continuous delivery. Autonomous
@@ -25,7 +25,19 @@ book, commercial-architecture and internal workflow materials retain their
 separate status as described in the licensing scope.
 
 
-## Current engineering checkpoint
+## Matched passive telemetry and recovery
+
+Read the [comparison work order](docs/work_orders/PASSIVE_DELAY.md), the
+[registry procedure](docs/CAMPAIGN_REGISTRY.md) and the
+[handoff](status/SESSION_HANDOFF.md). The reviewed #49 integration base
+`0364cb5a` had 46 accepted and 293 outstanding requirements. An earlier
+passive branch began on the 32/307 ledger. #49 is now integrated. Read the
+[current integration view](status/INTEGRATION_STATUS.md) for the current main.
+Keep the #48 decisions counted once, R-MD-109 partial and R-MD-084 under its
+owner-approved interpretation pending full acceptance. Historical checkpoints
+retain their original dates and counts.
+
+## Historical mission and process checkpoint
 
 The repository is public. This checkpoint records the December 1 integration
 and the subsequent owner disposition. Check the current handoff before work.

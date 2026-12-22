@@ -273,6 +273,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include time-integrated mission loss weighted by criticality for guarded episodes",
     )
     metrics.add_argument(
+        "--telemetry-delay",
+        action="store_true",
+        help="compare matched passive transit delays in a pinned controlled plan",
+    )
+    metrics.add_argument(
         "--telemetry-degradation",
         action="store_true",
         help="compare observed passive sensor loss levels in a pinned development plan",
@@ -437,6 +442,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         ):
             flag = "--terminal-evidence" if arguments.terminal_evidence else "--execution-outcomes"
             raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
+        if arguments.telemetry_delay and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--telemetry-delay requires --plan and --plan-sha256")
         if arguments.telemetry_degradation and (
             arguments.plan is None or arguments.plan_sha256 is None
         ):
@@ -471,6 +478,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_terminal_evidence=arguments.terminal_evidence,
                     include_paired_resources=arguments.paired_resources,
                     include_telemetry_degradation=arguments.telemetry_degradation,
+                    include_telemetry_delay=arguments.telemetry_delay,
                     include_recovery_distribution=arguments.recovery_distribution,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
@@ -601,6 +609,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         payload["evidence_trace"] = evidence_trace(material.evidence_readings)
     else:
         payload["baseline"] = _static_report(material.observations)
+    if material.completion is None or not material.completion.current():
+        refusal = verification.withheld("Completion evidence changed before report release")
+        _emit_json({**refusal.to_dict(), "status": "INVALID"})
+        return 1
     _emit_json(payload)
     return 0
 

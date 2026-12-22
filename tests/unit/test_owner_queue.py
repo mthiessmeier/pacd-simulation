@@ -12,7 +12,8 @@ from conftest import REPO_ROOT
 
 
 @pytest.fixture
-def queue() -> ModuleType:
+def queue(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools"))
     spec = importlib.util.spec_from_file_location("owner_queue", REPO_ROOT / "tools/owner_queue.py")
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -172,3 +173,255 @@ def test_no_duplicate_json_or_spreadsheet_command(queue: ModuleType) -> None:
         queue.load_data(b'{"stage":1,"stage":4}')
     with pytest.raises(ValueError):
         queue.csv_view([{"criterion": " =unsafe"}])
+
+
+def test_dual_status_decision_and_history(queue: ModuleType) -> None:
+    s, h, raw, plan = records(queue)
+    rows, ready = queue.reconcile(s, h, raw, plan)
+    by_id = {r["requirement_id"]: r for r in rows}
+    assert not by_id["R-MD-084"]["owner_block"]
+    assert by_id["R-MD-084"]["formal_ledger_state"] == "partial"
+    assert by_id["R-MD-109"]["owner_block"]
+    assert {"R-MD-076", "R-MD-079"} <= {k for k, r in ready.items() if not r["qualified"]}
+    assert {"R-EC-095", "R-MD-086", "R-MD-093"} <= {k for k, r in ready.items() if r["qualified"]}
+    report = queue.dashboard(s, h, raw, plan)["OWNER_ACTIONS.md"]
+    for substance in (
+        "Interpretation approved",
+        "Decide each qualified criterion separately",
+        "Retrospective",
+        "original 19 inaccessible receipts",
+        "R-MD-097",
+        "91/92",
+        "92/92",
+        "93/93",
+    ):
+        assert substance in report
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "raw",
+        "decision",
+        "owner",
+        "qualification",
+        "basis",
+        "scope",
+        "limitations",
+        "assessment",
+        "issuer",
+        "preview",
+        "base",
+        "receipt",
+        "pull",
+        "superseded",
+    ],
+)
+def test_decision_and_revision_drift_rejected(queue: ModuleType, case: str) -> None:
+    s, h, raw, plan = records(queue)
+    item = next(x for x in s["recommendations"] if x["id"] == "R-MD-086")
+    revision = next(x for x in s["campaigns"] if x["pr"] == 51)
+    match case:
+        case "raw":
+            s["interpretations"]["R-MD-084"]["authority"] = "raw"
+        case "decision":
+            del s["interpretations"]
+        case "owner":
+            s["owner_blocks"]["R-MD-084"] = "ask again"
+        case "qualification":
+            item["qualified"] = False
+        case "basis":
+            s["assessment"]["basis"] = "fresh approval"
+        case "scope":
+            item["proofs"]["compatibility"]["source_disposition"] = "unbounded"
+        case "limitations":
+            item["limitations"] = "removed"
+        case "assessment":
+            item["assessment_sha256"] = "a" * 64
+        case "issuer":
+            item["proofs"]["behavior"]["issuer"] = item["proofs"]["compatibility"]["issuer"]
+        case "preview":
+            revision["preview"]["tree"] = "a" * 40
+        case "base":
+            revision["preview"]["base"] = "de" * 20
+        case "receipt":
+            revision["evidence_digests"][0] = "f" * 64
+        case "pull":
+            s["campaigns"].remove(revision)
+        case "superseded":
+            prior = next(x for x in s["campaigns"] if "superseded_by" in x)
+            prior["superseded_by"] = prior["head"]
+    with pytest.raises(ValueError):
+        queue.dashboard(s, h, raw, plan)
+
+
+@pytest.mark.parametrize("merged", [0, 1, 2])
+def test_status_tracks_stack_retarget_and_integration(queue: ModuleType, merged: int) -> None:
+    s, h, raw, plan = records(queue)
+    original = s["main"]
+    # Exercise each transition from known tree and source records without
+    # claiming that a hypothetical merge is in the Git history.
+    prs = [r for r in s["open_prs"] if r["number"] not in (49, 51)]
+    parent = original
+    for index, number in enumerate((49, 51)):
+        item = next(c for c in s["campaigns"] if c["pr"] == number)
+        item.pop("merge", None)
+        item["base"] = parent
+        item["preview"].update(base=parent, tree=item["tree"])
+        if index < merged:
+            if "review_hashes" not in item:
+                reviews = {role: queue.sha(role.encode()) for role in ("behavior", "compatibility")}
+                item["review_hashes"] = reviews
+                item["evidence_digests"].extend(reviews.values())
+                item["digest"] = queue.record_hash(item["evidence_digests"])
+            item["merge"] = parent = ("ab" if number == 49 else "cd") * 20
+            s["main"] = parent
+            s["pending"].update(head=parent, main=parent)
+        else:
+            prs.append(
+                dict(
+                    number=number,
+                    head=item["head"],
+                    base=parent,
+                    title="Conditional",
+                    draft=True,
+                    checks="Pending",
+                )
+            )
+            parent = item["head"]
+    s["open_prs"] = prs
+    views = queue.dashboard(s, h, raw, plan)
+    narrative = views["INTEGRATION_STATUS.md"]
+    label = queue.link(51) + " depends on " + queue.link(49)
+    assert (label in narrative) == (merged == 0)
+    assert ("engineering sequence is integrated." in narrative) == (merged == 2)
+    assert (queue.link(51) + " targets integrated main " in narrative) == (merged == 1)
+    s["campaigns"] = [r for r in s["campaigns"] if r["pr"] != 51]
+    with pytest.raises(ValueError):
+        queue.dashboard(s, h, raw, plan)
+
+
+def test_only_reviewed_links_survive_an_engineering_ledger_update(queue: ModuleType) -> None:
+    s, _, raw, _ = records(queue)
+    # Alter only an unaccepted row's implementation note, outside the clarification.
+    entries = list(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
+    row = next(r for r in entries if r["requirement_id"] == "R-MD-084")
+    row["implementation_and_acceptance_evidence"] += " Additional diagnostic."
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(row), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(entries)
+    later = buf.getvalue().encode()
+    prior = queue.before_clarification(later)
+    assert prior != later
+    s["main"] = "fa" * 20
+    s["ledger_sha256"] = queue.sha(prior)
+    queue.verify_view(s, later)
+    with pytest.raises(ValueError):
+        queue.verify_view(s, prior)
+    with pytest.raises(ValueError):
+        queue.verify_view(
+            s,
+            later.replace(
+                b"specified scenario or condition cannot release",
+                b"specified condition cannot release",
+            ),
+        )
+    with pytest.raises(ValueError):
+        queue.verify_view(s, later.replace(b"test_definition_events.py", b"test_unrelated.py"))
+    with pytest.raises(ValueError):
+        queue.verify_view(s, later + b"\n")
+
+
+def test_clarification_survives_later_main(queue: ModuleType) -> None:
+    s, _, raw, _ = records(queue)
+    certificate = copy.deepcopy(s["clarification"])
+    queue.verify_view(s, raw)
+    # The correction can integrate as a projection. Its private source
+    # revision never needs to be descended from the later main.
+    s["main"] = "ac" * 20
+    s["ledger_sha256"] = queue.sha(raw)
+    queue.verify_view(s, raw)
+    current = raw + b"\n"
+    assert current != raw
+    s["ledger_sha256"] = queue.sha(current)
+    queue.verify_view(s, current)
+    assert s["clarification"] == certificate
+    with pytest.raises(ValueError):
+        queue.verify_view(s, raw)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "change", ["source", "main", "ledger_sha256", "base_ledger_sha256", "focused", "logs"]
+)
+def test_clarification_receipt_drift(queue: ModuleType, change: str) -> None:
+    s, _, raw, _ = records(queue)
+    s["clarification"][change] = 0 if change == "focused" else "ab" * 32
+    with pytest.raises(ValueError):
+        queue.verify_view(s, raw)
+
+
+@pytest.mark.negative
+def test_an_older_roster_is_not_an_integrated_acceptance(queue: ModuleType) -> None:
+    s, _, raw, _ = records(queue)
+    rows = queue.source(raw)
+    queue.verify_main_roster(s, rows)
+    for key in s["accepted"][-14:]:
+        rows[key]["requirement_status"] = "partial"
+    with pytest.raises(ValueError, match="differs from main"):
+        queue.verify_main_roster(s, rows)
+
+
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "digest",
+        "missing",
+        "earlier-head",
+        "earlier-preview",
+        "other-pr",
+        "cross-link",
+        "stale-claim",
+        "receipt",
+        "same-review",
+        "role",
+        "duplicate",
+        "absent-chain",
+    ],
+)
+def test_retained_campaign_evidence_is_not_a_current_disposition(
+    queue: ModuleType, attack: str
+) -> None:
+    s, h, raw, plan = records(queue)
+    current = next(c for c in s["campaigns"] if c["pr"] == 51)
+    prior = next(c for c in s["campaigns"] if c.get("superseded_by") == current["head"])
+    passive = next(c for c in s["campaigns"] if c["pr"] == 49)
+    match attack:
+        case "digest":
+            prior["evidence_digests"].reverse()
+        case "missing":
+            del prior["evidence_digests"]
+        case "earlier-head":
+            prior["preview"]["head"] = current["head"]
+        case "earlier-preview":
+            prior["preview"]["commit"] = current["preview"]["commit"]
+        case "other-pr":
+            prior["source"] = passive["source"]
+        case "cross-link":
+            prior["superseded_by"] = passive["head"]
+        case "stale-claim":
+            s["technical"]["R-EC-099"] = prior["head"]
+        case "receipt":
+            passive["review_hashes"]["behavior"] = current["evidence_digests"][0]
+        case "same-review":
+            passive["review_hashes"]["compatibility"] = passive["review_hashes"]["behavior"]
+        case "role":
+            passive["review_hashes"]["validation"] = passive["review_hashes"].pop("behavior")
+        case "duplicate":
+            current["evidence_digests"].append(current["evidence_digests"][0])
+            current["digest"] = queue.record_hash(current["evidence_digests"])
+        case "absent-chain":
+            del prior["superseded_by"]
+    with pytest.raises(ValueError):
+        queue.dashboard(s, h, raw, plan)

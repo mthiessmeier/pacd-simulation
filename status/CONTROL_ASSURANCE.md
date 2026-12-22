@@ -2,7 +2,7 @@
 
 [Owner](OWNER_ACTIONS.md) · [Queue](ACCEPTANCE_QUEUE.md) · [Progress](REQUIREMENTS_PROGRESS.md) · [Campaigns](CAMPAIGN_INDEX.md) · [PRs](INTEGRATION_STATUS.md) · [Controls](CONTROL_ASSURANCE.md)
 
-Observed 2026-12-22 · main `0364cb5a7159` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
+Observed 2026-12-22 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
 
 **Stage 1 remains active.** Implementation, activation and independently
 demonstrated enforcement are different milestones. Main reported unprotected after
@@ -11,15 +11,15 @@ Earlier successful hosted checks do not demonstrate mandatory enforcement.
 
 | Control | Observed state | Evidence | Still required |
 | --- | --- | --- | --- |
-| Main protection | Degraded | Read-only queries found no active rules before the base update. Current main still reports unprotected. | Activate two independent rules and verify actual denials. |
-| Hosted checks | Implemented | Runs 50972514326 and 50972939858 passed lint, typing and unit jobs. | Pin the trusted producer and independently reject all non-success results. |
+| Main protection | Degraded | Two rules rendered and checked against local negative cases. Last readback showed unprotected main. | Activate two independent rules and verify actual denials. |
+| Hosted checks | Implemented | Verified both jobs on the #49 preview and merge, the earlier #50 draft and #51 on its stack and on main. The proposed workflow covers dependent targets. | Pin the trusted producer and independently reject all non-success results. |
 | Authority separation | Degraded | The development connection reports admin permission. No isolated administration or integration environment is verified. | Isolate principals, prohibit developer access to administrative and merge powers. |
 | Independent technical reviews | Implemented | Local reviews and separate worktrees have preserved failing and passing receipts. | Authenticate independent issuers and the exact tested revisions. |
 | Full validation | Implemented | Frozen diagnostics, coverage, reproducibility, boundary, advisory and secret checks run locally. | Bind an authenticated full-scope attestation to each integration candidate. |
-| Protected policy | Proposed | Design requires control outside candidate code. | Verify bootstrap, classify effective behavior and deny uncertain scope. |
-| Evidence and authorization check | Proposed | No installed trusted producer is verified. | Provision a separate issuer. Test forgery, replay, stale evidence and missing roles. |
-| Recovery | Implemented | Append-only registry and pinned recovery drills on the passive candidate. | Record and challenge failed integration, revocation and confirmed post-merge state. |
-| Canary and autonomous merge | Proposed | No real canary has run. | Complete Stage 2 and all independent Stage 3 demonstrations first. |
+| Protected policy | Implemented | Offline checks bind deployment pins, source inventory, complete history, reserved outcomes and review attachments. Independent deployment remains outstanding. | Verify bootstrap, classify effective behavior and deny uncertain scope. |
+| Evidence and authorization check | Implemented | Offline fixtures test signed role evidence, exact transcript checks, distinct App readers and witnessed replay refusal. No trusted service is installed. | Provision a separate issuer. Test forgery, replay, stale evidence and missing roles. |
+| Recovery | Implemented | Private registry recovery and local verification of witnessed integration journals, retained evidence and interrupted effects. | Record and challenge failed integration, revocation and confirmed post-merge state. |
+| Canary and autonomous merge | Implemented | Synthetic service exercises only. Separate canary reservations survive reenrollment. No real canary or autonomous integration. | Complete Stage 2 and all independent Stage 3 demonstrations first. |
 
 The [integration bootstrap](../docs/INTEGRATION_CONTROLS.md) explains
 credential separation, policy custody and the activation tests. A skipped,

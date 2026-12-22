@@ -65,3 +65,14 @@ from the committed observations but cannot authenticate local evidence.
 A generated view can detect drift and structural inconsistency. Trust still
 requires the protected validation process and independent review. Until that
 environment is activated, stay in Stage 1.
+
+## Reconcile scope before recommending acceptance
+
+Use the [requirements integrity procedure](governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.

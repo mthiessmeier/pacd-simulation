@@ -664,7 +664,98 @@
       "R-MD-079",
       "R-MD-109"
     ],
-    "merge": "ed1bea6aa020d4157c2570e3ab2357b0dd4f3166"
+    "merge": "ed1bea6aa020d4157c2570e3ab2357b0dd4f3166",
+    "verified_scope": [
+      {
+        "id": "R-MD-076",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "48ec7d2a73b032afb2f275835dd989b4c6785c5c2a4c64e9249f074d3fb4dd62",
+        "role": "behavior",
+        "issuer": "Independent behavior review (e054898c)",
+        "issuer_kind": "historical report",
+        "digest": "53687df69f929eb7ec8f21e5f0ac546ff929e4ad55695ae3df6de84ffcec49b2",
+        "source_disposition": "Explicit pass for the reviewed event behavior after a fixture correction.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-076",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "48ec7d2a73b032afb2f275835dd989b4c6785c5c2a4c64e9249f074d3fb4dd62",
+        "role": "compatibility",
+        "issuer": "Independent compatibility review (e054898c)",
+        "issuer_kind": "historical report",
+        "digest": "693640c3ba989d25e0f36ae7116a6621aa345f9b94b2dfaac666ce17c35a5d0c",
+        "source_disposition": "Explicit pass for legacy calls, replay and regeneration.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-076",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "48ec7d2a73b032afb2f275835dd989b4c6785c5c2a4c64e9249f074d3fb4dd62",
+        "role": "validation",
+        "issuer": "Local gate verification (e054898c)",
+        "issuer_kind": "historical gate verifier",
+        "digest": "b59773153525d81ddee9ccd1daeceeabce4b1d278a7c35a77d3311f8b394ecd2",
+        "source_disposition": "All ten local gate commands returned zero. The Windows directory-symlink privilege case was skipped.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-079",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "9b44ef3ce4fd684b7c69ccf710299e55b6ab96fb86a9853825474b979c08f347",
+        "role": "behavior",
+        "issuer": "Independent behavior review (e054898c)",
+        "issuer_kind": "historical report",
+        "digest": "53687df69f929eb7ec8f21e5f0ac546ff929e4ad55695ae3df6de84ffcec49b2",
+        "source_disposition": "Explicit pass for the reviewed event behavior after a fixture correction.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-079",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "9b44ef3ce4fd684b7c69ccf710299e55b6ab96fb86a9853825474b979c08f347",
+        "role": "compatibility",
+        "issuer": "Independent compatibility review (e054898c)",
+        "issuer_kind": "historical report",
+        "digest": "693640c3ba989d25e0f36ae7116a6621aa345f9b94b2dfaac666ce17c35a5d0c",
+        "source_disposition": "Explicit pass for legacy calls, replay and regeneration.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-079",
+        "head": "e054898c35d71099d4cd77b1160b711c12371eaf",
+        "base": "27de5456e15772d705505bee366fcc626ae0d3f5",
+        "tree": "e4b8cc541c0884fe310e7e1eb05af382861a2afb",
+        "criterion_sha256": "9b44ef3ce4fd684b7c69ccf710299e55b6ab96fb86a9853825474b979c08f347",
+        "role": "validation",
+        "issuer": "Local gate verification (e054898c)",
+        "issuer_kind": "historical gate verifier",
+        "digest": "b59773153525d81ddee9ccd1daeceeabce4b1d278a7c35a77d3311f8b394ecd2",
+        "source_disposition": "All ten local gate commands returned zero. The Windows directory-symlink privilege case was skipped.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      }
+    ],
+    "judgments": {
+      "R-MD-076": "91ceb19f5745bb651d87975d76ac1d59ae455f110321589a4cdbef3f7841f2dd",
+      "R-MD-079": "bea7a0b9d7a13774947d66c17b66f2eda38b47fcc7c422ce49f70776aabf6d58"
+    },
+    "assessment_sha256": "a0efdd28a3139ec8bf5ac374d7811196db1574651a686cf03ff164e0953eb5a5"
   },
   {
     "pr": 44,
@@ -798,7 +889,141 @@
       "R-MD-112",
       "R-MD-113"
     ],
-    "merge": "034eec57350616bfe56d68bed89bd64f63c3c363"
+    "merge": "034eec57350616bfe56d68bed89bd64f63c3c363",
+    "verified_scope": [
+      {
+        "id": "R-MD-086",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "7f4fe94ecd067c73df623e369572d3822876aa1932a03712e4a8830f9ccc07ad",
+        "role": "behavior",
+        "issuer": "Independent behavior review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "13f8bd6ba28c0cf5dc3f8b8fd6ec9cba8bd3966460af4cfa699328c907bcbdd5",
+        "source_disposition": "Passed for bounded incremental engineering delivery.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-086",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "7f4fe94ecd067c73df623e369572d3822876aa1932a03712e4a8830f9ccc07ad",
+        "role": "compatibility",
+        "issuer": "Independent compatibility review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "190a5eacef3a948f659ed7dcd11d2ce136186329fd905de697ca2e5f5421202b",
+        "source_disposition": "Supports incremental technical integration within the tested diagnostic scope.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-086",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "7f4fe94ecd067c73df623e369572d3822876aa1932a03712e4a8830f9ccc07ad",
+        "role": "validation",
+        "issuer": "Local gate verification (0f3997c4)",
+        "issuer_kind": "historical gate verifier",
+        "digest": "47faa47283519b8a2a463b655ba4c01932bb93241312db1ab0adc6ccda168e63",
+        "source_disposition": "All ten local gate commands returned zero. The Windows directory-symlink privilege case was skipped.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-093",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "da5d54a558668283dd487f9c68341f402d192c0bb1be24a84f9dcda5894cbe54",
+        "role": "behavior",
+        "issuer": "Independent behavior review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "13f8bd6ba28c0cf5dc3f8b8fd6ec9cba8bd3966460af4cfa699328c907bcbdd5",
+        "source_disposition": "Passed for bounded incremental engineering delivery.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-093",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "da5d54a558668283dd487f9c68341f402d192c0bb1be24a84f9dcda5894cbe54",
+        "role": "compatibility",
+        "issuer": "Independent compatibility review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "190a5eacef3a948f659ed7dcd11d2ce136186329fd905de697ca2e5f5421202b",
+        "source_disposition": "Supports incremental technical integration within the tested diagnostic scope.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-MD-093",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "da5d54a558668283dd487f9c68341f402d192c0bb1be24a84f9dcda5894cbe54",
+        "role": "validation",
+        "issuer": "Local gate verification (0f3997c4)",
+        "issuer_kind": "historical gate verifier",
+        "digest": "47faa47283519b8a2a463b655ba4c01932bb93241312db1ab0adc6ccda168e63",
+        "source_disposition": "All ten local gate commands returned zero. The Windows directory-symlink privilege case was skipped.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-EC-095",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "339171e89c877d9bf6197ff5b6e14f140b3fd1110d8abb04793d2d99a2cb3a0e",
+        "role": "behavior",
+        "issuer": "Independent behavior review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "13f8bd6ba28c0cf5dc3f8b8fd6ec9cba8bd3966460af4cfa699328c907bcbdd5",
+        "source_disposition": "Passed for bounded incremental engineering delivery.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-EC-095",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "339171e89c877d9bf6197ff5b6e14f140b3fd1110d8abb04793d2d99a2cb3a0e",
+        "role": "compatibility",
+        "issuer": "Independent compatibility review (0f3997c4)",
+        "issuer_kind": "historical report",
+        "digest": "190a5eacef3a948f659ed7dcd11d2ce136186329fd905de697ca2e5f5421202b",
+        "source_disposition": "Supports incremental technical integration within the tested diagnostic scope.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      },
+      {
+        "id": "R-EC-095",
+        "head": "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b",
+        "base": "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "tree": "3dea829c8f34f64232dcf767709cb1cf547c4e08",
+        "criterion_sha256": "339171e89c877d9bf6197ff5b6e14f140b3fd1110d8abb04793d2d99a2cb3a0e",
+        "role": "validation",
+        "issuer": "Local gate verification (0f3997c4)",
+        "issuer_kind": "historical gate verifier",
+        "digest": "47faa47283519b8a2a463b655ba4c01932bb93241312db1ab0adc6ccda168e63",
+        "source_disposition": "All ten local gate commands returned zero. The Windows directory-symlink privilege case was skipped.",
+        "disposition": "pass",
+        "mapping": "Retrospective criterion assessment of the historical diagnostic scope."
+      }
+    ],
+    "judgments": {
+      "R-MD-086": "95b3dee36c70b4f76546ef98579b31774f6325d5af6b297e14b5414a5f400f55",
+      "R-MD-093": "532d32c736b43504a9ad2ab8f341641a1f2c63df5d3ed89c4ca7b0ccc06defd5",
+      "R-EC-095": "2d935a8a87775cbccb84b0ba1e10c6f795bb14446b457c3b3a0ab1546ba6d6f2"
+    },
+    "assessment_sha256": "a0efdd28a3139ec8bf5ac374d7811196db1574651a686cf03ff164e0953eb5a5"
   },
   {
     "pr": 46,

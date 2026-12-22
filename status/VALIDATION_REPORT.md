@@ -90,3 +90,11 @@ effectiveness claim.
 - CLI dispatch is covered by retained manual doctor, denial, diagnostic, and verifier invocations;
   rare operating-system I/O failure paths remain partially uncovered.
 - Legal sufficiency of third-party license metadata was not determined.
+
+## December 22 · Passive delay checkpoint
+
+The [handoff](SESSION_HANDOFF.md) and [command log](COMMAND_LOG.md) identify
+the focused checks, adverse results and private evidence. The final regression,
+coverage, audit, rejection, replay and both independent review receipts belong
+to the exact candidate outside Git. Read their dispositions before making any
+claim. Earlier validation below applies only to its recorded revision.

@@ -42,6 +42,16 @@ On November 29, merged main was `9ca4a794fb32479eaa6350f2605c8fac1a534ae9` (PR #
 
 The decision register v1.7, DEC-038 and the DEC-052 accepted v17 print master (DOCX SHA-256 `f9c1210d64bedf9c370cf5aa9340079dfa747ae5f51cdcb5e7aa3d896ff3256e`) preserve the Chapter 4 architecture and Chapter 6 evaluation boundary. Use the [architecture](ARCHITECTURE.md), [original WP00–WP15 criteria](REMAINING_IMPLEMENTATION_PLAN.md) and [row-level ledger](../status/REMAINING_SCOPE_RECONCILIATION.csv). The evaluation harness remains outside the eleven layers. Only simulated state transitions are permitted. Defenders receive observations, the governor decides, the broker enforces and the verifier reconstructs. Preserve unsuccessful attempts, adverse effects, explicit denominators and unknown observations. Keep fixtures, seeds, policies and measurements outside defender control.
 
+## Campaign records
+
+Use [the registry](CAMPAIGN_REGISTRY.md) and [index](CAMPAIGN_INDEX.md) with
+the existing handoff. At startup inspect worktrees, locks and unfinished
+operations, then list, verify and recover the exact head. Recheck source and
+remaining authority. Append at startup, after each commit, on interruption and
+at delivery. Record the original deadline, blockers, evidence and next command.
+Store candidate-specific results and both review receipts outside the commit.
+Neither a restart nor a checkpoint grants new scope or time.
+
 ## Approval and execution
 
 The owner approves a coherent, independently verifiable outcome, its included IDs, dependencies, budget and boundaries. A phase can combine related requirements and implementation instances across the families below. Size the authorized outcome for approximately two to six hours, including review and remediation. Define its normal entry points, contrasting fixtures, positive and rejection oracles, replay/compatibility cases and reserved decisions before changing behavior. Milestones and commits stay small. Apply [AGENTS.md](../AGENTS.md) throughout. Only the [R-MD-109 pilot](work_orders/RUN_LIMITATIONS_PHASE.md) has implementation authority at this transition.
@@ -82,3 +92,25 @@ Route the 119 draft rows by subject within these families. The metric families S
 The repository reconciliation command also checks the routing table against the live outstanding IDs. When a row is formally closed or a new requirement enters scope, update the primary route in the same change. Draft and deferred source rows stay outside this implementation count.
 
 Assign worktrees under the workspace repo directory with separate environments, scratch paths and invocation IDs. C can own environment and lifecycle fixtures while D owns evidence normalization and its tests. P can reconstruct accepted evidence independently in a clean clone. One integrator owns shared configuration registration, CLI wiring, the ledger and the handoff. Serialize edits to those paths and test the combined head. Preserve unrelated worktrees and branches. External actions, destructive changes, unresolved scientific choices and safety-boundary changes require escalation.
+
+## Before each publication and integration review
+
+Use the [requirements integrity procedure](governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.
+
+## Main and branch lifecycle
+
+Follow the [December 22 branch procedure](governance/integration/BRANCHES.md)
+at startup, at each campaign checkpoint and after integration. Keep main
+authoritative. Verify actual ancestry, trees, evidence, worktrees and
+dependencies. Keep the disposition register private. Use the supplemental
+conditional authority for #49 and the routine parts of #51 only when all
+existing requirements pass. Preserve reserved changes for their applicable
+review. Prepare one historical retirement decision. Never infer deletion or
+scientific authority from integration.

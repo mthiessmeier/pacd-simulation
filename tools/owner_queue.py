@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import importlib
 import io
 import json
 import re
@@ -72,17 +73,15 @@ def ordered(items: list[str], name: str) -> set[str]:
     return result
 
 
-def source(raw: bytes) -> dict[str, Row]:
+def source(raw: bytes, *, history: bool = False) -> dict[str, Row]:
     entries = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
     require(len(entries) == 558, "source unit count changed")
     ordered([r["source_unit_id"] for r in entries], "source unit")
+    policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
+    importlib.import_module("integration.criteria").inspect_rows(entries, policy, history=history)
     rows: dict[str, Row] = {}
     for r in entries:
         state = r["requirement_status"]
-        require(
-            r["current_reconciliation_state"] in (state, "RECONCILED"),
-            "contradictory reconciliation states",
-        )
         if r["unit_category"] not in ACTIVE + RESERVED:
             require(state == "context", "unexpected governed category")
             continue
@@ -131,6 +130,12 @@ def evidence_hash(key: str, row: Row) -> str:
         json.dumps(
             [key, row["original_text"], row["acceptance_criteria"]], ensure_ascii=False
         ).encode()
+    )
+
+
+def record_hash(value: object) -> str:
+    return sha(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     )
 
 
@@ -197,20 +202,153 @@ def verify_recommendations(
         require(
             len(signers) == len(roles) and not item["outstanding"], "unresolved or shared review"
         )
+        if "judgments" in campaign:
+            decision = snapshot["assessment"]
+            require(
+                campaign["assessment_sha256"] == record_hash(decision)
+                and campaign["judgments"].get(key) == record_hash(item)
+                and type(item["qualified"]) is bool
+                and item["package"].startswith(
+                    "Qualified · " if item["qualified"] else "Routine · "
+                )
+                and all(
+                    proof["source_disposition"] and proof["mapping"]
+                    for proof in item["proofs"].values()
+                )
+                and item["assessment_sha256"] == decision["retrospective"]["assessment_sha256"]
+                and item["supplemental_assessment_sha256"]
+                == decision["retrospective"]["supplemental_assessment_sha256"],
+                "stale or misclassified historical assessment",
+            )
         result[key] = item
     return result
+
+
+def before_clarification(raw: bytes) -> bytes:
+    """Reconstruct only the documented eight links and one clarification in reverse.
+
+    Both versions bind the full accepted rows. The resulting byte digest must
+    equal the independently observed main ledger, including all other fields.
+    """
+    source(raw)
+    counts = {
+        "R-MD-081": 2,
+        "R-MD-082": 2,
+        "R-MD-088": 1,
+        "R-MD-090": 1,
+        "R-MD-094": 1,
+        "R-MD-096": 1,
+    }
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8")))
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=reader.fieldnames or (), lineterminator="\n")
+    writer.writeheader()
+    canonical = io.StringIO()
+    retained = csv.DictWriter(canonical, fieldnames=reader.fieldnames or (), lineterminator="\n")
+    retained.writeheader()
+    for row in reader:
+        retained.writerow(row)
+        key = row["requirement_id"]
+        if key in counts:
+            row["test_paths"] = row["test_paths"].rsplit(" | ", counts[key])[0]
+        if key == "R-MD-082":
+            row["remaining_behavior"] = (
+                "A different prospectively expected condition cannot obtain "
+                "an eligible measurement."
+            )
+        writer.writerow(row)
+    require(canonical.getvalue().encode() == raw, "noncanonical clarification projection")
+    prior = out.getvalue().encode()
+    source(prior, history=True)
+    return prior
+
+
+def verify_view(snapshot: Context, raw: bytes) -> None:
+    """The historical certificate binds two immutable inputs, never a moving main."""
+    policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
+    cert = snapshot["clarification"]
+    require(
+        record_hash(cert) == policy["clarification_sha256"]
+        and any(v["revision"] == cert["source"] for v in policy["versions"]),
+        "stale clarification evidence",
+    )
+    require(
+        snapshot["version"] == 1
+        and identity(snapshot["main"])
+        and identity(snapshot["ledger_sha256"], 64),
+        "invalid main observation",
+    )
+    current = snapshot["ledger_sha256"]
+    source(raw)
+    if sha(raw) != current:
+        require(sha(before_clarification(raw)) == current, "stale ledger observation")
+        if current == cert["base_ledger_sha256"]:
+            require(sha(raw) == cert["ledger_sha256"], "wrong clarification projection")
+
+
+def _engineering_records(campaigns: dict[str, Context]) -> None:
+    """Follow supersessions without discarding earlier evidence or admitting an old head."""
+    previews: set[str] = set()
+    sources = {f"{PROJECT}/pull/{n}": n for n in (49, 51)}
+    for head, item in campaigns.items():
+        chain = item
+        seen: set[str] = set()
+        while "superseded_by" in chain:
+            successor = chain["superseded_by"]
+            require(
+                chain["pr"] is None
+                and "merge" not in chain
+                and successor in campaigns
+                and successor not in seen,
+                "invalid campaign succession",
+            )
+            seen.add(successor)
+            chain = campaigns[successor]
+        if (
+            "preview" not in item
+            and "evidence_digests" not in item
+            and item["source"] not in sources
+            and item["pr"] not in (49, 51)
+        ):
+            continue
+        number = sources.get(item["source"])
+        require(
+            number is not None
+            and chain["pr"] == number
+            and (not seen or campaigns[item["superseded_by"]]["source"] == item["source"]),
+            "campaign successor does not match its PR",
+        )
+        preview = item.get("preview", {})
+        digests = item.get("evidence_digests", [])
+        require(
+            preview.get("head") == head
+            and all(identity(preview.get(k, "")) for k in ("base", "tree", "commit"))
+            and preview["commit"] not in previews
+            and preview["commit"] not in (preview["base"], head)
+            and (preview["base"] != item["base"] or preview["tree"] == item["tree"])
+            and type(digests) is list
+            and bool(digests)
+            and all(isinstance(d, str) and identity(d, 64) for d in digests)
+            and len(set(digests)) == len(digests)
+            and item["digest"] == record_hash(digests),
+            "stale engineering evidence",
+        )
+        previews.add(preview["commit"])
+        if "review_hashes" in item or "merge" in item:
+            reviews = item.get("review_hashes", {})
+            require(
+                set(reviews) == {"behavior", "compatibility"}
+                and all(d in digests for d in reviews.values())
+                and len(set(reviews.values())) == 2,
+                "unbound engineering review",
+            )
 
 
 def reconcile(
     snapshot: Context, history: list[Context], raw: bytes, schedule: str
 ) -> tuple[list[Row], dict[str, Context]]:
     rows = source(raw)
-    require(
-        snapshot["version"] == 1
-        and identity(snapshot["main"])
-        and sha(raw) == snapshot["ledger_sha256"],
-        "stale ledger observation",
-    )
+    verify_view(snapshot, raw)
     # Authority comes from the dated decision and the integrated ledger, never a campaign count.
     accepted = ordered(snapshot["accepted"], "integrated acceptance")
     require(
@@ -262,7 +400,46 @@ def reconcile(
         )
         if c["pr"] in prs and "merge" not in c:
             require(all(c[k] == prs[c["pr"]][k] for k in ("head", "base")), "stale PR evidence")
+        if c.get("pr") in {49, 51}:
+            preview = c.get("preview", {})
+            integrated = "merge" in c
+            target = snapshot["main"]
+            if c["pr"] == 51 and 49 in prs:
+                target = prs[49]["head"]
+            require(
+                c["head"] == preview.get("head")
+                and identity(preview.get("base", ""))
+                and (
+                    (
+                        integrated
+                        and c["pr"] not in prs
+                        and identity(c["merge"])
+                        and preview["base"] == c["base"]
+                    )
+                    or (not integrated and c["pr"] in prs and preview["base"] == target)
+                )
+                and all(identity(preview.get(key, "")) for key in ("commit", "tree")),
+                "missing or stale preview",
+            )
+            if c["pr"] == 51 or integrated or preview["base"] == c["base"]:
+                require(
+                    c["base"] == preview["base"] and preview["tree"] == c["tree"],
+                    "wrong stack base or preview",
+                )
         campaigns[head] = c
+    for number in (49, 51):
+        require(
+            sum(c["pr"] == number for c in campaigns.values()) == 1,
+            "missing or duplicate engineering record",
+        )
+    if 49 in prs:
+        require(51 in prs, "integration order mismatch")
+    for number in {49, 51} & prs.keys():
+        require(
+            campaigns.get(prs[number]["head"], {}).get("pr") == number,
+            "missing engineering revision",
+        )
+    _engineering_records(campaigns)
     if pending:
         require(
             follow["head"] == prs[48]["head"]
@@ -296,14 +473,31 @@ def reconcile(
         "unknown or disposed work",
     )
     require(
-        {"R-MD-084", "R-MD-109"} <= set(owner)
+        "R-MD-084" not in owner
+        and "R-MD-109" in owner
+        and snapshot.get("interpretations", {}).get("R-MD-084")
+        == dict(
+            date="2026-12-22",
+            owner_approved=True,
+            authority="independently_verified_attempt",
+            raw="observed_event_chain",
+            reconstruction="R-MD-097",
+            criterion="pending",
+            decision_sha256=snapshot.get("interpretations", {})
+            .get("R-MD-084", {})
+            .get("decision_sha256"),
+        )
+        and identity(snapshot["interpretations"]["R-MD-084"].get("decision_sha256", ""), 64)
+        and rows["R-MD-084"]["requirement_status"] == "partial"
         and rows["R-MD-109"]["requirement_status"] == "partial"
         and rows["R-EC-061"]["requirement_status"] == "draft methodology",
         "reserved decision drift",
     )
     for key, head in done.items():
         require(
-            head in campaigns and key in (campaigns[head]["advanced"] or []),
+            head in campaigns
+            and "superseded_by" not in campaigns[head]
+            and key in (campaigns[head]["advanced"] or []),
             "unsubstantiated implementation",
         )
     blocked = accepted | pending | set(owner) | set(tech) | standing | reserved
@@ -391,7 +585,13 @@ def packages(ready: dict[str, Context], rows: dict[str, Row]) -> str:
         )
     lines = []
     for name in sorted({r["package"] for r in ready.values()}):
-        lines.append(f"### {name}\n\nOne proposed owner decision for the following criteria.")
+        qualified = any(r.get("qualified", False) for r in ready.values() if r["package"] == name)
+        terms = (
+            "Decide each qualified criterion separately. Preserve its stated limits."
+            if qualified
+            else "One proposed owner decision covers the following criteria."
+        )
+        lines.append(f"### {name}\n\n{terms}")
         for key, r in ready.items():
             if r["package"] != name:
                 continue
@@ -413,7 +613,11 @@ def packages(ready: dict[str, Context], rows: dict[str, Row]) -> str:
                 )
             )
             fields.extend(
-                [role.title(), f"{proof['disposition']} · {proof['issuer']} · {proof['digest']}"]
+                [
+                    role.title(),
+                    f"{proof['disposition']} · {proof['issuer']} · {proof['digest']} "
+                    + proof.get("source_disposition", ""),
+                ]
                 for role, proof in r["proofs"].items()
             )
             fields.extend(
@@ -434,8 +638,12 @@ def history_view(items: list[Context]) -> str:
     out = []
     for c in items:
         src = c["source"]
-        if src.startswith(PROJECT + "/pull/"):
-            src = link(c["pr"])
+        if src.startswith(PROJECT + "/pull/") and (c["pr"] is not None or "preview" in c):
+            src = link(c["pr"] or int(src.split("/")[-1]))
+        if "superseded_by" in c:
+            src += " · superseded by " + rev(c["superseded_by"])
+        if "merge" in c and c.get("pr") in {48, 49, 51}:
+            src += " · integrated at " + rev(c["merge"])
         advanced = c["advanced"]
         n = "Unknown" if advanced is None else str(len(advanced))
         ids = ", ".join(advanced or [])
@@ -544,28 +752,57 @@ def dashboard(s: Context, h: list[Context], raw: bytes, schedule: str) -> dict[s
         f"**{p}** are recommended for a new owner decision."
     )
     next_items = packages(ready, rows)
+    if any("assessment_sha256" in item for item in ready.values()):
+        assessment = s["assessment"]
+        limits = assessment["retrospective"]["limits"]
+        next_items = (
+            f"{assessment['basis']}\n\n{assessment['source_limit']} {limits}\n\n"
+            "See [bindings](owner_status.json) and [reports](owner_history.json).\n\n" + next_items
+        )
+
+    def engineering(number: int) -> str:
+        current = next(c for c in s["campaigns"] if c.get("pr") == number)
+        name = f"{link(number)} at {rev(current['head'])}"
+        if "merge" in current:
+            return (
+                f"{name} integrated at {rev(current['merge'])}. "
+                "Preserve the review and post-merge records."
+            )
+        base = current["preview"]["base"]
+        target = "main" if base == main else "its predecessor"
+        return (
+            f"{name} has a preview on {target} {rev(base)}. "
+            "Repeat validation and both reviews on any changed candidate or base."
+        )
+
+    active_prs = {p["number"] for p in s["open_prs"]}
+    dependency = (
+        f"{link(51)} depends on {link(49)}."
+        if 49 in active_prs
+        else f"{link(51)} targets integrated main {rev(main)} after {link(49)}."
+        if 51 in active_prs
+        else f"The {link(49)} and {link(51)} engineering sequence is integrated."
+    )
+    state48 = (
+        "The PR endpoint still showed open at this observation."
+        if any(p["number"] == 48 for p in s["open_prs"])
+        else "The redundant PR was closed after verifying both parents and the integrated tree."
+    )
     action = f"""# Owner decisions
 
 {summary}
 
 {pending}
 
-## R-MD-084 · How should completion be recorded?
+## R-MD-084 · Interpretation approved
 
-**Recommendation** — Keep separate fields for the raw event chain and the
-verified attempt. A final raw marker means event recording reached its end.
-Only a valid receipt after independent verification may release completed
-measurements. This preserves late failures even when the raw chain looks complete.
-
-| Option | Consequence |
-| --- | --- |
-| Keep two fields | Readers can distinguish late failures. The verified outcome governs. |
-| Use only verified status | One public field is simpler. Raw progress is harder to compare. |
-| Defer | Keep the safeguards and withhold acceptance until the interpretation is settled. |
-
-This is a decision on interpretation. The [ledger](REMAINING_SCOPE_RECONCILIATION.csv)
-still records partial implementation. None of the options converts a failed run
-into a completion.
+The owner [approved the split](DECISIONS.md#december-22-2026--owner-interpretation-of-r-md-084)
+on December 22. Raw progress ends at the observed event marker. Only an
+independently verified attempt with a valid receipt and all applicable
+evidence may supply completed measurements. A late failure stays visible.
+R-MD-097 reconstruction uses raw events alone. This decision supersedes
+the earlier pending-decision note in the main ledger. Demonstration of the
+full criterion and formal acceptance remain separate.
 
 ## Qualified history
 
@@ -605,6 +842,14 @@ dispositions. No automatic integration is enabled.
 
 {next_items}
 
+### Documentation clarification
+
+The [fourteen-decision audit](../docs/work_orders/ACCEPTANCE_INTEGRITY.md)
+confirmed the original R-FM-023 criterion and the two separate disposition and
+criterion fields. The R-MD-082 clarification preserves scenario and condition.
+The integrated roster stays unchanged. This checkout includes the separate
+clarification at {rev(s["clarification"]["source"])} and eight direct test references.
+
 ## Engineering follow-up
 
 **Technically implemented, awaiting verification** · {ids(WAIT)}
@@ -636,6 +881,12 @@ under open. The [CSV](ACCEPTANCE_QUEUE.csv) retains each source status.
 The 558 original units include 339 governed requirements, 119 draft definitions,
 three deferred items and 97 contextual units including 23 cross-references.
 
+An [integrity audit](../docs/work_orders/ACCEPTANCE_INTEGRITY.md) found no
+loss of criterion text. The R-MD-082 clarification covers both enrolled
+identities. All {s["clarification"]["focused"]} focused checks passed at the
+original main {rev(s["clarification"]["main"])} and on the clarification
+branch. No new acceptance followed.
+
 ## Capabilities and validation
 
 {history_view(s["campaigns"])}
@@ -644,7 +895,8 @@ Count evidence updates within a revision range once per ID. A projection,
 another campaign or an administrative decision can touch the same ID again.
 Do not sum those columns as new requirements or acceptances. Full-suite growth
 from the mission candidate to the local passive delivery was 1,260 to 1,286
-passes, with one Windows privilege skip in each. Focused suites overlap.
+passes, with one Windows privilege skip in each. The reviewed passive
+projection reached 1,297 passes with the same exception. Focused suites overlap.
 
 ## Remaining work
 
@@ -701,18 +953,16 @@ merge authority. Published candidate checks are separate from approvals.
 
 ## Integration order and overlaps
 
-1. Main {rev(main)} contains the exact reviewed {link(48)} tree.
-   Both parents and the tree were checked. The PR endpoint still reported
-   open and no hosted results were returned on the integrated revision.
-   Preserve the discrepancy. Do not remerge or request the same decisions.
-   Earlier review blocks belong to {rev("94e42a536ab4b27669e6a3ae24a580227849ea32")}.
-2. Review {link(49)} against its current base. The local passive implementation
-   was projected without private packet locations. Its README overlaps the
-   earlier status correction. Reconcile it explicitly and retest any new
-   candidate or base. The original local candidate remains preserved.
-3. Observation quality and guarded recovery depend on the passive changes.
-   Publish only the incremental work. A stack targeting a development branch
-   needs fresh main-targeted validation before integration.
+1. Main {rev(main)} includes the {link(48)} integration at {rev(s["clarification"]["main"])}.
+   {state48} No post-merge hosted results were available for that integration.
+   Keep all fourteen decisions once.
+   Earlier blocks belong to {rev("94e42a536ab4b27669e6a3ae24a580227849ea32")}.
+2. {engineering(49)}
+3. {engineering(51)}
+   {dependency} Require both hosted jobs on the current
+   target and verify the preview parents and tree. Keep the proposed change
+   to workflow scope in {link(50)}, the dedicated bootstrap.
+   Its table entry describes the prior observed revision of this reporting PR.
 4. Keep {link(43)} separate. Reconcile six conflict regions across CLI,
    coordination, registered metrics and handoff. Retain v2-only enrollment,
    parent and digest binding, retry and mixed-definition withholding. Recheck
@@ -755,11 +1005,18 @@ test is separate evidence. No live canary or autonomous merge has occurred.
     return views
 
 
+def verify_main_roster(snapshot: Context, rows: dict[str, Row]) -> None:
+    observed = {k for k, r in rows.items() if r["requirement_status"] == "accepted complete"}
+    require(observed == set(snapshot["accepted"]), "integrated roster differs from main")
+
+
 def verify_history(root: Path, snapshot: Context, history: list[Context]) -> None:
     """Additional local check with history present. No implicit fetch or branch update."""
 
     def git(*args: str) -> bytes:
-        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=root)
+        return subprocess.check_output(
+            ["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=root
+        )
 
     def resolve(ref: str) -> str:
         require(identity(ref), "invalid revision")
@@ -773,6 +1030,42 @@ def verify_history(root: Path, snapshot: Context, history: list[Context]) -> Non
         if "merge" in c:
             require(identity(c["merge"]), "invalid integration")
             git("merge-base", "--is-ancestor", c["head"], c["merge"])
+            if c["pr"] in {48, 49, 51}:
+                git("merge-base", "--is-ancestor", c["merge"], snapshot["main"])
+                require(
+                    resolve(c["merge"]) == c["tree"]
+                    and git("show", "-s", "--format=%P", c["merge"]).decode().split()
+                    == [c["base"], c["head"]],
+                    "integration parents or tree changed",
+                )
+        if "preview" in c:
+            preview = c["preview"]
+            require(
+                resolve(preview["commit"]) == preview["tree"]
+                and git("show", "-s", "--format=%P", preview["commit"]).decode().split()
+                == [preview["base"], c["head"]],
+                "wrong preview parents or tree",
+            )
+        if "superseded_by" in c:
+            git("merge-base", "--is-ancestor", c["head"], c["superseded_by"])
+    certificate = snapshot["clarification"]
+    require(
+        sha(git("show", certificate["source"] + ":" + LEDGER)) == certificate["ledger_sha256"]
+        and sha(git("show", certificate["main"] + ":" + LEDGER))
+        == certificate["base_ledger_sha256"],
+        "wrong clarification",
+    )
+    git("merge-base", "--is-ancestor", certificate["main"], certificate["source"])
+    git("merge-base", "--is-ancestor", certificate["main"], snapshot["main"])
+    rows = source(git("show", snapshot["main"] + ":" + LEDGER), history=True)
+    verify_main_roster(snapshot, rows)
+    require(
+        any(
+            c.get("pr") == 48 and c.get("merge") == certificate["main"]
+            for c in snapshot["campaigns"]
+        ),
+        "wrong original integration",
+    )
     for c in [snapshot, snapshot["pending"]]:
         ref = c.get("head", c["main"])
         require(
@@ -781,7 +1074,7 @@ def verify_history(root: Path, snapshot: Context, history: list[Context]) -> Non
         )
     if snapshot["pending"]["ids"]:
         overlay = source(git("show", snapshot["pending"]["head"] + ":" + LEDGER))
-        main = source(git("show", snapshot["main"] + ":" + LEDGER))
+        main = rows
         require(
             main.keys() == overlay.keys()
             and all(evidence_hash(k, main[k]) == evidence_hash(k, overlay[k]) for k in main),
@@ -797,10 +1090,25 @@ def verify_history(root: Path, snapshot: Context, history: list[Context]) -> Non
 def generate(root: Path, *, write: bool = False, check_history: bool = False) -> None:
     folder = root / "status"
     s = load_data((folder / SNAP).read_bytes())
+    decisions = (folder / "DECISIONS.md").read_text(encoding="utf-8").split("\n## ")
+    matches = [
+        "## " + x.strip()
+        for x in decisions
+        if x.startswith("December 22, 2026 · Owner interpretation of R-MD-084\n")
+    ]
+    require(
+        len(matches) == 1
+        and sha(matches[0].encode()) == s["interpretations"]["R-MD-084"]["decision_sha256"],
+        "missing owner interpretation",
+    )
     raw_history = (folder / HISTORY).read_bytes()
     require(sha(raw_history) == s["history_sha256"], "historical evidence drift")
     h = load_data(raw_history)
     raw = (root / LEDGER).read_bytes()
+    policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
+    importlib.import_module("integration.criteria").observe(
+        raw, (folder / "DECISIONS.md").read_bytes(), policy
+    )
     schedule = (root / "docs/AUTONOMOUS_PHASES.md").read_text(encoding="utf-8")
     views = dashboard(s, h, raw, schedule)
     if check_history:

@@ -2,7 +2,7 @@
 
 [Owner](OWNER_ACTIONS.md) · [Queue](ACCEPTANCE_QUEUE.md) · [Progress](REQUIREMENTS_PROGRESS.md) · [Campaigns](CAMPAIGN_INDEX.md) · [PRs](INTEGRATION_STATUS.md) · [Controls](CONTROL_ASSURANCE.md)
 
-Observed 2026-12-22 · main `0364cb5a7159` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
+Observed 2026-12-22 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
 
 **Stage 1 · continuous delivery only.** The list reflects a dated readback.
 Recheck all live refs before acting. No historical PR receives automatic
@@ -10,29 +10,27 @@ merge authority. Published candidate checks are separate from approvals.
 
 | PR | Scope | Head | Recorded base | Status |
 | --- | --- | --- | --- | --- |
-| [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49) | Matched passive delay and campaign recovery | `5aa2889b4905` | `b409c1d94167` | Draft. Hosted jobs passed on the prior base. README and decision log need reconciliation against current main. |
-| [#48](https://github.com/mthiessmeier/pacd-simulation/pull/48) | Record owner acceptance of 14 PACD requirements | `548f7b52cb10` | `b409c1d94167` | Tree integrated. API still reports open. Do not duplicate or merge again. Hosted checks passed on the PR only. |
-| [#43](https://github.com/mthiessmeier/pacd-simulation/pull/43) | Measure development-seed sensitivity for paired coordination outcomes | `41b9fffb96bf` | `9ca4a794fb32` | Hold separately. Six conflict regions in four files. Preserve v2 scope and withhold incompatible configurations. |
-| [#24](https://github.com/mthiessmeier/pacd-simulation/pull/24) | Refresh public demonstration and progress through merged PR #22 | `821103eacb57` | `31c1645ee28a` | Historical draft. Reconcile with current scope before any integration. |
-| [#11](https://github.com/mthiessmeier/pacd-simulation/pull/11) | docs: preserve original scope and add Codex continuation package | `2191b41304aa` | `df3329546909` | Historical draft. Reconcile with current scope before any integration. |
-| [#9](https://github.com/mthiessmeier/pacd-simulation/pull/9) | docs: add persistent Codex session handoff policy to AGENTS.md | `148b2cdb92a2` | `9c9dfcec6598` | Historical draft. Reconcile with current scope before any integration. |
+| [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) | Observation quality and guarded recovery on #49 | `f8d6845796f5` | `9a67f63373a7` | Both hosted jobs passed in 51010489283. Local full suite 1,771 passed, one documented symlink privilege skip. Independent behavior review blocked twelve retry-parent cases. A replacement candidate requires fresh gates and reviews. |
+| [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50) | Dedicated owner queue and integration bootstrap | `f2eb8accdeae` | `0364cb5a7159` | Prior observed draft. Hosted run 50975379960 applies to its earlier preview only. This reporting revision requires a fresh check. |
+| [#43](https://github.com/mthiessmeier/pacd-simulation/pull/43) | Measure development-seed sensitivity for paired coordination outcomes | `41b9fffb96bf` | `9ca4a794fb32` | Hold separately. Preserve v2 enrollment, mixed-definition withholding, retries and failure provenance. Revalidate any port on current main. |
+| [#24](https://github.com/mthiessmeier/pacd-simulation/pull/24) | Refresh public demonstration and progress through merged PR #22 | `821103eacb57` | `31c1645ee28a` | Check the replacement diagnostic walkthrough and historical evidence before closure. |
+| [#11](https://github.com/mthiessmeier/pacd-simulation/pull/11) | docs: preserve original scope and add Codex continuation package | `2191b41304aa` | `df3329546909` | Preserve original handoff and source material for offline recovery. Verify custody before retirement. |
+| [#9](https://github.com/mthiessmeier/pacd-simulation/pull/9) | docs: add persistent Codex session handoff policy to AGENTS.md | `148b2cdb92a2` | `9c9dfcec6598` | Historical checklist assessed. Recommend closure after preserving its archival copy. |
 
 No prior acceptance remains pending integration.
 
 ## Integration order and overlaps
 
-1. Main `0364cb5a7159` contains the exact reviewed [#48](https://github.com/mthiessmeier/pacd-simulation/pull/48) tree.
-   Both parents and the tree were checked. The PR endpoint still reported
-   open and no hosted results were returned on the integrated revision.
-   Preserve the discrepancy. Do not remerge or request the same decisions.
-   Earlier review blocks belong to `94e42a536ab4`.
-2. Review [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49) against its current base. The local passive implementation
-   was projected without private packet locations. Its README overlaps the
-   earlier status correction. Reconcile it explicitly and retest any new
-   candidate or base. The original local candidate remains preserved.
-3. Observation quality and guarded recovery depend on the passive changes.
-   Publish only the incremental work. A stack targeting a development branch
-   needs fresh main-targeted validation before integration.
+1. Main `9a67f63373a7` includes the [#48](https://github.com/mthiessmeier/pacd-simulation/pull/48) integration at `0364cb5a7159`.
+   The redundant PR was closed after verifying both parents and the integrated tree. No post-merge hosted results were available for that integration.
+   Keep all fourteen decisions once.
+   Earlier blocks belong to `94e42a536ab4`.
+2. [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49) at `762b374ef04c` integrated at `9a67f63373a7`. Preserve the review and post-merge records.
+3. [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) at `f8d6845796f5` has a preview on main `9a67f63373a7`. Repeat validation and both reviews on any changed candidate or base.
+   [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) targets integrated main `9a67f63373a7` after [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49). Require both hosted jobs on the current
+   target and verify the preview parents and tree. Keep the proposed change
+   to workflow scope in [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50), the dedicated bootstrap.
+   Its table entry describes the prior observed revision of this reporting PR.
 4. Keep [#43](https://github.com/mthiessmeier/pacd-simulation/pull/43) separate. Reconcile six conflict regions across CLI,
    coordination, registered metrics and handoff. Retain v2-only enrollment,
    parent and digest binding, retry and mixed-definition withholding. Recheck

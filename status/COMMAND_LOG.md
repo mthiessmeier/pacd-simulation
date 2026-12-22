@@ -1,5 +1,24 @@
 # PACD Environment Bootstrap — Command Log
 
+## December 22 · Passive telemetry development and recovery
+
+The [work order](../docs/work_orders/PASSIVE_DELAY.md) gives the comparison
+commands. The [registry guide](../docs/CAMPAIGN_REGISTRY.md) covers recovery.
+The local development history retains the individual invocation outcomes.
+Initial recovery, inventory, type, format and test-oracle failures were
+recorded before remediation. Access denials on historical evidence remain.
+An earlier candidate failed its dependency audit and independent review of
+fractional UTC ordering. The subsequent project lock changes only filelock
+to 4.7.0. Registry ordering preserves all seven supported fractional digits.
+
+The reviewed local candidate completed its synthetic two-seed timing and
+loss checks, refusal cases, byte replay, regression, advisory check and
+independent reviews with the limitations in [the handoff](SESSION_HANDOFF.md).
+Use the full `--telemetry-degradation` option for the legacy loss report.
+The formerly unambiguous shorthand `--telemetry-de` is now ambiguous.
+Every result applies to its tested revision only. Recheck all gates on
+the public candidate before proposing integration.
+
 Commands are recorded without credentials or unrelated environment data. State-changing commands are logged before their consequential sub-action when practicable.
 
 | Timestamp | Working directory | Command or browser action | State-changing? | Result | Notes |

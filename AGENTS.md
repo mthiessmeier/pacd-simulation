@@ -294,6 +294,25 @@ Sanitize hostnames, usernames, tokens, serial numbers, and unrelated software de
 
 The bootstrap delivery rule requires a reviewed pull request. For phase-authorized work the local delivery boundary is a clean reviewable branch with applicable gates, retained hashes and logs, traceability, and explicit remaining issues. Label every unexecuted check. Independent exact-head review and the staged controls govern integration. The owner retains acceptance. Use §6 for standing publication authority.
 
+## Campaign continuity
+
+At startup, after every commit, on interruption and at delivery follow
+[the private registry procedure](docs/CAMPAIGN_REGISTRY.md). Read Git state
+and the [sanitized index](docs/CAMPAIGN_INDEX.md) first. Verify the current
+chain and evidence against any independently retained tip. Recover the live
+head and next command with read-only `resume`. Reconcile a stale, interrupted
+or dirty state before continuing. A checkpoint never grants authority or
+resets the budget. Follow the current owner instruction and reserved decisions.
+
+Use a stable campaign ID and searchable name. Append immutable records under
+`review/campaigns/` at the dedicated workspace root, outside every worktree.
+Keep paths, machine details and any supported nonsecret PACD thread identifier
+private. Never store transcripts or credentials. Record missing evidence and
+adverse outcomes separately from retries. Bind final gates and both independent
+reviews to the delivered commit outside Git. The handoff identifies the
+campaign, implementation and open decisions. The private record supplies the
+exact current SHA without a self-referential commit.
+
 ## 15. Phase-level engineering
 
 Use the [phase schedule](docs/AUTONOMOUS_PHASES.md), the [first work order](docs/work_orders/RUN_LIMITATIONS_PHASE.md) and the [current handoff](status/SESSION_HANDOFF.md). A phase is a bounded group of independently verifiable local commits. The ledger's original text, acceptance criteria, dependencies and reserved decisions still control requirement closure. Use one phase branch, with its own worktree under the workspace. Keep separate phase histories reviewable.
@@ -305,3 +324,25 @@ Use the [phase schedule](docs/AUTONOMOUS_PHASES.md), the [first work order](docs
 5. Stop at phase delivery, withdrawal of authority or a real boundary in §12. Escalate unresolved architectural conflicts, scientific assumptions, safety changes, destructive operations, unauthorized external actions and failures beyond the phase. Park a blocked milestone and pursue independent authorized work when the boundary permits. Never relax a test, denominator, scientific criterion, isolation check or gate to obtain a pass. A resource interruption requires a resumable checkpoint.
 
 Local milestone review is the builder's responsibility. Phase approval includes separate fresh-context behavior and compatibility reviews of the aggregate candidate, concurrent when practical, plus in-scope remediation. Both conclusions must apply to the delivered commit. Preserve any stronger independent-reproduction or review requirement in a specific criterion. A later phase, public transfer, repository administration outside the authorized bootstrap, merge outside the staged process, reportability, freeze, human study and scope disposition each require their own applicable authority.
+
+## Requirements integrity for every PR
+
+Use the [requirements integrity procedure](docs/governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.
+
+## Main and branch lifecycle
+
+Follow the [December 22 branch procedure](docs/governance/integration/BRANCHES.md)
+at startup, at each campaign checkpoint and after integration. Keep main
+authoritative. Verify actual ancestry, trees, evidence, worktrees and
+dependencies. Keep the disposition register private. Use the supplemental
+conditional authority for #49 and the routine parts of #51 only when all
+existing requirements pass. Preserve reserved changes for their applicable
+review. Prepare one historical retirement decision. Never infer deletion or
+scientific authority from integration.

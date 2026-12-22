@@ -12,7 +12,6 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LICENSING.md"]
 authors = [{ name = "Michael Thiessmeier" }]
 dependencies = [
-  "matplotlib>=3.10",
   "networkx>=3.4",
   "numpy>=2.2",
   "pandas>=2.2",
@@ -64,7 +63,7 @@ pretty = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["matplotlib.*", "networkx.*", "pandas.*", "pyarrow.*", "scipy.*", "simpy.*", "yaml.*"]
+module = ["networkx.*", "pandas.*", "pyarrow.*", "scipy.*", "simpy.*", "yaml.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

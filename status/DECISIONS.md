@@ -1,5 +1,83 @@
 # PACD Environment Bootstrap — Decision Log
 
+## December 22, 2026 · Owner instruction on consolidation
+
+Keep main authoritative. Reconcile actual ancestry, content, PRs and
+private recovery records under the [branch lifecycle](../docs/governance/integration/BRANCHES.md).
+Preserve the running campaign and all previous limits. The owner conditionally
+authorizes #49 and routine engineering from #51 after every applicable gate,
+independent review, current-base check and evidence requirement. Keep reserved
+governance and workflow changes separate. Retarget #51 only after #49
+integrates. Reconcile #43 separately and assess historical material before
+retirement. Submit one consolidated cleanup decision. No branch deletion,
+formal acceptance or automatic integration follows from this instruction.
+
+## December 22, 2026 · Owner interpretation of R-MD-084
+
+Keep event generation and attempt verification separate. A terminal raw marker
+records the end of event generation. It cannot establish successful completion
+of the attempt. Completed-only measurements require independent verification of
+the attempt, the valid parent receipt and all applicable evidence. Retain late
+failures and refusals even when a raw chain ends normally. Missing and invalid
+receipts and failed verification withhold these measurements.
+
+R-MD-097 continues to require reconstruction of the derivative summaries solely
+from raw events. Receipt and attempt information belongs in the verification
+report. This architectural decision leaves formal acceptance open pending
+demonstration against the full original criterion. The owner deferred R-MD-109
+pending explicit disposition of the original failed invocation. Keep the
+receiptless failure and its 91/92 cohort separate from later successful runs.
+
+## December 21 · Local passive timing
+
+The owner resumed one bounded local campaign. Use the original startup deadline, preserve the interrupted setup checkouts and use a fresh branch. At the start of that campaign, #48 was separate from the b409c1d9 ledger. The corrected decisions are now in the 0364cb5a main tree. Compare two extra transit ticks at fixed source-specific probabilities, with the existing CAL-005 low-signal boundary and three-tick evidence window. Only the retrospective evaluator receives the source census. Do not infer a negative observation from silence, a loss after the horizon, or any new decision authority.
+
+## December 22 · Passive delay checkpoint
+
+The local branch retains fixed scenario clocks at zero and two extra ticks
+within each loss setting. A missing partner withholds the contrast. Source
+ages follow the initiating acquisition through actual review and execution.
+The end-of-window census is evaluator-only. The opposite-response control
+is separate from both denial cohorts. These decisions leave GEN-003,
+CAL-006 and R-EC-061 in draft.
+
+The [campaign registry](../docs/CAMPAIGN_REGISTRY.md) is append-only.
+An independently saved digest anchors recovery. A pending write supplies
+no evidence of completion. Preserve historical records and withhold claims
+that depend on inaccessible bytes. Only the external packet can bind the
+actual delivered revision and independent review receipts.
+
+### Local dependency remediation
+
+Use [filelock 4.7.0](https://pypi.org/project/filelock/4.7.0/) from PyPI in
+the project lock to resolve the advisory gate. Keep the earlier package
+inventory and audit as dated historical records. Retain the earlier failed
+result and the exact replacement lock digest with the private gate evidence.
+Install only in campaign-created virtual environments.
+
+## December 22 · Unused plotting dependencies
+
+A fresh dependency audit of the public passive timing projection found
+[CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)
+in Pillow 13.0.0. The [PyPI index](https://pypi.org/project/pillow/) did
+not yet list the fixed 13.1.0 release. Earlier successful scans describe
+their own observation times.
+
+The [bootstrap work order](../docs/governance/PACD_Codex_Bootstrap_Work_Order_v1.0.md)
+suggested Matplotlib for future analysis. No tracked Python code imports it
+or its removed dependencies. Remove that unused runtime dependency and its
+exclusive transitive packages from new simulator installations. This removes
+Matplotlib, Pillow, contourpy, cycler, fonttools and kiwisolver. All other
+distribution entries remain identical to the reviewed passive lock.
+
+Existing environments are unchanged. A downstream script relying on the
+implicit plotting installation would need a separately evaluated environment.
+Retain the original inventory as history. A future plotting requirement needs
+a safe distribution and fresh compatibility checks. Audit all 66 remaining
+third-party distributions. No advisory is ignored.
+
+## Earlier decisions
+
 November 30 native evidence and terminal authority. A native benign status refers to an ordinal in the terminal source declaration and to the condition decision that submitted the recorded action. Raw-only regeneration checks the input occurrence, source identifiers, observed transition and mission counts. The parent verifies controlled inputs before issuing a receipt. Simulated burden uses observed candidates and the governed queue clock. The separate measured process window includes summary generation and cannot be inserted retrospectively into the source for that same summary. Historical early failure files that identify only a seed supply a path-local disposition. An independently bound failure prefix, failed manifest or completion receipt provides stronger occurrence evidence. See the two work orders and the private cumulative packet for original and corrected failures.
 
 November 30 execution evidence. A retained terminal worker exception can identify the originating recovery call after every preceding row has been independently replayed. It cannot establish the resulting state or an episode total. The parent keeps the failed attempt. Native outcome rows require an actual dispatch, concrete approval, attributable verification and typed stage records. Simulated request ticks, process nanoseconds and bytes have separate sources. A benign event's classification and its observed downstream mission interruption are recorded independently.
@@ -122,3 +200,19 @@ methodology, empirical effectiveness, general operational safety and authority
 for reportable execution remain outside these approvals. R-MD-084, PR #43, main
 protection activation and credential separation retain their separate dispositions.
 Development remains paused.
+
+## December 22, 2026 · Clarification of the R-MD-082 limitation
+
+The December 1 acceptance and its original criterion stand. The limitation
+for R-MD-082 in that decision named only condition. Read it in full as follows.
+
+A valid run belonging to a different prospectively specified scenario or condition cannot release an eligible measurement for the planned cell.
+
+The [provenance cases](../tests/scenario/test_episode_provenance.py) exercise
+valid alternatives and correct enrollment. The [event tests](../tests/scenario/test_definition_events.py)
+challenge rehashed scenario and condition identifiers. The
+[summary tests](../tests/scenario/test_identified_summary.py) check the native
+positive case and substituted rows. The [audit](../docs/work_orders/ACCEPTANCE_INTEGRITY.md)
+distinguishes the two CSV fields for R-FM-023 and lists the additional evidence
+references. This clarification leaves the historical record, acceptance roster,
+scope, scientific decisions and integration authority unchanged.
