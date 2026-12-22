@@ -232,7 +232,7 @@ def _parser() -> argparse.ArgumentParser:
     metrics.add_argument(
         "--hard-failures",
         action="store_true",
-        help="show safety event counts, rates and tails for a pinned comparison plan",
+        help="show safety event counts, lower bounds and tails for a pinned comparison plan",
     )
     metrics.add_argument(
         "--attempt-safety",

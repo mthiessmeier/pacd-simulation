@@ -243,7 +243,10 @@ def _check_retry_capture(
     """Authenticate captured records without inferring any failed-run outcome from them."""
     capture = failure.raw_prefix
     if not isinstance(capture, CapturedPrefix):
-        # A declaration that no pair was captured makes no claim about retained raw bytes.
+        # A declared unavailable prefix cannot attest to a finalized manifest.
+        # Preserve genuine pre-raw interruptions and non-prefix plans.
+        if capture is not None and failure.manifest_sha256 is not None:
+            raise RetryParentBindingMismatch("Retry parent lacks the declared manifest capture")
         return
     hashes = {
         "raw/events.jsonl": capture.jsonl_sha256,

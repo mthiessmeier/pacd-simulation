@@ -2,7 +2,9 @@
 
 ## December 22 · Unresolved boundaries
 
-R-TM-039 lacks a verified six-tier transition contract. Do not invent one.
+R-TM-039 requires evidence levels 0–5 independent of confidence.
+R-TM-040 requires autonomy tier selection and transitions. A verified
+six-tier transition contract remains outstanding. Preserve hard prohibitions.
 Keep scientific definitions in draft, R-MD-084 separate and R-MD-109
 partial. Preserve inaccessible historical evidence, adverse observations
 and the Windows privilege skip. No privilege change is requested.

@@ -43,6 +43,7 @@ from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
     RetryParentBindingMismatch,
+    TerminalEvidence,
     direct_stat,
     directory_present,
     owned_run,
@@ -105,6 +106,8 @@ class Outcome:
     quality_input: QualityInput | None = field(default=None, kw_only=True)
     resource_observation: dict[str, object] | None = field(default=None, kw_only=True)
     deliveries: Deliveries | None = field(default=None, kw_only=True)
+    failure_terminal: TerminalEvidence | None = field(default=None, kw_only=True, repr=False)
+    failure_owner: str | None = field(default=None, kw_only=True, repr=False)
     completion: CompletionSnapshot | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -295,6 +298,7 @@ def _final_outcome(
         failure.reason,
         run.run_id,
         attempt_safety=safety,
+        failure_terminal=failure,
         terminal_source=terminal_source,
     )
 
@@ -422,6 +426,8 @@ def _observe(
             or directory_present(run.staging, run.identity) != staging
         ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
+        if outcome.status in {"FAILED", "TIMED_OUT"}:
+            outcome = replace(outcome, failure_owner=digest)
         if isinstance(attempt, PlannedAttempt):
             observed_pin = marker.get("plan_sha256")
             outcome = replace(
@@ -575,6 +581,29 @@ def _still_eligible(
         except (OSError, ValueError, RuntimeError):
             return False
     return outcome.completion is not None and outcome.completion.current()
+
+
+def _same_failure(first: Outcome, current: Outcome) -> bool:
+    """Preserve the initial refusal if the same failed attempt still has no audit facts."""
+    if first == current:
+        return True
+    if (
+        first.status not in {"FAILED", "TIMED_OUT"}
+        or first.failure_terminal is None
+        or first.failure_owner is None
+        or first.metrics is not None
+        or first.attempt_safety != unresolved_safety("terminal_evidence_changed")
+    ):
+        return False
+    # The first replay saw a peer change. A second read may now encounter
+    # the damaged peer before reconstruction. Compare every other field,
+    # including the status, manifest, ownership, enrollment and ancestry.
+    reason = (current.attempt_safety or {}).get("reason")
+    return (
+        isinstance(reason, str)
+        and current.attempt_safety == unresolved_safety(reason)
+        and replace(current, attempt_safety=first.attempt_safety) == first
+    )
 
 
 def registered_metrics(
@@ -749,7 +778,7 @@ def registered_metrics(
         elif outcome.status in {"FAILED", "TIMED_OUT"}:
             # A verified failure prefix must still identify the same retained
             # attempt after later reads. Never upgrade an earlier adverse result.
-            if observe_slot(attempt) != outcome:
+            if not _same_failure(outcome, observe_slot(attempt)):
                 outcome = Outcome("INVALID", "evidence_changed_during_read", outcome.run_id)
             else:
                 failed.append((attempt, outcome))
@@ -1015,7 +1044,7 @@ def registered_metrics(
     except (OSError, ValueError, RuntimeError) as error:
         raise ValueError("Register or comparison plan changed during report assembly") from error
     for enrolled, retained_failure in failed:
-        if observe_slot(enrolled) != retained_failure:
+        if not _same_failure(retained_failure, observe_slot(enrolled)):
             raise ValueError("Failure evidence changed during report assembly")
     # A refusal may still describe a local receipt, status and raw pair that
     # are not part of the verified failure. Check the exact fields we display.
