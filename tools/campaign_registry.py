@@ -403,6 +403,7 @@ def inspect(root: Path, args: argparse.Namespace) -> list[dict[str, object]]:
             return []
         raise
     result = []
+    checked: dict[Path, list[Record]] = {}
     for path in sorted(directory.iterdir()):
         if path.name == ".pending":
             direct(path)
@@ -435,11 +436,29 @@ def inspect(root: Path, args: argparse.Namespace) -> list[dict[str, object]]:
                 )
                 item["checkout_dirty"] = False
                 check_live(root, entry)
-        # Git status and ancestry checks can take long enough for another
-        # process to replace even a previously verified, equal-size receipt.
-        check_evidence(root, [r.entry for r in records])
-        require(history(path) == records, "changed_during_read")
+        checked[path] = records
         result.append(item)
+    if len(checked) > 1:
+        # A later ancestry probe can outlast a checkout change in an earlier
+        # campaign. Read each live tip again before the final evidence pass.
+        for records in checked.values():
+            current = records[-1].entry
+            if current.stage != "backfill" and current.worktree:
+                repo = root / current.worktree
+                direct(repo)
+                branch = git(repo, "symbolic-ref", "--short", "HEAD")
+                require(branch == current.branch, "stale_branch")
+                require(git(repo, "rev-parse", "HEAD") == current.head, "stale_head")
+    if checked:
+        # Do not report success on an earlier campaign while another Git
+        # operation can still race its evidence. Include every referenced file.
+        check_evidence(root, [r.entry for records in checked.values() for r in records])
+        for path, records in checked.items():
+            direct(path)
+            require(history(path) == records, "changed_during_read")
+        if selected is None:
+            members = {p for p in directory.iterdir() if p.name != ".pending"}
+            require(members == checked.keys(), "changed_during_read")
     require(bool(result) or args.action == "list", "unknown_campaign")
     return result
 

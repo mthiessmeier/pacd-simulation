@@ -109,8 +109,12 @@ completion. Retain them if an interruption is under investigation.
 The chain detects changes relative to a retained digest. An unpinned chain can
 lose a suffix without detection. Recovery checks the head again after reading
 Git status. Verification and recovery hash evidence again after the Git
-checks and reread the chain before returning. Writers check every referenced
-file after validating ancestry. Retrying an earlier entry also checks the
+checks and reread the chain before returning. For an unqualified verification,
+the last evidence pass covers every campaign after the final Git call. It
+rechecks each chain and the directory membership. A pinned verification checks
+only the named campaign. These are consistency checks on cooperative storage.
+They cannot lock the workspace or guarantee an atomic snapshot of unrelated
+files. Writers check every referenced file after validating ancestry. Retrying an earlier entry also checks the
 current tip against the checkout. Check again before acting if a writer or
 another process could have changed the checkout. Cooperative checks cannot
 prove authorship, trusted time, independent approval or resistance to a user

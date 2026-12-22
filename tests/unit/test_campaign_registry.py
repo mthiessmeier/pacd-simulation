@@ -414,6 +414,43 @@ def test_changed_new_receipt_cannot_enter_history(
 
 
 @pytest.mark.negative
+@pytest.mark.parametrize("change", ["receipt", "history", "head", "member"])
+def test_last_campaign_cannot_hide_drift_in_an_earlier_one(
+    root: Path, entry: dict[str, Any], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    append(root, entry)
+    later = entry | {"id": "second", "name": "Second"}
+    receipt = root / "review/sample/later.txt"
+    receipt.write_bytes(b"later")
+    later["evidence"] = {"review/sample/later.txt": hashlib.sha256(b"later").hexdigest()}
+    append(root, later)
+    args = argparse.Namespace(id=None, tip=None, action="verify")
+    original = MODULE["git"]
+    probes = 0
+
+    def during(repo: Path, *parts: str) -> str:
+        nonlocal probes
+        result: str = original(repo, *parts)
+        if parts[0] == "merge-base":
+            probes += 1
+            if probes == 2:
+                if change == "receipt":
+                    (root / RECEIPT).write_bytes(b"other evidence")
+                elif change == "history":
+                    append(root, entry | {"stage": "checkpoint"})
+                elif change == "head":
+                    git(root, "commit", "--quiet", "--allow-empty", "-m", "new head")
+                else:
+                    append(root, entry | {"id": "third", "name": "Third"})
+        return result
+
+    monkeypatch.setitem(MODULE["inspect"].__globals__, "git", during)
+    with pytest.raises(ValueError, match="changed_evidence|changed_during_read|stale_head"):
+        MODULE["inspect"](root, args)
+    assert probes >= 2
+
+
+@pytest.mark.negative
 def test_old_retry_cannot_report_a_stale_tip(root: Path, entry: dict[str, Any]) -> None:
     append(root, entry)
     git(root, "commit", "--quiet", "--allow-empty", "-m", "advance")
