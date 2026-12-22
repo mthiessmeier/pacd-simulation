@@ -34,6 +34,7 @@ from pacd_sim.metrics.registered_controls import (
     slot_controls,
 )
 from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, telemetry_degradation
+from pacd_sim.metrics.telemetry_delay import DelayInput, telemetry_delay
 from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
@@ -94,6 +95,7 @@ class Outcome:
     fixture_scope: FixtureScope | None = None
     terminal_source: dict[str, object] | None = None
     loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
+    delay_input: DelayInput | None = field(default=None, kw_only=True)
 
 
 def _final_outcome(
@@ -126,6 +128,7 @@ def _final_outcome(
     include_execution_outcomes: bool,
     include_terminal_evidence: bool,
     include_negative_controls: bool,
+    include_telemetry_delay: bool = False,
     include_control_responses: bool,
 ) -> Outcome:
     if receipt:
@@ -157,6 +160,7 @@ def _final_outcome(
             include_execution_outcomes=include_execution_outcomes,
             include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
+            include_telemetry_delay=include_telemetry_delay,
             include_control_responses=include_control_responses,
         )
         if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
@@ -174,6 +178,7 @@ def _final_outcome(
                 ),
                 observed=summary.comparison_inputs,
                 loss_input=summary.loss_input,
+                delay_input=summary.delay_input,
                 seed_identity=verified.seed_identity,
                 mode_binding=verified.mode_binding,
                 unit_validation=verified.unit_validation,
@@ -287,6 +292,7 @@ def _observe(
     include_execution_outcomes: bool,
     include_terminal_evidence: bool,
     include_negative_controls: bool,
+    include_telemetry_delay: bool = False,
     include_control_responses: bool,
 ) -> Outcome:
     key = attempt.invocation_id
@@ -356,6 +362,7 @@ def _observe(
                 include_execution_outcomes=include_execution_outcomes,
                 include_terminal_evidence=include_terminal_evidence,
                 include_negative_controls=include_negative_controls,
+                include_telemetry_delay=include_telemetry_delay,
                 include_control_responses=include_control_responses,
             )
         elif receipt or final:
@@ -532,6 +539,7 @@ def registered_metrics(
     include_terminal_evidence: bool = False,
     include_recovery_distribution: bool = False,
     include_telemetry_degradation: bool = False,
+    include_telemetry_delay: bool = False,
     include_paired_resources: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
@@ -555,6 +563,8 @@ def registered_metrics(
         raise ValueError("Registered control responses require a pinned comparison plan")
     if include_telemetry_degradation and (not planned or expected_digest is None):
         raise ValueError("Telemetry degradation requires a pinned comparison plan")
+    if include_telemetry_delay and (not planned or expected_digest is None):
+        raise ValueError("Telemetry delay requires a pinned comparison plan")
     if include_fairness_modes and (not planned or expected_digest is None):
         raise ValueError("Fairness modes require a pinned comparison plan")
     if planned:
@@ -576,6 +586,7 @@ def registered_metrics(
         raise ValueError("Paired coordination metrics require the plan SHA-256")
     pair_outcomes: dict[str, Outcome] = {}
     loss_inputs: dict[str, MatchedLossInput] = {}
+    delay_inputs: dict[str, DelayInput] = {}
     scripts = (
         declared_scripts(repo, (a.expected for a in register.attempts))
         if include_negative_controls and isinstance(register, ComparisonPlan)
@@ -595,6 +606,7 @@ def registered_metrics(
                 digest if planned else None,
                 plan=register if isinstance(register, ComparisonPlan) else None,
                 include_negative_controls=include_negative_controls,
+                include_telemetry_delay=include_telemetry_delay,
                 include_control_responses=include_control_responses,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
@@ -629,6 +641,12 @@ def registered_metrics(
             and outcome.loss_input is not None
         ):
             loss_inputs[attempt.attempt_id] = outcome.loss_input
+        if (
+            include_telemetry_delay
+            and outcome.status == "COMPLETED"
+            and outcome.delay_input is not None
+        ):
+            delay_inputs[attempt.attempt_id] = outcome.delay_input
         if metric is not None and include_recovery_distribution:
             metric = with_recovery_distribution(metric)
         if metric is not None:
@@ -730,6 +748,8 @@ def registered_metrics(
     }
     if include_telemetry_degradation and isinstance(register, ComparisonPlan):
         report["telemetry_degradation"] = telemetry_degradation(register, rows, loss_inputs)
+    if include_telemetry_delay and isinstance(register, ComparisonPlan):
+        report["telemetry_delay"] = telemetry_delay(register, rows, delay_inputs)
     if include_recovery_distribution and isinstance(register, ComparisonPlan):
         report["planned_recovery_distributions"] = planned_recovery_distributions(register, rows)
     pair_rows: list[dict[str, object]] = []

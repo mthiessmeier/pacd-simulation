@@ -226,6 +226,25 @@ Sanitize hostnames, usernames, tokens, serial numbers, and unrelated software de
 
 The bootstrap delivery rule requires a reviewed pull request. For phase-authorized work the local delivery boundary is a clean reviewable branch with applicable gates, retained hashes and logs, traceability, and explicit remaining issues. Label every unexecuted check. Independent exact-head review and owner disposition govern acceptance and merge. Open a PR or push only under express external-action authority.
 
+## Campaign continuity
+
+At startup, after every commit, on interruption and at delivery follow
+[the private registry procedure](docs/CAMPAIGN_REGISTRY.md). Read Git state
+and the [sanitized index](docs/CAMPAIGN_INDEX.md) first. Verify the current
+chain and evidence against any independently retained tip. Recover the live
+head and next command with read-only `resume`. Reconcile a stale, interrupted
+or dirty state before continuing. A checkpoint never grants authority or
+resets the budget. Follow the current owner instruction and reserved decisions.
+
+Use a stable campaign ID and searchable name. Append immutable records under
+`review/campaigns/` at the dedicated workspace root, outside every worktree.
+Keep paths, machine details and any supported nonsecret PACD thread identifier
+private. Never store transcripts or credentials. Record missing evidence and
+adverse outcomes separately from retries. Bind final gates and both independent
+reviews to the delivered commit outside Git. The handoff identifies the
+campaign, implementation and open decisions. The private record supplies the
+exact current SHA without a self-referential commit.
+
 ## 15. Phase-level engineering
 
 Use the [phase schedule](docs/AUTONOMOUS_PHASES.md), the [first work order](docs/work_orders/RUN_LIMITATIONS_PHASE.md) and the [current handoff](status/SESSION_HANDOFF.md). A phase is a bounded group of independently verifiable local commits. The ledger's original text, acceptance criteria, dependencies and reserved decisions still control requirement closure. Use one phase branch, with its own worktree under the workspace. Keep separate phase histories reviewable.

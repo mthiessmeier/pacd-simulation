@@ -166,3 +166,11 @@ repository remains private, and PR #1 is open and unmerged. Supporting paths are
 `status/VALIDATION_REPORT.md`, `status/DELIVERY_REPORT.json`,
 `status/DIAGNOSTIC_RUN_REPORT.json`, and `status/DOCTOR_REPORT.json`. This classification
 validates the bounded environment only and makes no empirical PACD claim.
+
+## December 22 · Passive delay checkpoint
+
+For the local passive telemetry campaign use [the handoff](SESSION_HANDOFF.md)
+and [the registry](../docs/CAMPAIGN_REGISTRY.md). Earlier bootstrap results
+apply to their own revisions. The private delivery packet binds the actual
+candidate, review conclusions, gate results and unresolved work. The ledger
+contains implementation evidence only for this increment.

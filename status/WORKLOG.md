@@ -67,3 +67,11 @@ procedure status, decision record and execution logs. The historical Phase 2
 walkthrough remains pinned to its original accepted revision. Private campaign
 evidence remains in its existing local custody; this remote session did not
 reverify or transfer it. Development is paused pending a new owner instruction.
+
+## December 22 · Passive delay checkpoint
+
+Reconciled prior records with the main and open owner follow-up histories.
+Preserved interrupted drafts. Added private recovery, matched delivery clocks,
+freshness attribution, two loss settings and direct checks of policy visibility.
+See the [current handoff](SESSION_HANDOFF.md) for the implementation revisions,
+limits, remaining gates and authoritative location of the local evidence.

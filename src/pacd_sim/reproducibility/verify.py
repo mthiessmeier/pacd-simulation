@@ -32,6 +32,7 @@ from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.source_conflict import source_conflict
 from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
 from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_loss_input
+from pacd_sim.metrics.telemetry_delay import DelayInput, matched_delay_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
@@ -229,6 +230,7 @@ class VerifiedSummary:
     control_responses: dict[str, object] | None = None
     mission_model_sensitivity: dict[str, object] | None = field(default=None, kw_only=True)
     loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
+    delay_input: DelayInput | None = field(default=None, kw_only=True)
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -471,6 +473,7 @@ def _verify_run_impl(
     include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
+    include_telemetry_delay: bool = False,
     include_coordination_evidence: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
@@ -1383,6 +1386,9 @@ def _verify_run_impl(
             and isinstance(baseline_definition, Mapping)
             and baseline_definition.get("name") in MATCHED_REVIEW_NAMES
             else None,
+            delay_input=matched_delay_input(canonical_config, raw_hash, raw_rows)
+            if include_telemetry_delay and include_comparison_inputs and raw_hash is not None
+            else None,
             loss_input=matched_loss_input(canonical_config, raw_hash)
             if include_comparison_inputs and raw_hash is not None
             else None,
@@ -1409,6 +1415,7 @@ def verify_run_with_summary(
     include_source_conflict: bool = False,
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
+    include_telemetry_delay: bool = False,
     include_coordination_evidence: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
@@ -1450,6 +1457,7 @@ def verify_run_with_summary(
             include_source_conflict=include_source_conflict,
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
+            include_telemetry_delay=include_telemetry_delay,
             include_coordination_evidence=include_coordination_evidence,
             include_evidence_readings=include_evidence_readings,
             include_switching_frequency=include_switching_frequency,

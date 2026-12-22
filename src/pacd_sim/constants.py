@@ -165,6 +165,8 @@ PASSIVE_SOURCE_FILES: Final = (
     "diagnostic_sensor_fabric.yaml",
     "diagnostic_sensor_outage.yaml",
     "diagnostic_sensor_half_delivery.yaml",
+    "diagnostic_sensor_delayed.yaml",
+    "diagnostic_sensor_half_delayed.yaml",
 )
 # Verifiers search producer checkouts in this order. Append new scenarios at the end.
 DIAGNOSTIC_SCENARIO_FILES: Final = (
@@ -191,8 +193,9 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     LIMITATIONS_MISSION_FILE,
     SERVICE_INTERRUPTION_FILE,
     STALE_SERVICE_REVIEW_FILE,
-    *PASSIVE_SOURCE_FILES,
+    *PASSIVE_SOURCE_FILES[:3],
     CREDENTIAL_LIFECYCLE_FILE,
+    *PASSIVE_SOURCE_FILES[3:],
 )
 
 
