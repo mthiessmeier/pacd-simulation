@@ -36,7 +36,6 @@ R-MD-084 requires a decision on the placement of verified overall attempt status
 
 Historical inventory access remains incomplete. The failure without a receipt
 and its original 91/92 cohort remain separate from later passes. R-MD-109 is
-partial and R-MD-084 is reserved. Keep #43 separate and #48's 14 owner
-acceptances off the main-based ledger until integration. Protocol, branch
-protection, credential separation, external publication, formal closure and
-further development remain owner decisions. No access control was changed.
+partial and R-MD-084 is reserved. Keep #43 separate. The corrected #48 tree
+is on main at `0364cb5a`. The records below are historical. The separate
+bootstrap is authorized under guarded stages. No control was activated here.

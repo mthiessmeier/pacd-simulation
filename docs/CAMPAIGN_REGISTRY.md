@@ -108,8 +108,11 @@ completion. Retain them if an interruption is under investigation.
 
 The chain detects changes relative to a retained digest. An unpinned chain can
 lose a suffix without detection. Recovery checks the head again after reading
-Git status and rereads the chain before returning. Check again before acting
-if a writer or another process could have changed the checkout. Local cooperative file and Git checks cannot
+Git status. Verification and recovery hash evidence again after the Git
+checks and reread the chain before returning. Writers check every referenced
+file after validating ancestry. Retrying an earlier entry also checks the
+current tip against the checkout. Check again before acting if a writer or
+another process could have changed the checkout. Cooperative checks cannot
 prove authorship, trusted time, independent approval or resistance to a user
 who controls both files and pins. Never edit a published slot to correct history.
 Append a sourced correction after verifying the preceding records.

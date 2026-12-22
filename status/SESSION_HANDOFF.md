@@ -31,7 +31,11 @@ unavailable evidence. The historical inventory matched 16,169 of 16,225
 members. Access to 56 members and 837 underlying episode files was denied.
 Keep the receiptless failure and 91/92 distinct from later 92/92 and 93/93.
 R-MD-109 remains partial, R-MD-084 reserved and R-EC-061 draft. Keep #43
-separate. The 14 additional owner acceptances on #48 are pending integration.
+separate. Main at `0364cb5a` contains the 14 owner decisions in the
+corrected #48 tree. Do not reapply them. This branch adds 14 distinct
+evidence links on the b409c1d9 ledger. Validate the combined 46/293 ledger
+and current base before integration. The later recovery fix from the
+observation-quality campaign checks evidence again after Git inspection.
 This projection grants no authority, formal closures, scientific adoption
 or reportable execution. Preserve CPU-only synthetic `NON_REPORTABLE_DIAGNOSTIC`
 execution and the independent governor, broker and verifier.

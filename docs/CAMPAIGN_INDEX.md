@@ -14,7 +14,7 @@ Neither this catalogue nor an earlier review grants authority.
 | 2026-11-30 | PACD dictionary and catalogues | `dictionary-campaign-20261130` | `337b6aef6505` | Original 91/92 and failed limitations run |
 | 2026-12-01 | PACD mission and process evidence | `mission-campaign-20261130` | `0f3997c4408c` | Access gaps on recheck |
 | 2026-12-01 | PACD integration and pause | `closeout-20261201` | `b78cff029293` | PR #47 merged at b409c1d9 |
-| 2026-12-01 | PACD owner acceptance followup | `acceptance-20261201` | `94e42a536ab4` | 14 owner decisions on open PR #48 |
+| 2026-12-01 | PACD owner acceptance followup | `acceptance-20261201` | `94e42a536ab4` | Original #48 record, superseded by the correction |
 | 2026-12-22 | PACD Passive Delay Recovery | `passive-delay-20261221` | `febe9ecf76de` | Recovered engineering checkpoint. Consult private tip for delivery. |
 
 The original 337b6aef delivery failure, two later successful repeats, later
@@ -25,6 +25,7 @@ inaccessible. The underlying 93-case episode store could not be reread.
 Use historical observations only within those limits.
 
 Main at b409c1d9 integrates the reviewed 0f3997c4 tree via #45 and the #47
-closeout. Its ledger records 32 accepted and 307 outstanding. The 46 accepted
-and 293 outstanding on #48 apply to the owner's follow-up. Leave #43 separate.
+closeout. Its ledger recorded 32 accepted and 307 outstanding. Main at
+`0364cb5a` includes corrected #48 head `548f7b52`, bringing the ledger to
+46 accepted and 293 outstanding. Leave #43 separate.
 Keep R-MD-084 reserved and R-EC-061 and GEN-003 in draft.

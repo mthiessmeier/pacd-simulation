@@ -10,14 +10,20 @@ book, commercial-architecture and internal workflow materials retain their
 separate status as described in the licensing scope.
 
 
-## Current engineering checkpoint
+## Matched passive telemetry and recovery
 
-The owner authorized one local passive telemetry campaign after the December
-1 pause. See the [matched comparison](docs/work_orders/PASSIVE_DELAY.md) and
-[private registry procedure](docs/CAMPAIGN_REGISTRY.md). The campaign ends
-at delivery or its original deadline. Further development requires new authority.
+Read the [comparison work order](docs/work_orders/PASSIVE_DELAY.md), the
+[registry procedure](docs/CAMPAIGN_REGISTRY.md) and the
+[handoff](status/SESSION_HANDOFF.md). Main at `0364cb5a` has 46 accepted
+and 293 outstanding requirements. The branch started on the earlier 32/307
+ledger and adds only passive implementation evidence. Keep the #48 decisions
+on main, R-MD-109 partial and R-MD-084 reserved. The earlier pause and counts
+in historical checkpoints describe their dates.
 
-The following results describe the integrated mission and process campaign.
+## Historical mission and process checkpoint
+
+The repository is public and development is paused at the owner's request after
+integration of the reviewed mission and process campaign.
 
 - [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) integrated reviewed candidate
   `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` at
@@ -28,9 +34,8 @@ The following results describe the integrated mission and process campaign.
   [PACD validation](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802).
 - The [reconciliation ledger](status/REMAINING_SCOPE_RECONCILIATION.csv) records
   **32 accepted and 307 outstanding** implementation and acceptance/control
-  requirements. Open [PR #48](https://github.com/mthiessmeier/pacd-simulation/pull/48)
-  records 14 additional owner acceptances separately. R-MD-109 remains partial
-  and R-MD-084 is reserved.
+  requirements. Fifteen additional closure recommendations and R-MD-084 remain
+  pending owner disposition.
 - The delivered engineering covers versioned diagnostic definitions, verified
   synthetic mission availability and recovery, calibration and sensing evidence,
   process observations, and approval-queue distributions.
@@ -42,7 +47,7 @@ The following results describe the integrated mission and process campaign.
   branch-protection rules and isolation of owner credentials remain pending
   owner-controlled activation.
 
-Use [the current handoff](status/SESSION_HANDOFF.md) for the campaign limits,
+Use [the current handoff](status/SESSION_HANDOFF.md) for the pause state,
 pending integration work, private evidence references, and resumption procedure.
 The walkthrough below reproduces a historical accepted Phase 2 revision; it is
 not the current engineering checkpoint.

@@ -1,5 +1,32 @@
 # PACD Environment Bootstrap — Decision Log
 
+## December 21 · Local passive timing
+
+The owner resumed one bounded local campaign. Use the original startup deadline, preserve the interrupted setup checkouts and use a fresh branch. At the start of that campaign, #48 was separate from the b409c1d9 ledger. The corrected decisions are now in the 0364cb5a main tree. Compare two extra transit ticks at fixed source-specific probabilities, with the existing CAL-005 low-signal boundary and three-tick evidence window. Only the retrospective evaluator receives the source census. Do not infer a negative observation from silence, a loss after the horizon, or any new decision authority.
+
+## December 22 · Passive delay checkpoint
+
+The local branch retains fixed scenario clocks at zero and two extra ticks
+within each loss setting. A missing partner withholds the contrast. Source
+ages follow the initiating acquisition through actual review and execution.
+The end-of-window census is evaluator-only. The opposite-response control
+is separate from both denial cohorts. These decisions leave GEN-003,
+CAL-006 and R-EC-061 in draft.
+
+The [campaign registry](../docs/CAMPAIGN_REGISTRY.md) is append-only.
+An independently saved digest anchors recovery. A pending write supplies
+no evidence of completion. Preserve historical records and withhold claims
+that depend on inaccessible bytes. Only the external packet can bind the
+actual delivered revision and independent review receipts.
+
+### Local dependency remediation
+
+Use [filelock 4.7.0](https://pypi.org/project/filelock/4.7.0/) from PyPI in
+the project lock to resolve the advisory gate. Keep the earlier package
+inventory and audit as dated historical records. Retain the earlier failed
+result and the exact replacement lock digest with the private gate evidence.
+Install only in campaign-created virtual environments.
+
 ## December 22 · Unused plotting dependencies
 
 A fresh dependency audit of the public passive timing projection found
@@ -89,30 +116,3 @@ R-MD-109 recommendation remain recorded.
 PR #43's conflicting integration and the separate owner-credential/ruleset setup
 remain outstanding. Historical drafts outside the campaign were preserved.
 The [handoff](SESSION_HANDOFF.md) records the exact pause and resumption boundary.
-
-## December 21 · Local passive timing
-
-The owner resumed one bounded local campaign. Use the original startup deadline, preserve the interrupted setup checkouts and use a fresh branch. The open #48 owner decisions guide scope independently of main's unchanged formal ledger. Compare two extra transit ticks at fixed source-specific probabilities, with the existing CAL-005 low-signal boundary and three-tick evidence window. Only the retrospective evaluator receives the source census. Do not infer a negative observation from silence, a loss after the horizon, or any new decision authority.
-
-## December 22 · Passive delay checkpoint
-
-The local branch retains fixed scenario clocks at zero and two extra ticks
-within each loss setting. A missing partner withholds the contrast. Source
-ages follow the initiating acquisition through actual review and execution.
-The end-of-window census is evaluator-only. The opposite-response control
-is separate from both denial cohorts. These decisions leave GEN-003,
-CAL-006 and R-EC-061 in draft.
-
-The [campaign registry](../docs/CAMPAIGN_REGISTRY.md) is append-only.
-An independently saved digest anchors recovery. A pending write supplies
-no evidence of completion. Preserve historical records and withhold claims
-that depend on inaccessible bytes. Only the external packet can bind the
-actual delivered revision and independent review receipts.
-
-### Local dependency remediation
-
-Use [filelock 4.7.0](https://pypi.org/project/filelock/4.7.0/) from PyPI in
-the project lock to resolve the advisory gate. Keep the earlier package
-inventory and audit as dated historical records. Retain the earlier failed
-result and the exact replacement lock digest with the private gate evidence.
-Install only in campaign-created virtual environments.

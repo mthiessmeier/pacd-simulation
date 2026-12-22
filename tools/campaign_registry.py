@@ -332,12 +332,19 @@ def append(root: Path, entry: Entry) -> Record:
             records = history(directory)
             require(bool(records), "empty_history")
         previous = records[-1] if records else None
-        check_evidence(root, [r.entry for r in records])
-        if any(r.entry == entry for r in records):
-            return records[-1]
+        entries = [r.entry for r in records]
+        if previous and entry in entries:
+            # A retry may refer to a valid earlier slot. Only return the tip
+            # after verifying that the tip itself still describes this checkout.
+            check_live(root, previous.entry)
+            check_evidence(root, entries)
+            if history(directory) != records:
+                continue
+            return previous
         check_transition(previous, entry)
         record = Record.build(entry, previous)
         check_live(root, entry, previous.entry if previous else None)
+        check_evidence(root, [*entries, entry])
         if publish(root, directory, record):
             return record
     raise Invalid("retry_contention")
@@ -428,6 +435,9 @@ def inspect(root: Path, args: argparse.Namespace) -> list[dict[str, object]]:
                 )
                 item["checkout_dirty"] = False
                 check_live(root, entry)
+        # Git status and ancestry checks can take long enough for another
+        # process to replace even a previously verified, equal-size receipt.
+        check_evidence(root, [r.entry for r in records])
         require(history(path) == records, "changed_during_read")
         result.append(item)
     require(bool(result) or args.action == "list", "unknown_campaign")

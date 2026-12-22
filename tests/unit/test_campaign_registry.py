@@ -341,3 +341,88 @@ def test_rejects_shared_evidence_and_git_registry(root: Path, entry: dict[str, A
         == "registry_inside_git"
     )
     assert not (root / "review/campaigns").exists()
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("operation", ["verify", "resume", "append", "retry"])
+def test_evidence_changes_during_git_check_prevent_success(
+    root: Path, entry: dict[str, Any], monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    first = append(root, entry)
+    args = argparse.Namespace(id=CAMPAIGN, tip=first["tip_sha256"], action=operation)
+    original = MODULE["git"]
+    receipt = root / RECEIPT
+    published = record(root, 1).read_bytes()
+    remaining = 2 if operation in {"append", "retry"} else 1
+
+    def change(repo: Path, *parts: str) -> str:
+        nonlocal remaining
+        output: str = original(repo, *parts)
+        if parts[0] == ("status" if operation == "resume" else "merge-base"):
+            remaining -= 1
+        if remaining == 0:
+            receipt.write_bytes(b"other evidence")  # Equal length, different digest.
+        return output
+
+    monkeypatch.setitem(MODULE["inspect"].__globals__, "git", change)
+    with pytest.raises(ValueError, match="changed_evidence"):
+        if operation in {"append", "retry"}:
+            payload = entry if operation == "retry" else entry | {"stage": "commit"}
+            MODULE["append"](root, MODULE["Entry"].model_validate(payload))
+        else:
+            MODULE["inspect"](root, args)
+    assert record(root, 1).read_bytes() == published
+    assert not record(root, 2).exists()
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("initial", [True, False])
+def test_changed_new_receipt_cannot_enter_history(
+    root: Path, entry: dict[str, Any], monkeypatch: pytest.MonkeyPatch, initial: bool
+) -> None:
+    if not initial:
+        append(root, entry)
+    previous = record(root, 1).read_bytes() if not initial else None
+    new = "review/sample/next.txt"
+    path = root / new
+    path.write_bytes(b"current")
+    payload = entry | {
+        "stage": "startup" if initial else "checkpoint",
+        "evidence": {new: hashlib.sha256(path.read_bytes()).hexdigest()},
+    }
+    original = MODULE["git"]
+    checks = 0
+
+    def change(repo: Path, *parts: str) -> str:
+        nonlocal checks
+        result: str = original(repo, *parts)
+        if parts[0] == "merge-base":
+            checks += 1
+            if checks == 2:
+                path.write_bytes(b"altered")
+        return result
+
+    monkeypatch.setitem(MODULE["append"].__globals__, "git", change)
+    with pytest.raises(ValueError, match="changed_evidence"):
+        MODULE["append"](root, MODULE["Entry"].model_validate(payload))
+    assert checks == 2
+    if previous is None:
+        assert not record(root, 1).parent.parent.exists()
+    else:
+        assert record(root, 1).read_bytes() == previous
+        assert not record(root, 2).exists()
+
+
+@pytest.mark.negative
+def test_old_retry_cannot_report_a_stale_tip(root: Path, entry: dict[str, Any]) -> None:
+    append(root, entry)
+    git(root, "commit", "--quiet", "--allow-empty", "-m", "advance")
+    latest = entry | {"head": git(root, "rev-parse", "HEAD"), "stage": "commit"}
+    append(root, latest)
+    # This disposable branch now points back to the old commit.
+    git(root, "switch", "--quiet", "-c", "temporary", entry["head"])
+    git(root, "branch", "-m", BRANCH, "advanced")
+    git(root, "branch", "-m", BRANCH)
+    error = command(root, "append", "-", data=json.dumps(entry).encode(), denied=True)
+    assert error["error"] == "stale_head"
+    assert not record(root, 3).exists()
