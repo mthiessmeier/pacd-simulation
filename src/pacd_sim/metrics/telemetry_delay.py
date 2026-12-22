@@ -119,9 +119,6 @@ def _measurement(rows: tuple[dict[str, object], ...], horizon: int) -> dict[str,
     return {
         "horizon_tick": horizon,
         "covered": covered,
-        "arrived_by_horizon": fraction(
-            counts["delivered"], covered, "fraction_of_covered_opportunities"
-        ),
         "declared_opportunities": len(origins),
         "scheduled_within_horizon": scheduled,
         **{
@@ -287,15 +284,7 @@ def telemetry_delay(
             for point in points:
                 point["change_from_nominal"] = {
                     name: point["observed"][name] - nominal[name]
-                    for name in (
-                        "delivered",
-                        "lost",
-                        "censored",
-                        "quiet_delivered",
-                        "fresh_at_delivery",
-                        "stale_at_delivery",
-                        "submitted_candidates",
-                    )
+                    for name in ("delivered", "submitted_candidates")
                 }
         curves.append(
             {
@@ -312,7 +301,6 @@ def telemetry_delay(
         )
     return {
         "format": "pacd-passive-telemetry-delay-v1",
-        "metric_id": "GEN-003",
         "axis": "additional_source_delay_ticks",
         "quiet_signal_max_inclusive": 0.25,
         "fresh_age_max_inclusive": MAX_AGE_TICKS,

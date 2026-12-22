@@ -185,6 +185,7 @@ def test_both_seeds_and_incomplete_controls(
         "COMPLETED",
     ]
     assert all(report["attempts"][i]["metrics"] is None for i in (5, 6))
+    assert "metric_id" not in grid
     assert [c["seed"] for c in grid["curves"]] == [424242, 424243]
     for curve, deliveries, stale in zip(
         grid["curves"], ((9, 7), (11, 10)), ((1, 2), (1, 4)), strict=True
@@ -194,8 +195,11 @@ def test_both_seeds_and_incomplete_controls(
             data = point["observed"]
             assert point["additional_delay_ticks"] == 2 * i
             assert data["scheduled_within_horizon"] == 12 - 2 * i
-            assert data["covered"] == data["arrived_by_horizon"]["denominator"] == 14
-            assert data["arrived_by_horizon"]["numerator"] == deliveries[i]
+            assert data["covered"] == 14
+            assert "arrived_by_horizon" not in data
+            assert data["delivery_fraction"]["denominator"] == 12 - 2 * i
+            assert data["delivery_fraction"]["numerator"] == deliveries[i]
+            assert data["covered"] == data["scheduled_within_horizon"] + data["censored"]
             assert data["not_covered"] == 4 and data["censored"] == 2 + 2 * i
             assert data["delivered"] == deliveries[i] and data["lost"] == 12 - 2 * i - deliveries[i]
             assert data["quiet_delivered"] == 2 and data["submitted_candidates"] == 3
@@ -206,7 +210,10 @@ def test_both_seeds_and_incomplete_controls(
             assert trace["candidates"]["fresh"] == trace["candidates"]["total"] == 3
             assert trace["review_responses"]["stale"] == trace["review_responses"]["total"] == 2
             assert trace["executions"]["total"] == 0
-            assert trace["executions"]["stale_fraction"]["value"] is None
+            for stage in ("candidates", "review_responses", "executions"):
+                counts = trace[stage]
+                assert set(counts) == {"total", "fresh", "stale"}
+                assert counts["total"] == counts["fresh"] + counts["stale"]
             submitted = [r for r in trace["readings"] if r["candidate_action_id"]]
             assert len(submitted) == 3
             assert any(
@@ -231,7 +238,10 @@ def test_both_seeds_and_incomplete_controls(
                     assert stages[-1]["age_ticks"] == original_age + 2 * i + 4
                     assert stages[-1]["freshness"] == "stale"
                     assert stages[-1]["request_digest"] == stages[-2]["request_digest"]
-            assert point["change_from_nominal"]["delivered"] == deliveries[i] - deliveries[0]
+            assert point["change_from_nominal"] == {
+                "delivered": deliveries[i] - deliveries[0],
+                "submitted_candidates": 0,
+            }
     for wrong in ([str(runs[0])], args[:2], [*args[:3], "a" * 64]):
         denied = command("metrics", *wrong, FLAG, code=2)
         assert denied["status"] == "INVALID" and "telemetry_delay" not in denied
@@ -335,7 +345,7 @@ def test_separate_approved_fixture_traces_actual_execution(
     assert second[-1]["timely"] is True and second[-1]["prestate_matches"] is False
     assert second[-1]["reviewed_action_id"] and second[-1]["execution_id"] is None
     assert third[-1]["outcome"] == "refused"
-    assert joined["executions"]["stale_fraction"]["value"] == 1.0
+    assert joined["executions"] == {"total": 1, "fresh": 0, "stale": 1}
     assert delayed["observed"]["attribution"]["executions"]["total"] == 0
     executed = [
         e

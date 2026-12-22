@@ -13,7 +13,7 @@ command log and this handoff omit private evidence locations. Use the
 
 | Local development history | Evidence and scope |
 | --- | --- |
-| `febe9ec`, `7cd17d6` | [Passive comparison](../docs/work_orders/PASSIVE_DELAY.md) with six clocks, verified receipts and distinct covered and due denominators |
+| `febe9ec`, `7cd17d6` | [Passive comparison](../docs/work_orders/PASSIVE_DELAY.md) with six clocks, verified receipts and separate covered and due counts |
 | `f9172fa`, `df9d128`, `69adc24` | [Registry](../docs/CAMPAIGN_REGISTRY.md) with private checkpoints, recovery drills, concurrency checks and seven-digit UTC ordering |
 | `590b303`, `55d6430`, `8fbd820` | Source freshness through review and simulated execution, two loss strata and direct tests for hidden truth and future deliveries |
 | `6caf49f`, `5134a16` | Evidence mapping and remediation of the dependency audit |
@@ -30,11 +30,17 @@ Retain the original budget, pending checks, unsuccessful invocations and
 unavailable evidence. The historical inventory matched 16,169 of 16,225
 members. Access to 56 members and 837 underlying episode files was denied.
 Keep the receiptless failure and 91/92 distinct from later 92/92 and 93/93.
-R-MD-109 remains partial, R-MD-084 reserved and R-EC-061 draft. Keep #43
-separate. Main at `0364cb5a` contains the 14 owner decisions in the
-corrected #48 tree. Do not reapply them. This branch adds 14 distinct
-evidence links on the b409c1d9 ledger. Validate the combined 46/293 ledger
-and current base before integration. The later recovery fix from the
+R-MD-109 remains partial and R-EC-061 draft. The owner approved separate
+raw and independently verified completion for R-MD-084. Formal acceptance
+remains open. Keep #43 separate. Main at `0364cb5a` contains the 14 owner
+decisions in the corrected #48 tree. Do not reapply them.
+
+The current-base successor preserves 14 distinct evidence links and the
+combined 46 accepted and 293 outstanding requirements. Independent review
+of `dda95c0` and preview `2e65a33` identified additional ratios outside
+the engineering scope. The successor retains counts and event ages. It
+holds arrival and static stage rates for owner disposition. Revalidate the
+exact candidate and current base. The later recovery fix from the
 observation-quality campaign checks evidence again after Git inspection.
 This projection grants no authority, formal closures, scientific adoption
 or reportable execution. Preserve CPU-only synthetic `NON_REPORTABLE_DIAGNOSTIC`
@@ -54,8 +60,8 @@ implementation campaign. Resume only after a new owner instruction.
 | Mission/process candidate | PR #45 merged at `034eec57350616bfe56d68bed89bd64f63c3c363`, preserving reviewed head `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`. |
 | Integration identity | Both the reviewed candidate and engineering merge have tree `3dea829c8f34f64232dcf767709cb1cf547c4e08`. Later closeout commits update documentation only. |
 | Hosted validation | Both `PACD lint and types` and `PACD unit tests` passed on the engineering merge in [run 46581423802](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802). |
-| Formal ledger | 32 accepted and 307 outstanding among 339 implementation and acceptance/control requirements. The three previously approved closures, R-EC-025, R-TM-042 and R-MD-099, are now on main. R-MD-099 remains limited to the draft-charter reference. |
-| Further acceptance | All 15 additional recommendations remain pending. R-MD-084 is open. No scientific freeze, reportability approval, or additional formal closure was inferred from the integration instruction. |
+| Formal ledger | 46 accepted and 293 outstanding among 339 implementation and acceptance/control requirements. The December 1 owner disposition accepts 14 criteria against reviewed candidate `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`. It follows the three earlier closures for R-EC-025, R-TM-042 and R-MD-099. R-MD-099 remains limited to the draft-charter reference. [Acceptance register](DECISIONS.md#december-1-owner-acceptance-of-14-requirements) |
+| Further acceptance | R-MD-109 is deferred and remains partial. R-MD-084 is open. Draft methodology, scientific freeze and reportable execution remain outside this disposition. |
 
 The technical candidate retains its recorded ten local gates, independent behavior
 and compatibility dispositions, full regression of 1,260 passes and one Windows
@@ -69,7 +75,8 @@ counts without rerunning the private suite.
 - The original limitations invocation at `337b6aef` remains `FAILED`, with
   unresolved specific cause, no receipt and no completed measurements. Its
   original sweep remains 91/92. Subsequent successful sweeps are distinct cohorts.
-  R-MD-109's pending recommendation remains qualified by that occurrence.
+  Reopen R-MD-109's recommendation after the historical failure's relevance
+  to the original criterion has been explicitly dispositioned.
 - The deep-Windows unit record retains 53 Git fixture setup errors. The reported
   unchanged checkout passed all 441 tests with process-scoped Git long-path
   support. Preserve all occurrences; do not change global Git or host settings
