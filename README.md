@@ -10,7 +10,17 @@ book, commercial-architecture and internal workflow materials retain their
 separate status as described in the licensing scope.
 
 
-## Current engineering checkpoint
+## Matched passive telemetry and recovery
+
+Read the [comparison work order](docs/work_orders/PASSIVE_DELAY.md), the
+[registry procedure](docs/CAMPAIGN_REGISTRY.md) and the
+[handoff](status/SESSION_HANDOFF.md). Main at `0364cb5a` has 46 accepted
+and 293 outstanding requirements. The branch started on the earlier 32/307
+ledger and adds only passive implementation evidence. Keep the #48 decisions
+on main, R-MD-109 partial and R-MD-084 reserved. The earlier pause and counts
+in historical checkpoints describe their dates.
+
+## Historical mission and process checkpoint
 
 The repository is public. This checkpoint records the December 1 integration
 and the subsequent owner disposition. Check the current handoff before work.

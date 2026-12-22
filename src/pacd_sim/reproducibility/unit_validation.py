@@ -107,9 +107,8 @@ class UnitValidationRecord(StrictFrozenModel):
         }
 
 
-def read_unit_validation(
-    workspace: Path, record_id: str, pin: str, manifest: dict[str, object]
-) -> dict[str, object]:
+def pinned_unit_bytes(workspace: Path, record_id: str, pin: str) -> bytes:
+    """Read the direct, bounded record and require its exact enrolled bytes."""
     if re.fullmatch("[0-9a-f]{32}", record_id) is None or re.fullmatch("[0-9a-f]{64}", pin) is None:
         raise ValueError("A canonical validation identifier and SHA-256 pin are required")
     path = assert_direct_workspace_path(
@@ -118,6 +117,13 @@ def read_unit_validation(
     data = read_stable_bytes(path, max_bytes=16 * 1024**2)
     if hashlib.sha256(data).hexdigest() != pin:
         raise ValueError("The retained unit validation differs from its supplied pin")
+    return data
+
+
+def read_unit_validation(
+    workspace: Path, record_id: str, pin: str, manifest: dict[str, object]
+) -> dict[str, object]:
+    data = pinned_unit_bytes(workspace, record_id, pin)
     raw = strict_json_loads(data.decode("utf-8"), source="unit validation")
     record = UnitValidationRecord.model_validate(raw)
     if canonical_json_bytes(record) != data or record.record_id != record_id:

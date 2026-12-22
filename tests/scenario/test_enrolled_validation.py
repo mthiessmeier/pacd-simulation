@@ -106,6 +106,24 @@ def test_plan_witness_survives_worker_manifest_and_original_receipt(
     )
     command("verify", str(root), "--unit-validation", record_id, "b" * 64, code=1)
 
+    # Losing an explicitly bound witness after a successful read invalidates release.
+    from pacd_sim.reproducibility import verify
+    from pacd_sim.reproducibility.unit_validation import read_unit_validation
+
+    checked = read_unit_validation
+
+    def lose_witness(*a: Any, **kw: Any) -> object:
+        evidence = checked(*a, **kw)
+        path.rename(path.with_suffix(".kept"))
+        return evidence
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(verify, "read_unit_validation", lose_witness)
+        refused = command("metrics", str(root), code=1)
+        assert refused["status"] == "INVALID"
+        assert not {"unit_validation", "metrics", "metrics_sha256"} & refused.keys()
+    path.with_suffix(".kept").rename(path)
+
     def omit(*, unit_validation_link: Any, **fields: Any) -> dict[str, Any]:
         assert unit_validation_link is not None
         return build_manifest(**fields)

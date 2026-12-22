@@ -1,5 +1,62 @@
 # Autonomous implementation handoff
 
+## Passive release verification · December 22, 2026
+
+Independent checks on `54d7700` reproduced a stale contrast after an
+earlier receipt or summary changed during observation of another slot.
+The release checks in [the passive comparison](../docs/work_orders/PASSIVE_DELAY.md)
+carry forward the applicable R-MD-084 safeguards from dependent work.
+The owner approved separate raw and verified outcomes. Formal acceptance
+still requires the complete original demonstration. Preserve the earlier
+failed checks and repeat validation and both independent reviews on the
+corrected revision. R-MD-109 remains deferred and R-EC-061 remains draft.
+
+## Passive timing and recovery · December 22, 2026
+
+The owner lifted the December 1 pause for one four-hour local campaign.
+At delivery, the separate follow-on engineering campaign and subsequent
+standing publication grant preserved that local candidate. This public
+projection starts from main `b409c1d94167f24d90eb00aac3bb516d14b69fa2`
+and carries the simulator, tests, registry, dependency lock and traceability
+of local revision `69adc24d382154b2812d08a0f4afb564bb60ae87`. The public
+command log and this handoff omit private evidence locations. Use the
+[campaign index](../docs/CAMPAIGN_INDEX.md) for searchable identifiers.
+
+| Local development history | Evidence and scope |
+| --- | --- |
+| `febe9ec`, `7cd17d6` | [Passive comparison](../docs/work_orders/PASSIVE_DELAY.md) with six clocks, verified receipts and separate covered and due counts |
+| `f9172fa`, `df9d128`, `69adc24` | [Registry](../docs/CAMPAIGN_REGISTRY.md) with private checkpoints, recovery drills, concurrency checks and seven-digit UTC ordering |
+| `590b303`, `55d6430`, `8fbd820` | Source freshness through review and simulated execution, two loss strata and direct tests for hidden truth and future deliveries |
+| `6caf49f`, `5134a16` | Evidence mapping and remediation of the dependency audit |
+
+The original local delivery recorded 1,286 passes and one real Windows
+symlink privilege skip, 88.46% branch-aware coverage, a separate junction
+rejection, 106 passing behavior checks and 231 compatibility passes with
+one skip. Preserve the earlier blocked behavior review separately. These
+results confer no verdict on a different SHA. Recheck the public candidate
+and live base, including independent behavior and compatibility reviews.
+
+Inspect Git state and verify the private registry and receipts before use.
+Retain the original budget, pending checks, unsuccessful invocations and
+unavailable evidence. The historical inventory matched 16,169 of 16,225
+members. Access to 56 members and 837 underlying episode files was denied.
+Keep the receiptless failure and 91/92 distinct from later 92/92 and 93/93.
+R-MD-109 remains partial and R-EC-061 draft. The owner approved separate
+raw and independently verified completion for R-MD-084. Formal acceptance
+remains open. Keep #43 separate. Main at `0364cb5a` contains the 14 owner
+decisions in the corrected #48 tree. Do not reapply them.
+
+The current-base successor preserves 14 distinct evidence links and the
+combined 46 accepted and 293 outstanding requirements. Independent review
+of `dda95c0` and preview `2e65a33` identified additional ratios outside
+the engineering scope. The successor retains counts and event ages. It
+holds arrival and static stage rates for owner disposition. Revalidate the
+exact candidate and current base. The later recovery fix from the
+observation-quality campaign checks evidence again after Git inspection.
+This projection grants no authority, formal closures, scientific adoption
+or reportable execution. Preserve CPU-only synthetic `NON_REPORTABLE_DIAGNOSTIC`
+execution and the independent governor, broker and verifier.
+
 ## Owner-requested pause after integration · December 1, 2026
 
 **State: paused.** The owner authorized integration of reviewed work and updates to
