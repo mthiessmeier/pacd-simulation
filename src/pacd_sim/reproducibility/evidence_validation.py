@@ -39,6 +39,7 @@ from pacd_sim.constants import (
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     MISSION_FIELD_BYTES,
+    PLAYBOOK_FILES,
     POLICY_UNAVAILABLE,
     PROCESS_FIELD_BYTES,
     REFUSED_ROLLBACK,
@@ -138,6 +139,7 @@ from pacd_sim.reproducibility.parquet_bounds import (
     _validate_string_bounds,
 )
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
+from pacd_sim.reproducibility.playbook import replay_playbook
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 from pacd_sim.reproducibility.source_replay import (
     expected_matched_observations,
@@ -792,7 +794,11 @@ def _expected_event_rows(
     source_records: list[dict[str, object]] = []
     if scenario_config.observation_sources is not None:
         observations, source_records = expected_source_records(scenario_config, seed)
-    elif baseline_definition["name"] in MATCHED_REVIEW_NAMES:
+    elif (
+        baseline_definition["name"] in MATCHED_REVIEW_NAMES
+        or baseline_definition["name"] == "fixed_playbook_v1"
+        or f"{scenario_config.name}.yaml" in PLAYBOOK_FILES
+    ):
         observations = expected_matched_observations(scenario_config, seed)
     else:
         scheduled_events = _build_events(scenario, protocol_version)
@@ -843,6 +849,7 @@ def _expected_event_rows(
         )
 
     condition = cast(str, baseline_definition["name"])
+    playbook_prefix: list[BaselineObservation] = []
     team = ExpectedMatchedReview() if condition in MATCHED_REVIEW_NAMES else None
     initial_availability = evaluate_availability(environment) if guarded is not None else None
     if mission_timeline is not None and (evaluate_missions or initial_availability is not None):
@@ -1105,6 +1112,16 @@ def _expected_event_rows(
                 )
                 defender_id = condition
                 decision_event = "baseline_decision"
+            elif condition == "fixed_playbook_v1":
+                projected = sensor_reading(observation)
+                playbook_prefix.append(projected)
+                outcome, count, offer = replay_playbook(playbook_prefix)
+                candidate = review_action(
+                    projected, offer, f"action-playbook-review-{ordinal}", protocol_version
+                )
+                decision_event = "baseline_decision"
+                decision_payload = {"consecutive_ticks": count}
+                defender_id = condition
             elif planner is None:
                 defender_id = STATIC_REVIEW_VERSION
                 projected, candidate = static_review_candidate(
@@ -1699,6 +1716,8 @@ def _expected_source(expected: Mapping[str, object]) -> SourceModule:
             return "polymorphism.sensing"
         if "specialist_review" in payload:
             return "harness.matched_review"
+        if payload["policy"] == "fixed_playbook_v1":
+            return "defenders.baselines.playbook"
         return "defenders.baselines.static"
     (source,) = EVENT_SOURCES[event]
     return source

@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from pacd_sim.evidence.context import MAX_AGE_TICKS
-from pacd_sim.metrics.fractions import fraction
 
 type Row = Mapping[str, object]
 
@@ -16,7 +15,6 @@ def _population(ages: Counter[str]) -> dict[str, object]:
         "total": ages.total(),
         "fresh": ages["fresh"],
         "stale": ages["stale"],
-        "stale_fraction": fraction(ages["stale"], ages.total(), "fraction_of_observed_stages"),
     }
 
 

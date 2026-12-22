@@ -408,6 +408,8 @@ def _check_occurrence_source(row: Mapping[str, object], payload: Mapping[str, ob
         policy = payload.get("policy")
         if policy == "static_signal_review_v1":
             expected = "defenders.baselines.static"
+        elif policy == "fixed_playbook_v1":
+            expected = "defenders.baselines.playbook"
         elif policy in MATCHED_REVIEW_NAMES:
             expected = "harness.matched_review"
         elif policy in ("sensing_scheduled_v1", "sensing_contextual_v1"):

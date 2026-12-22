@@ -19,7 +19,6 @@ from pacd_sim.defenders.base import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import EvidenceReading
 from pacd_sim.harness.run import _build_policy
-from pacd_sim.hypotheses.sensitivity import MarkedDelivery
 from pacd_sim.metrics.attempt_safety import reconstructed_safety
 from pacd_sim.metrics.class_coverage import polymorphism_action_metrics
 from pacd_sim.metrics.control_responses import control_responses
@@ -39,6 +38,7 @@ from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_los
 from pacd_sim.metrics.telemetry_delay import DelayInput, matched_delay_input
 from pacd_sim.metrics.telemetry_quality import QualityInput, matched_quality_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
+from pacd_sim.reproducibility.attempt_evidence import direct_stat
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
     EmbeddedRegistryDigests,
@@ -68,10 +68,11 @@ from pacd_sim.reproducibility.policy_trace import PolicyTrace, verified_policy_t
 from pacd_sim.reproducibility.receipts import (
     HISTORICAL_CONTROL_FILE_INODE_CONTINUITY_ASSURED,
     IDENTITY_ASSURANCE_SCOPE,
+    ReceiptBinding,
     verify_execution_receipt,
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
-from pacd_sim.reproducibility.unit_validation import read_unit_validation
+from pacd_sim.reproducibility.unit_validation import pinned_unit_bytes, read_unit_validation
 from pacd_sim.schema import EnrolledUnitValidation, RunModeBinding, RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
@@ -156,6 +157,18 @@ class VerificationResult:
     fixture_scope: FixtureScope | None = None
     source_conflict: dict[str, object] | None = field(default=None, kw_only=True)
 
+    def withheld(self, reason: str) -> VerificationResult:
+        """Discard derived projections when the final observation no longer holds."""
+        return VerificationResult(
+            run_dir=self.run_dir,
+            valid=False,
+            errors=(reason,),
+            checked_files=self.checked_files,
+            raw_semantic_hash=None,
+            summary_semantic_hash=None,
+            receipt_path=self.receipt_path,
+        )
+
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
         value = {
@@ -221,15 +234,15 @@ class VerifiedSummary:
     """Raw-derived summary and optional sensor observations from the same verified snapshot."""
 
     episode: EpisodeRecord
+    completion: CompletionSnapshot | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     csv_sha256: str
     parquet_sha256: str
     observations: tuple[BaselineObservation, ...] = ()
     comparison_inputs: ComparisonInputs | None = None
     guarded_review: dict[str, object] | None = None
     evidence_readings: tuple[EvidenceReading, ...] = ()
-    sensitivity_input: tuple[tuple[MarkedDelivery, ...], int] | None = field(
-        default=None, kw_only=True
-    )
     coordination_evidence: CoordinationEvidence | None = None
     attempt_safety: dict[str, object] | None = None
     worker_resources: dict[str, object] | None = None
@@ -282,28 +295,6 @@ def _verified_evidence_readings(
             )
         )
     return tuple(readings)
-
-
-def _sensitivity_input(
-    readings: tuple[EvidenceReading, ...], rows: tuple[dict[str, object], ...]
-) -> tuple[tuple[MarkedDelivery, ...], int]:
-    """Join verified observations to their adjacent integrity marks, never their labels."""
-    marked = []
-    deliveries = (index for index, row in enumerate(rows) if row["event_type"] == "observation")
-    for reading, index in zip(readings, deliveries, strict=True):
-        evidence = rows[index + 1]
-        if (
-            evidence["event_type"] != "evidence"
-            or evidence["tick"] != reading.delivered_tick
-            or evidence["entity_id"] != rows[index]["entity_id"]
-        ):
-            raise ValueError("Unbound integrity mark in the verified evidence sequence")
-        integrity = json.loads(cast(str, evidence["payload_json"]))["integrity"]
-        marked.append(MarkedDelivery(reading=reading, integrity=integrity))
-    horizon = cast(float, rows[-1]["tick"])
-    if rows[-1]["event_type"] != "manifest" or int(horizon) != horizon:
-        raise ValueError("Sensitivity requires a verified integral observation horizon")
-    return tuple(marked), int(horizon)
 
 
 @dataclass(frozen=True)
@@ -438,6 +429,35 @@ def _revalidate_artifact_snapshots(
     return tuple(errors)
 
 
+@dataclass(frozen=True)
+class CompletionSnapshot:
+    """A short-lived verification result for the observed run, never a new receipt."""
+
+    workspace: Path
+    root: Path
+    artifacts: tuple[tuple[str, _ArtifactSnapshot], ...]
+    binding: ReceiptBinding
+    unit_pin: tuple[str, str] | None = None
+
+    def current(self) -> bool:
+        """Recheck every member and both controls after other observations finish."""
+        try:
+            if assert_existing_run_directory(self.root, self.workspace) != self.root:
+                return False
+            errors: list[str] = []
+            size, files = _aggregate_run_size(self.root, errors)
+            if errors or size > MAX_RUN_OUTPUT_BYTES or files != set(_REQUIRED_ARTIFACTS):
+                return False
+            if self.unit_pin is not None:
+                pinned_unit_bytes(self.workspace, *self.unit_pin)
+            if _revalidate_artifact_snapshots(dict(self.artifacts)):
+                return False
+            staging = self.workspace / "var/tmp" / (self.root.name + ".staging")
+            return direct_stat(staging) is None and self.binding.current(self.workspace, self.root)
+        except (OSError, ValueError, RuntimeError):
+            return False
+
+
 def _parse_sha256s(path: Path) -> dict[str, str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0] != f"# evidence_label={EVIDENCE_LABEL}":
@@ -511,7 +531,6 @@ def _verify_run_impl(
     include_coordination_evidence: bool = False,
     include_paired_inputs: bool = False,
     include_evidence_readings: bool = False,
-    include_sensitivity: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
     include_action_diversity: bool = False,
@@ -1371,12 +1390,13 @@ def _verify_run_impl(
             if include_negative_controls or include_control_responses
             else None
         )
-        readings = (
-            _verified_evidence_readings(raw_rows, ScenarioConfig.model_validate(scenario))
-            if include_evidence_readings or include_sensitivity
-            else ()
+        if receipt.binding is None:
+            return result.withheld("Execution receipt binding unavailable at completion"), None
+        completion = CompletionSnapshot(
+            workspace, root, tuple(artifact_snapshots.items()), receipt.binding, unit_validation
         )
-        return result, VerifiedSummary(
+        material = VerifiedSummary(
+            completion=completion,
             control_responses=control_responses(controls, raw_rows)
             if include_control_responses and controls is not None
             else None,
@@ -1414,10 +1434,11 @@ def _verify_run_impl(
             csv_sha256=artifact_snapshots["derived/episode_summary.csv"].sha256,
             parquet_sha256=artifact_snapshots["derived/episode_summary.parquet"].sha256,
             observations=observations,
-            evidence_readings=readings,
-            sensitivity_input=_sensitivity_input(readings, raw_rows)
-            if include_sensitivity
-            else None,
+            evidence_readings=_verified_evidence_readings(
+                raw_rows, ScenarioConfig.model_validate(scenario)
+            )
+            if include_evidence_readings
+            else (),
             guarded_review=guarded_review,
             coordination_evidence=CoordinationEvidence.from_verified(
                 canonical_config,
@@ -1470,6 +1491,9 @@ def _verify_run_impl(
             if include_comparison_inputs
             else None,
         )
+        if not completion.current():
+            return result.withheld("Completion evidence changed after receipt verification"), None
+        return result, material
     return result, None
 
 
@@ -1493,7 +1517,6 @@ def verify_run_with_summary(
     include_coordination_evidence: bool = False,
     include_paired_inputs: bool = False,
     include_evidence_readings: bool = False,
-    include_sensitivity: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
     include_action_diversity: bool = False,
@@ -1540,7 +1563,6 @@ def verify_run_with_summary(
             include_coordination_evidence=include_coordination_evidence,
             include_paired_inputs=include_paired_inputs,
             include_evidence_readings=include_evidence_readings,
-            include_sensitivity=include_sensitivity,
             include_switching_frequency=include_switching_frequency,
             include_switching_cost=include_switching_cost,
             include_action_diversity=include_action_diversity,

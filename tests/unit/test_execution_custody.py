@@ -9,7 +9,11 @@ import pytest
 from pacd_sim.actions.models import DefensiveAction
 from pacd_sim.environment.model import EnvironmentState, Identity, MissionFunction, Service, Session
 from pacd_sim.execution.broker import ExecutionResult, SimulatedExecutionBroker
-from pacd_sim.execution.verification import rollback_execution, verify_execution
+from pacd_sim.execution.verification import (
+    rollback_execution,
+    verification_confirms_result,
+    verify_execution,
+)
 from pacd_sim.governance.governor import (
     GovernanceContext,
     PolicyDecision,
@@ -155,6 +159,77 @@ def test_unbound_authority_cannot_use_or_consume_an_approval(
     ):
         _assert_refused(broker.execute(proposal, approval, before), approval, before)
     assert broker.execute(action, decision, state).executed
+
+
+def test_refreshing_the_state_digest_cannot_renew_a_backdated_action(
+    broker: SimulatedExecutionBroker, action: DefensiveAction, state: EnvironmentState
+) -> None:
+    original = _approval(broker, action, state)
+    now = state.at_tick(action.tick + 2)
+    retimed = broker.governor.evaluate(
+        action, mission_state=create_snapshot(now), context=GovernanceContext(tick=now.tick)
+    )
+    refreshed = _approval(broker, action, now)
+    assert refreshed.tick == original.tick < now.tick
+    assert refreshed.state_digest == canonical_sha256(now) != original.state_digest
+    with patch.object(broker, "_claim_action", wraps=broker._claim_action) as claims:
+        for approval in (original, retimed, refreshed):
+            attempt = broker.execute(action, approval, now)
+            _assert_refused(attempt, approval, now)
+            assert attempt.record.tick == now.tick
+        claims.assert_not_called()
+    assert "predates" in attempt.record.reason
+    checked = verify_execution(action, attempt, broker.governor)
+    assert checked.disposition is VerificationDisposition.NOT_APPLICABLE
+    assert verification_confirms_result(action, attempt, checked)
+
+
+def test_backdated_effect_fails_verification_even_with_matching_hashes(
+    broker: SimulatedExecutionBroker, action: DefensiveAction, state: EnvironmentState
+) -> None:
+    now = state.at_tick(action.tick + 2)
+    approval = _approval(broker, action, now)
+    presentation = broker.execute(action, approval, now)
+    after = (
+        now.isolate_session(action.target_id)
+        if action.action_type == "isolate_session"
+        else now.switch_sensing_profile(action.target_id)
+    )
+    record = presentation.record.model_copy(
+        update={
+            "disposition": ExecutionDisposition.EXECUTED,
+            "state_after": after,
+            "state_after_digest": canonical_sha256(after),
+        }
+    )
+    forged = ExecutionResult(state=after, record=record)
+    checked = verify_execution(action, forged, broker.governor)
+    assert checked.state_hashes_valid and not checked.expected_effect_observed
+    assert checked.disposition is VerificationDisposition.FAILED
+    assert "execution tick" in checked.reason
+    false_success = checked.model_copy(
+        update={"disposition": VerificationDisposition.VERIFIED, "expected_effect_observed": True}
+    )
+    assert not verification_confirms_result(action, forged, false_success)
+    recovery = rollback_execution(action, forged, broker.governor)
+    assert recovery.record.disposition is RollbackDisposition.NOT_ROLLED_BACK
+    assert recovery.state is after
+
+
+def test_authorized_action_can_advance_the_clock_once(
+    broker: SimulatedExecutionBroker, action: DefensiveAction, state: EnvironmentState
+) -> None:
+    later = action.model_copy(update={"tick": state.tick + 2})
+    approval = _approval(broker, later, state)
+    result = broker.execute(later, approval, state)
+    assert result.executed and result.record.tick == result.state.tick == later.tick
+    checked = verify_execution(later, result, broker.governor)
+    assert checked.disposition is VerificationDisposition.VERIFIED
+    assert verification_confirms_result(later, result, checked)
+    restored = rollback_execution(later, result, broker.governor)
+    assert restored.record.disposition is RollbackDisposition.ROLLED_BACK
+    assert restored.state == state
+    _assert_refused(broker.execute(later, approval, restored.state), approval, restored.state)
 
 
 def test_handler_error_does_not_reopen_the_action(

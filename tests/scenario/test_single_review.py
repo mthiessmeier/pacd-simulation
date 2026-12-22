@@ -257,6 +257,19 @@ def test_single_high_reading_preserves_the_response_and_the_benign_cost(
 
 
 @pytest.mark.negative
+def test_single_review_refuses_missing_failure_audit_before_ownership(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    original = _allocation(ws)
+    plan = ComparisonPlan.model_validate(original.model_dump(exclude={"failure_audit"}))
+    slot = plan.attempts[0]
+    refused = command(*_call(ws, slot, *_pin(ws, plan)), code=2)
+    assert "both roles" in refused["reason"]
+    assert not (ws.root / "var/invocations" / slot.invocation_id).exists()
+
+
+@pytest.mark.negative
 def test_refuse_wrong_launch_and_peer_allocation_before_ownership(
     isolated_workspace: IsolatedWorkspace, command: Command
 ) -> None:

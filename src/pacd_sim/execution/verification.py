@@ -30,8 +30,13 @@ class RollbackResult(StrictFrozenModel):
     record: RollbackRecord
 
 
-def _expected_tick(action: DefensiveAction, record: ExecutionRecord) -> int:
-    return max(record.state_before.tick, action.tick, record.policy_decision.tick)
+def _valid_execution_tick(action: DefensiveAction, record: ExecutionRecord) -> bool:
+    if type(record.tick) is not int:
+        return False
+    if record.executed:
+        return record.state_before.tick <= record.tick == action.tick == record.policy_decision.tick
+    # A stale presentation can be recorded later than its original authorization.
+    return record.tick == max(record.state_before.tick, action.tick, record.policy_decision.tick)
 
 
 def _result_tick(action: DefensiveAction, record: ExecutionRecord) -> int:
@@ -58,8 +63,8 @@ def stage_matches_execution(
         and stage.configuration_version == record.configuration_version
         and record.configuration_version == record.policy_decision.policy_version
         and type(stage.tick) is int
-        and type(record.tick) is int
-        and stage.tick == record.tick == _expected_tick(action, record)
+        and stage.tick == record.tick
+        and _valid_execution_tick(action, record)
     )
 
 
@@ -139,7 +144,7 @@ def _binding_error(
         return "policy decision schema does not match the candidate action"
     if record.executed and decision.disposition is not PolicyDisposition.APPROVE:
         return "executed transition lacks an APPROVE policy decision"
-    if type(record.tick) is not int or record.tick != _expected_tick(action, record):
+    if not _valid_execution_tick(action, record):
         return "execution tick is not bound to the action, decision, and before-state"
     states = (record.state_before, record.state_after, result.state)
     if any(state.configuration_version != action.configuration_version for state in states):

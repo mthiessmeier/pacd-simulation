@@ -108,7 +108,7 @@ def test_equal_visible_worlds_reset_and_independent_development_seed(
     assert benign["evidence_support"] == adverse["evidence_support"]
     tie = benign["evidence_support"]["steps"][1]
     assert tie["disposition"] == "tied_measurement"
-    assert tie["sources"][0]["observation_keys"] == [1, 2] and not tie["eligible_pairs"]
+    assert tie["sources"][0]["observation_keys"] == [1, 2] and "eligible_pairs" not in tie
     first, other, repeat = (
         command("evidence-trace", _run(ws, command, "sensor_fabric", seed), "--show-support")[
             "evidence_support"

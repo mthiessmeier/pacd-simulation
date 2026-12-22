@@ -1,5 +1,11 @@
 # Observation quality and guarded recovery
 
+The full local work includes additional mission summaries and belief
+sensitivity exercises. The routine projection keeps those methods, their
+tests and proposed rates on the separate development candidate for
+owner disposition. Its engineering outputs retain per-attempt facts and
+counts. No workflow, methodology or authority change is proposed here.
+
 The owner authorized one local successor to the completed passive delay campaign.
 The clock runs from 2026-12-22 02:38:52.3119185 UTC through 10:38:52.3119185 UTC,
 including delivery. The branch `codex/evidence-quality-20261222` starts from
@@ -21,8 +27,10 @@ includes supporting controls. It conveys no approval of metrics or closures.
 | Support and belief · R-WO-064, R-TM-012, R-TM-029, R-TM-030, R-TM-043, R-TM-059, R-MD-092 | WP00 authenticated prefix and WP03 staged evidence. WP11–14 for calibration decisions. | In evidence-trace and replay, contrast same-source repeats, unresolved ties, conflicts and stale observations. Check the exact update and forecast record before any label join. Hidden truth and future readings must have no effect on earlier inputs. Keep the estimator provisional. |
 | Guard and recovery · R-TM-020, R-TM-036, R-TM-037, R-TM-050, R-TM-051, R-WO-062, R-WO-063, R-EC-097, R-EC-099 | WP00, WP01, WP05, with WP03/06/07 context where applicable. Existing governor, simulated broker and verification contracts. | Dispatch a valid permit once. Reuse, mutate and retry after failure or rollback. Preserve refusal receipts and residual state. Challenge contradictory execution, verification and recovery identities in normal oversight and failed-run reconstruction. |
 | Guard regression · R-WO-066, R-EC-026, R-TM-033, R-TM-034, R-TM-039, R-TM-040, R-TM-048 | Same dependencies. Existing classes, policy versions, evidence levels and tier checks. | Deny external capability, hard prohibition, mismatched context and degraded authority. Test permitted neighbors. Preserve current authority, action vocabulary and rollback policy. |
-| Mission consequences · R-EC-095 and R-MD-086 | WP00/02 governed model errors, evaluator events and restoration clock. | Use registered plan metrics. Compare signed per-mission interruption, restoration, censoring and weighted loss by hand. Check offsetting aggregate discrepancies. Malformed input fails closed. |
 | Allocation and failures · R-FM-015, R-MD-112, R-MD-113, R-MD-117 | WP00/01/10 frozen plan and attempt identities. | Use the same plan across enrollment and metrics. Reject wrong producers, preserve incomplete evidence and bind an original failure separately from a valid retry. No denominator may shrink when a sidecar disappears. |
+
+The initial authorization on December 22 preceded the standing GitHub
+amendments. The following paragraph records that original scope.
 
 Only synthetic CPU `NON_REPORTABLE_DIAGNOSTIC` fixtures are eligible. No live
 systems, external actions, destructive operations, paid compute, security changes,
@@ -30,6 +38,14 @@ new execution authority, scientific freeze, reportability, formal closure or mer
 Keep #43 and R-MD-084 separate, honor #48 without inserting its acceptances here,
 and preserve R-MD-109 as partial. Historical access gaps and the first failure
 without a receipt remain material. Keep draft definitions draft.
+
+The subsequent owner instruction permits conditional integration of routine
+engineering after all applicable checks. Main inherited all 14 decisions in
+#48. The owner approved separate raw and independently verified outcomes
+for R-MD-084. Its full original acceptance demonstration is still required.
+Preserve R-MD-097 raw reconstruction. Check captured row identities against
+the parent run, episode and governing policy before allocating a retry.
+For R-EC-106 and R-FM-029 require the planned failure audit on both scripts.
 
 The lead integrates serially. Use independent development checkouts and scoped
 tests with retained negative and failed outcomes. At each commit pin the private
@@ -50,7 +66,6 @@ known null cases, follow the individual work orders.
 | Did the original observation still support a referral at execution? | [Review freshness](REVIEW_FRESHNESS.md) | Check every required reading. A later observation cannot refresh an earlier input. |
 | Did replay use only available evidence? | [Belief replay](BELIEF_REPLAY.md) and [calibration replay](CALIBRATION_REPLAY.md) | Reconstruct the issued forecast before scoring eligible outcomes. Keep missing and late labels separate. |
 | Did both specialists receive the same inputs? | [Specialist input checks](SPECIALIST_INPUT_PARITY.md) | Pin a comparison plan. Missing or inconsistent inputs withhold differences. |
-| What changes with a different mission model? | [Mission discrepancies](MISSION_DISCREPANCIES.md) | Inspect signed changes by mission and restoration censoring even when aggregate errors cancel. |
 | Can approval be reused? | [One-shot dispatch](EXECUTION_CUSTODY.md) and [governor controls](GOVERNOR_FAILURE_CONTROLS.md) | A review decision alone never grants dispatch. |
 | What happens if a control refuses? | [Irreversible request](NONREVERSIBLE_REFUSAL.md), [unavailable policy](POLICY_UNAVAILABILITY.md) and [refused restoration](REFUSED_ROLLBACK.md) | Distinguish the approved reviewer request, an actual permit, an effect and a measured recovery state. |
 | What can a failed worker prove? | [Failure observations](FAILED_ROLLBACK_OBSERVATION.md) and [retry evidence](RETRY_EVIDENCE.md) | Retain both slots. A worker error alone cannot establish residual state. |
@@ -65,9 +80,7 @@ the plan and its independently recorded digest.
 | Question | Diagnostic path | Source criteria and limits |
 | --- | --- | --- |
 | Which occurrence supplied this evidence? | [Occurrence identity](RAW_EVENT_PROVENANCE.md) and terminal evidence | R-MD-066/078/079/112. WP00/12. Match both raw formats and the invocation. A repeated seed can produce another occurrence. |
-| Did an opposite error conceal an outage? | [Mission distributions](MISSION_DISTRIBUTION.md) | R-MD-004/086, R-EC-095. WP00/02. Keep each mission and right-censored recovery alongside the aggregate. |
 | Did an old approval cause another effect? | [Refused presentations](AUTHORIZATION_REFUSALS.md) | R-EC-099, R-TM-020, R-WO-062. WP00/05. Retain the approval and the second refusal. |
-| Could relying on one source change a belief? | [Sensitivity](RELIABILITY_SENSITIVITY.md) | R-WO-064, R-TM-012/029/030/043. WP03. No fitted accuracy or statistical interval. |
 | What did each worker receive and consume? | [Resource audit](RESOURCE_AUDIT.md) | R-FM-022/055 and R-MD-102. WP00/10. Distinguish grants, charges and unavailable observations. |
 | When can a single reading help? | [Mirrored controls](SINGLE_REVIEW_CONTROLS.md) | R-EC-106 and R-FM-029. WP01/10. Preserve the benign twin and the response that costs more. |
 | Which episodes contain a hard failure? | The registered reader below | R-EC-102. WP00. Positive prefixes establish presence. Missing observations cannot establish safety. |
@@ -78,9 +91,8 @@ pacd-sim metrics --plan $Plan --plan-sha256 $Pin --hard-failures
 ```
 
 For each endpoint read the present, absent and unknown attempt IDs together.
-The occurrence fraction uses only attempts whose presence or absence can be
-established. Whole-episode and prefix tails report distinct distributions,
-including ties. An audited prefix that contains no violation cannot establish
+Observed counts retain ties at each threshold separately for whole episodes
+and verified prefixes. No new occurrence rate is defined. An audited prefix that contains no violation cannot establish
 an absence for the unseen suffix. A worker error alone cannot establish a
 violation. Legacy runs retain their run ID. Only occurrence-aware streams
 supply a raw episode ID. Without a governed catastrophe indicator this reader
@@ -106,9 +118,21 @@ case for each step. These rows expand the plan above within the same authority.
 | R-EC-094/096, R-MD-089/114/116 | WP00/01/05/06 and WP10/13 capture. A denied irreversible proposal has no effect. An unavailable evaluation cannot dispatch. A refusal of recovery needs an independently observed state to support a residual count. |
 | R-FM-017/022/025/026/027/030, R-MD-102 | WP00/01/10/11 and WP13 failure rules. Challenge roles and labels, actual component streams, metric identity, mode, resource units and paired exclusions. R-EC-052 supplies context. Keep unknown quotas and unavailable measurements explicit. |
 | R-MD-066/076/078/079 | WP00 and WP12 event contracts. Challenge occurrence, configuration, emitter and time on both peers. Verify the episode join through terminal evidence, including a failed attempt and a repeated seed. |
-| R-MD-004/086, R-EC-095 | WP00/02 mission measurements. Check adverse values beside the mean, signed discrepancies, ties and right-censored recoveries. Keep different models, conditions and repeated observations distinguishable. |
 
 The six autonomy tier meanings and transitions do not have a verified
 implementation contract in this evidence. R-TM-034/039/040 remain open.
 Reliability weights, estimation rules, thresholds and scientific approval
 remain separate decisions. These diagnostics establish no field performance.
+
+## Matched controls and measurement release
+
+The second projection links 19 requirements. The [controlled counterpart
+audit](CONTROLLED_COUNTERPARTS.md) records available evidence and unknown
+budgets. The [oversight comparison](OVERSIGHT_DELAY.md) and [fixed
+playbook](FIXED_PLAYBOOK.md) include denial, gap and timing controls.
+The [completion audit](COMPLETION_AUDIT.md) applies the owner interpretation.
+Use the [raw reconstruction matrix](RAW_COMPLETION_MATRIX.md) to check
+derivatives. Preserve all failed original invocations and the independent
+checks in [authorization refusals](AUTHORIZATION_REFUSALS.md).
+The [mixed example](../examples/guarded_attempts.md) recovers the useful
+joint walkthrough from the historical draft with current checks.

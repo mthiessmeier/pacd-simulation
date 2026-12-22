@@ -67,7 +67,11 @@ from pacd_sim.constants import (
     MODE_METRIC_FILE,
     MODEL_ERROR_METRIC_FILE,
     NONREVERSIBLE_REFUSAL_FILE,
+    OVERSIGHT_BASELINE_FILE,
+    OVERSIGHT_FILES,
     PASSIVE_SOURCE_FILES,
+    PLAYBOOK_BASELINE_FILE,
+    PLAYBOOK_FILES,
     POLICY_UNAVAILABLE,
     PROCESS_METRIC_FILE,
     REFUSED_ROLLBACK,
@@ -88,6 +92,7 @@ from pacd_sim.constants import (
     policy_file_for_scenario,
 )
 from pacd_sim.defenders.base import DefenderContext
+from pacd_sim.defenders.baselines.playbook import PLAYBOOK_VERSION, FixedPlaybook
 from pacd_sim.defenders.baselines.static import STATIC_REVIEW_VERSION
 from pacd_sim.defenders.observations import BaselineObservation, ReviewProposal
 from pacd_sim.defenders.pacd import corroboration
@@ -114,6 +119,16 @@ from pacd_sim.harness.matched_review import (
     MatchedReviewTeam,
     admit_matched_referrals,
     bind_specialist_delivery,
+)
+from pacd_sim.harness.oversight_delay import OVERSIGHT_CASES, check_oversight_plan
+from pacd_sim.harness.playbook import (
+    PLAYBOOK_CASES,
+    PLAYBOOK_POLICY_SHA256,
+    PLAYBOOK_ROLES,
+    check_playbook_plan,
+    playbook_candidate,
+    playbook_members,
+    playbook_script_matches,
 )
 from pacd_sim.harness.resources import process_peak
 from pacd_sim.harness.single_review import REVIEW_CASES, REVIEW_ROLES, check_single_review_plan
@@ -561,10 +576,40 @@ def _validate_sensing_sources(
             )
     declared = scenario.get("name")
     if (
+        scenario_file.name in PLAYBOOK_FILES
+        or (isinstance(declared, str) and declared in PLAYBOOK_CASES)
+        or baseline_file.name == PLAYBOOK_BASELINE_FILE
+        or baseline.get("name") == PLAYBOOK_VERSION
+    ):
+        configs = repository / "configs"
+        if (
+            scenario_file != configs / "scenarios" / f"{declared}.yaml"
+            or not diagnostic_pair_supported(scenario_file.name, baseline_file.name)
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline_file.name not in PLAYBOOK_ROLES
+            or baseline.get("name") != PLAYBOOK_ROLES[baseline_file.name]
+            or not playbook_script_matches(scenario, baseline.get("name"))
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError("Playbook requires its exact script, policy and role")
+    if (
         scenario_file.name in WEAK_NEED_FILES
         and canonical_sha256(scenario) != VARIATION_CASES[scenario_file.stem].scenario_sha256
     ):
         raise ConfigurationError("Variation control requires its exact sensing script")
+    oversight = OVERSIGHT_CASES.get(scenario_file.stem)
+    if oversight is not None or (isinstance(declared, str) and declared in OVERSIGHT_CASES):
+        configs = repository / "configs"
+        if (
+            oversight is None
+            or scenario_file != configs / "scenarios" / f"{declared}.yaml"
+            or canonical_sha256(scenario.get("guarded_review")) != oversight.oversight_sha256
+            or canonical_sha256(scenario) != oversight.scenario_sha256
+            or baseline_file != configs / "defenders" / OVERSIGHT_BASELINE_FILE
+            or baseline.get("name") != corroboration.POLICY
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError("Oversight control requires its exact script and role")
     single = REVIEW_CASES.get(scenario_file.stem)
     if single is not None or (isinstance(declared, str) and declared in REVIEW_CASES):
         configs = repository / "configs"
@@ -904,6 +949,11 @@ def _validate_loaded_configuration_bundle(
         raise ConfigurationError(f"Invalid configuration field {field}: {issue['msg']}") from error
 
     protocol_version = inputs.scenario.protocol_version
+    if inputs.baseline.name == PLAYBOOK_VERSION or inputs.scenario.name in PLAYBOOK_CASES:
+        if not playbook_script_matches(scenario, inputs.baseline.name):
+            raise ConfigurationError("Playbook requires its exact script and role")
+        if canonical_sha256(policy_config) != PLAYBOOK_POLICY_SHA256:
+            raise ConfigurationError("Playbook requires the original diagnostic policy")
     if inputs.scenario.name == Path(NONREVERSIBLE_REFUSAL_FILE).stem:
         # Keep the probe adjacent to its same-target reversible control. The
         # governor still independently evaluates all four requests below.
@@ -1046,12 +1096,22 @@ def validate_diagnostic_configuration_files(
         else metric_definition
     )
     for other_defender in DIAGNOSTIC_BASELINE_FILES:
+        if (
+            other_defender == PLAYBOOK_BASELINE_FILE
+            and defender_file != PLAYBOOK_BASELINE_FILE
+            and scenario_file not in PLAYBOOK_FILES
+        ):
+            continue  # Earlier producer checkouts do not need the opt-in condition.
         defender_path = repository / "configs" / "defenders" / other_defender
         definition = load_yaml_config(_assert_controlled_config(defender_path, repository))
         applicable_metrics = (
             metric_definition if other_defender in MATCHED_REVIEW_FILES else ordinary_metrics
         )
         for other_scenario in DIAGNOSTIC_SCENARIO_FILES:
+            if other_scenario in PLAYBOOK_FILES and scenario_file not in PLAYBOOK_FILES:
+                continue
+            if other_scenario in OVERSIGHT_FILES and scenario_file not in OVERSIGHT_FILES:
+                continue  # Earlier producers do not require the matched timing scripts.
             if other_scenario in WEAK_NEED_FILES and scenario_file not in WEAK_NEED_FILES:
                 continue  # Legacy preflights do not depend on the weak-need scripts.
             if other_scenario in SINGLE_REVIEW_FILES and scenario_file not in SINGLE_REVIEW_FILES:
@@ -2056,7 +2116,9 @@ def _run_diagnostic_worker(
                 else review_queue(guarded, observe)
             )
         condition = _expect_string(baseline_definition["name"], "defender name")
-        if condition in MATCHED_REVIEW_NAMES:
+        playbook = FixedPlaybook() if condition == PLAYBOOK_VERSION else None
+        playbook_control = playbook is not None or scenario_settings.name in PLAYBOOK_CASES
+        if condition in MATCHED_REVIEW_NAMES or playbook_control:
             check_matched_detector(telemetry, scenario_settings, selected_seed)
         team = (
             MatchedReviewTeam(coordinated=condition == "review_coordinated_v1")
@@ -2282,6 +2344,24 @@ def _run_diagnostic_worker(
                         "proposed"
                         if candidate
                         else ("duplicate_suppressed" if gate_suppressed else "abstained")
+                    )
+                    defender_id = condition
+                    decision_type = "baseline_decision"
+                elif playbook_control:
+                    subject = observation.identity_id or observation.target_id
+                    reading = bind_specialist_delivery(
+                        sensor_reading(observation),
+                        tick=observation.tick,
+                        subject_id=None if subject == "synthetic-unknown" else subject,
+                        signal=observation.signal,
+                    )
+                    candidate, outcome, detail = playbook_candidate(
+                        reading, ordinal, protocol_version, playbook
+                    )
+                    decision_source = (
+                        "defenders.baselines.playbook"
+                        if playbook is not None
+                        else "defenders.baselines.static"
                     )
                     defender_id = condition
                     decision_type = "baseline_decision"
@@ -3119,6 +3199,14 @@ def _prepare_invocation(
         if canonical_sha256(_canonical_bundle(protocol_version, *inputs, metrics)) != expected:
             raise ConfigurationError(f"{label} control configuration differs")
 
+    if str(scenario["name"]) in OVERSIGHT_CASES:
+        check_oversight_plan(plan, planned_attempt)
+        for name, timing in OVERSIGHT_CASES.items():
+            check_member(name, OVERSIGHT_BASELINE_FILE, timing.config_sha256, "Oversight")
+    if str(scenario["name"]) in PLAYBOOK_CASES:
+        check_playbook_plan(plan, planned_attempt)
+        for name, role, digest in playbook_members():
+            check_member(name, role, digest, "Playbook")
     if check_variation_plan(plan, planned_attempt, str(scenario["name"])):
         for name, regime in VARIATION_CASES.items():
             for role, digest in zip(VARIATION_BASELINE_FILES, regime.config_sha256, strict=True):

@@ -82,16 +82,16 @@ does not assert consumption of a random draw. A contrast needs the same
 common inputs and stream identities. One absent partner withholds its own
 change. An absent reference withholds every change in that group.
 
-Each change subtracts the clear reading count or outcome count from the
-corresponding intervention count. The signal-change fraction compares
-the same sensor and event only when delivered in both cases. Its value is
-undefined for a blackout. The per-sensor loss fraction uses in-window
-opportunities. The quiet fraction uses deliveries. A tick with nothing
-due is separate from a due reading lost before delivery.
+The two differences compare delivered and submitted counts with the clear
+control. `paired_deliveries` counts sensor and event pairs delivered on both
+sides. `different_signals` counts unequal signals among those pairs. A
+blackout supplies no pairs. Per-sensor counts distinguish uncovered, late,
+lost, quiet and delivered readings. A tick with nothing due is separate
+from a due reading lost before delivery.
 
 The attribution rows bind the exact delivery, evidence, decision and
 candidate history. In the shipped denial controls no approved execution
-occurs. The resulting stale execution fraction is undefined. Absence of
+occurs. Both fresh and stale execution counts remain zero. Absence of
 a candidate or an execution does not establish use of fresh evidence.
 
 ### Independent arithmetic

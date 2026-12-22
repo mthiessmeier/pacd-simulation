@@ -49,7 +49,7 @@ def test_tied_source_does_not_add_pairs_and_disagreement_cannot_cast_two_votes()
     steps = _steps(first, high, echo, echo, opposite, first, renewal)
     assert steps[0]["comparison"] == "insufficient"
     for step in steps[1:4]:
-        assert step["eligible_pairs"] == 1
+        assert "eligible_pairs" not in step and len(step["sources"]) == 2
         assert step["contrary_source_pairs"] == [[14, 32]]
         assert step["comparison"] == "contrary"
     assert steps[1]["sources"][1]["observation_keys"] == [1]
@@ -65,13 +65,13 @@ def test_tied_source_does_not_add_pairs_and_disagreement_cannot_cast_two_votes()
             "band": "unresolved",
         }
         assert step["comparison"] == "unresolved"
-        assert step["eligible_pairs"] == 0 and not step["contrary_source_pairs"]
+        assert not step["contrary_source_pairs"]
         assert step["signal_range"] == [0.25, 0.9]
     latest = steps[-1]
     assert latest["disposition"] == "newer_measurement"
     assert latest["superseded_observation_keys"] == [1, 3, 4]
     assert latest["comparison"] == "no_observed_conflict"
-    assert latest["eligible_pairs"] == 1 and latest["signal_range"] == [0.5, 0.75]
+    assert len(latest["sources"]) == 2 and latest["signal_range"] == [0.5, 0.75]
 
 
 def test_exact_signal_boundaries_and_unresolved_tie_do_not_hide_other_contrary_sources() -> None:
@@ -84,9 +84,9 @@ def test_exact_signal_boundaries_and_unresolved_tie_do_not_hide_other_contrary_s
     )
     assert [s["band"] for s in steps[1]["sources"]] == ["intermediate", "intermediate"]
     assert steps[2]["comparison"] == "no_observed_conflict"
-    assert steps[3]["eligible_pairs"] == 6
+    assert len(steps[3]["sources"]) == 4 and steps[3]["contrary_source_pairs"] == [[3, 4]]
     assert steps[4]["sources"][1]["band"] == "unresolved"
-    assert steps[4]["eligible_pairs"] == 3
+    assert [s["source_key"] for s in steps[4]["sources"] if s["band"] != "unresolved"] == [1, 3, 4]
     assert steps[4]["contrary_source_pairs"] == [[3, 4]]
     assert steps[4]["comparison"] == "contrary"
 

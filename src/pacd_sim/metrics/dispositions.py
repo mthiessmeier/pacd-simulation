@@ -8,7 +8,6 @@ from typing import NotRequired, TypedDict, cast
 from pacd_sim.configuration import SensingOperatorConfig
 from pacd_sim.metrics.fractions import Fraction as Fraction
 from pacd_sim.metrics.fractions import fraction as fraction
-from pacd_sim.metrics.mission_discrepancies import mission_discrepancies
 from pacd_sim.metrics.native_mission import NativeMission
 from pacd_sim.metrics.recovery_distribution import recovery_distribution
 from pacd_sim.metrics.summarize import (
@@ -32,7 +31,6 @@ class EpisodeDispositions(TypedDict):
     calibration: NotRequired[dict[str, object]]
     sampled_burden: NotRequired[dict[str, object]]
     mission_model_sensitivity: NotRequired[dict[str, object]]
-    mission_discrepancies: NotRequired[dict[str, object]]
     mission_measurements: NotRequired[dict[str, object]]
     recovery_distribution: NotRequired[dict[str, object]]
     worker_resources: NotRequired[dict[str, object]]
@@ -197,14 +195,6 @@ def guarded_review_metrics(
             "mission_unavailability": mission,
         }
     return result
-
-
-def with_mission_discrepancies(metrics: EpisodeDispositions) -> EpisodeDispositions:
-    """Only the verified, enrolled model-error study supplies comparison observations."""
-    source = metrics.get("mission_model_sensitivity")
-    if source is None:
-        return metrics
-    return {**metrics, "mission_discrepancies": mission_discrepancies(source)}
 
 
 def with_recovery_distribution(metrics: EpisodeDispositions) -> EpisodeDispositions:

@@ -1,7 +1,6 @@
 """Subject-level support visible at each delivery, without inferring sensor independence."""
 
 from itertools import combinations
-from math import comb
 from typing import Final
 
 from pacd_sim.evidence.context import MAX_AGE_TICKS, EvidenceReading, evidence_trace_with_readings
@@ -84,7 +83,6 @@ def _snapshot(sources: _Sources, clock: int) -> dict[str, object]:
     return {
         "sources": groups,
         "signal_range": [min(signals), max(signals)] if signals else None,
-        "eligible_pairs": comb(len(resolved), 2),
         "contrary_source_pairs": contrary,
         "comparison": comparison,
     }

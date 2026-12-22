@@ -57,7 +57,7 @@ Standalone regeneration checks the delivery, sensor opportunity, evidence, subje
 
 ## Shipped condition definitions
 
-The condition already has a native manifest digest and a retained canonical definition. The `--show-episode-provenance` verifier recovers its name, schema version and digest. The condition-catalog regression resolves each of the ten governed diagnostic YAML files at the producer commit, calculates its canonical SHA-256 independently, challenges its planned condition before allocation, then verifies the correct planned invocation. The eight original study conditions in FM-006 through FM-013 have separate behavior and fairness criteria. R-MD-101 remains partial for that original roster.
+The condition already has a native manifest digest and a retained canonical definition. The `--show-episode-provenance` verifier recovers its name, schema version and digest. The condition-catalog regression resolves each governed diagnostic defender YAML file in `DIAGNOSTIC_BASELINE_FILES` at the producer commit, calculates its canonical SHA-256 independently, challenges its planned condition before allocation, then verifies the correct planned invocation. The eight original study conditions in FM-006 through FM-013 have separate behavior and fairness criteria. R-MD-101 remains partial for that original roster.
 
 ## Embedded registry identities
 

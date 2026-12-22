@@ -9,7 +9,6 @@ from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import PASSIVE_QUALITY
 from pacd_sim.evidence.context import MAX_AGE_TICKS
-from pacd_sim.metrics.fractions import fraction
 from pacd_sim.metrics.telemetry_delay import passive_measurement
 from pacd_sim.reproducibility.canonical import canonical_sha256, derive_component_seed
 
@@ -90,10 +89,6 @@ def _source_counts(measurement: _Row) -> list[dict[str, object]]:
                         "submitted_candidates",
                     )
                 },
-                "loss_fraction": fraction(count["lost"], due, "fraction_of_due_readings"),
-                "quiet_fraction": fraction(
-                    count["quiet_delivered"], count["delivered"], "fraction_of_deliveries"
-                ),
             }
         )
     return result
@@ -247,7 +242,7 @@ def _point(
 
 
 def _contrast(reference: _Row, point: _Row) -> dict[str, object]:
-    """Use only paired observed signals, keeping absence out of the agreement denominator."""
+    """Compare only observed signal pairs. Never turn absence into a signal."""
     if reference["eligibility"] != "observed":
         return {"status": "reference_unavailable", "change": None}
     if point["eligibility"] != "observed":
@@ -264,29 +259,12 @@ def _contrast(reference: _Row, point: _Row) -> dict[str, object]:
         if first["status"] == second["status"] == "delivered":
             paired += 1
             changed += int(first["signal"] != second["signal"])
-    deltas = {
-        key: case[key] - base[key]
-        for key in (
-            "delivered",
-            "quiet_delivered",
-            "lost",
-            "censored",
-            "fresh_at_delivery",
-            "stale_at_delivery",
-            "submitted_candidates",
-        )
-    }
-    for key in ("candidates", "review_responses", "executions"):
-        deltas["stale_" + key] = (
-            case["attribution"][key]["stale"] - base["attribution"][key]["stale"]
-        )
-    deltas["failed_integrity"] = sum(
-        sensor["failed_integrity"] for sensor in case["by_sensor"]
-    ) - sum(sensor["failed_integrity"] for sensor in base["by_sensor"])
+    deltas = {key: case[key] - base[key] for key in ("delivered", "submitted_candidates")}
     return {
         "status": "matched",
         "change": deltas,
-        "changed_signal_fraction": fraction(changed, paired, "fraction_of_paired_deliveries"),
+        "paired_deliveries": paired,
+        "different_signals": changed,
     }
 
 
@@ -338,7 +316,6 @@ def telemetry_quality(
         )
     return {
         "format": "pacd-passive-telemetry-quality-v1",
-        "metric_id": "GEN-003",
         "reference": _REFERENCE,
         "condition": _CONDITION,
         "direction": "intervention_minus_reference",

@@ -35,7 +35,8 @@ configuration digests for each case. The canonical digest of
 `REVIEW_CASES` is
 `f2926a99b68ce5fa071cfdc6be1c2649e23c981ab9341c3b1d2aa8ccce1731b1`.
 The plan separately pins the producer revision, role, mode and invocation
-identities. Keep both labels in the same plan. The four controls may coexist
+identities. Both roles on both scripts require `raw_prefix_v1` before
+ownership. Retain failed prefixes separately. Keep both labels in the same plan. The four controls may coexist
 with unrelated cells. They use ordinary controlled comparison slots. The
 specialist coordination comparison has a different eligibility rule.
 

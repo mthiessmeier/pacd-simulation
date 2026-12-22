@@ -25,6 +25,22 @@ The evidence establishes a freshness mismatch. The broker has no separate
 review-expiry rule. Both refusals leave the supplied state unchanged and
 suspend subsequent dispatch. The original decision remains `APPROVE`.
 
+## Direct presentation after reevaluation
+
+The [execution checks](../../tests/unit/test_execution_custody.py) also
+present a tick-2 action directly against a tick-4 state for each simulated
+handler. Reevaluation can bind the new state digest while keeping the
+original action and approval tick. The broker refuses that approval before
+claiming the action ID. The record retains the decision, the refusal at
+tick 4 and the unchanged state. A matching refusal verifies as
+`NOT_APPLICABLE`.
+
+An executed transition must occur at the action and decision tick, at or
+after the supplied state's tick. Verification rejects a later claimed
+effect even when its state hashes match. A tick-4 action may still advance
+a tick-2 state to tick 4 once. Restoring the original state leaves the
+action ID consumed.
+
 ## Reproduce
 
 Use a clean diagnostic checkout and the frozen local environment. In the

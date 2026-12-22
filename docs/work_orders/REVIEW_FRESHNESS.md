@@ -2,7 +2,7 @@
 
 **R-MD-049 · draft CAL-006 · R-WO-064 · R-TM-011/012/029/043 · R-EC-027**
 
-This evaluator view applies the [existing clock and denominators](SENSING_FRESHNESS_ATTRIBUTION_v1.0.md)
+This evaluator view applies the [existing three-tick clock](SENSING_FRESHNESS_ATTRIBUTION_v1.0.md)
 to two guarded review conditions. Only a completely verified local
 `NON_REPORTABLE_DIAGNOSTIC` episode can contribute. Use one of these forms
 in the project environment.
@@ -41,8 +41,9 @@ unsupported conditions keep their existing representation. The separate
 Subtract the original measurement tick from each stage tick. Every required
 age must be at most three for a fresh classification. If any age exceeds
 three, complete support is stale. Incomplete attribution stays unknown.
-The fraction divides stale by fresh plus stale and is null at zero known
-actions. A disallowed or unverifiable episode supplies no fraction.
+The trace reports separate fresh, stale and unknown counts and the
+underlying records. It defines no additional stage rate. A disallowed or
+unverifiable episode supplies no completed measurement.
 
 ## Checks by hand
 

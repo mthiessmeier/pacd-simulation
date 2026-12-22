@@ -32,11 +32,23 @@ Read individual results with `pacd-sim verify RUN_DIR --show-sensor-coverage --s
 
 For each development seed, compare the nominal fabric with a two-tick increase to each of the six source delays. Nominal includes fixed loss probabilities and original delays. Only the fixture name and the validated delays are removed from the context digest. Code, ordered event script, condition, registry and seed also have to match. A completed slot needs a verified receipt, plan binding and sensing evidence profile. Failed, invalid and absent slots remain in the denominator. A repeat checks semantic identity and adds no independent sample. Discordant repeats or a mismatched partner withhold the contrast. The separate loss grid and default metrics remain unchanged.
 
-Use the two denominators for different questions. `delivery_fraction` measures
-the fraction received among readings due within the horizon. `arrived_by_horizon`
-uses every covered acquisition, including those still in transit. A reading
-pushed beyond the cutoff can reduce the second measure while the first rises.
-Never assign it a zero signal or infer its eventual delivery.
+For R-MD-084 the terminal raw event records how generation ended. Only
+independent verification of the planned attempt, including its current
+receipt and required evidence, permits completed-only measurements.
+After reading all slots the register checks earlier completions again. A
+changed receipt or artifact invalidates that slot and withholds its contrasts.
+If a plan or completion changes during report assembly, the command refuses
+the report. These checks detect drift at read boundaries. They do not lock
+the workspace against concurrent writers. R-MD-097 retains reconstruction
+from raw events alone.
+
+The existing `delivery_fraction` uses only readings due within the horizon.
+Check the covered, due, delivered and censored counts alongside it. For
+development seed 424243, delivery falls from eleven readings to ten as the
+number due falls from twelve to ten. All fourteen covered acquisitions stay
+visible. A higher fraction among due readings can accompany fewer deliveries.
+Never assign a signal to a censored acquisition or infer eventual delivery.
+The comparison reports differences in delivered and submitted counts only.
 
 The horizon includes tick eight. Expect four uncovered opportunities out of eighteen. Of fourteen covered opportunities, twelve are due by the nominal horizon and ten after the shift. Cloud A and mission C cross the horizon. A censored opportunity has no observed loss or signal. An in-window loss is distinct from no reading due. Only a delivered signal at or below 0.25 counts as quiet under the existing developmental CAL-005 cutoff. Age is measured from source acquisition. The retained three-tick window includes age three.
 
@@ -45,9 +57,10 @@ belief update and static decision. R-TM-012 and R-WO-064 use the age of this
 specific reading at each stage, even if another reading arrived later. A
 duplicate-suppressed decision has no action. A candidate can receive a
 governor disposition, broker refusal, recorded verification and pending
-review. Only explicit approvals and denials enter the response denominator.
-Only confirmed executions enter the execution denominator. A stale fraction
-with no observations is undefined. Approval alone cannot override a changed
+review. The response counts identify explicit approvals and denials. Pending
+events and refusals remain in the event history. Confirmed executions are
+counted separately. The engineering trace reports fresh and stale counts
+without defining a static stage rate. Approval alone cannot override a changed
 prestate. The opposite-response fixture tests that check outside the matched
 cohort. These retrospective diagnostics leave draft CAL-006 (R-MD-049)
 and all decision policies unchanged.

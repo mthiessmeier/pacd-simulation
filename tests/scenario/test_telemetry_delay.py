@@ -22,6 +22,126 @@ from .test_approval_burden import Command
 FLAG = "--telemetry-delay"
 
 
+@pytest.mark.negative
+def test_a_pair_requires_both_receipts_at_release(
+    isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pacd_sim.metrics import registered
+    from pacd_sim.reproducibility.receipts import receipt_path_for
+
+    ws = isolated_workspace
+    planner = runpy.run_path(str(REPO_ROOT / "docs/work_orders/passive_plan.py"))
+    complete = planner["passive_plan"](ws.repo_root)
+    plan = ComparisonPlan.model_validate(
+        complete.model_dump() | {"attempts": [a.model_dump() for a in complete.attempts[2:4]]}
+    )
+    args, launch = _enroll(ws, plan, command)
+    launch(0)
+    launch(1)
+    left, right = (receipt_path_for(ws.root, a.invocation_id) for a in plan.attempts)
+    a, b = left.read_bytes(), right.read_bytes()
+    assert a != b
+    right.write_bytes(a)
+    read = ["metrics", *args, FLAG, "--terminal-evidence"]
+    initial = command(*read)
+    assert [o["status"] for o in initial["attempts"]] == ["COMPLETED", "INVALID"]
+    observe = registered._observe
+
+    def switch(*args: Any, **kwargs: Any) -> registered.Outcome:
+        if args[0] == plan.attempts[1]:
+            assert left.read_bytes() == right.read_bytes() == a
+            left.write_bytes(b)
+            right.write_bytes(b)
+        return observe(*args, **kwargs)
+
+    monkeypatch.setattr(registered, "_observe", switch)
+    result = command(*read)
+    assert left.read_bytes() == right.read_bytes() == b
+    first, last = result["attempts"]
+    assert first["status"] == "INVALID" and first["metrics"] is None
+    assert last["status"] == "COMPLETED" and last["metrics"] is not None
+    assert first["terminal_evidence"]["completed_measurements_eligible"] is False
+    assert last["terminal_evidence"]["completed_measurements_eligible"] is True
+    curve = result["telemetry_delay"]["curves"][0]
+    assert curve["status"] == "unobserved_nominal"
+    assert all(p["change_from_nominal"] is None for p in curve["points"])
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("member", ["receipt", "summary", "plan"])
+@pytest.mark.parametrize("phase", ["observe", "render"])
+def test_passive_release_rechecks_earlier_evidence(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    member: str,
+) -> None:
+    from pacd_sim.metrics import registered
+    from pacd_sim.metrics.telemetry_delay import telemetry_delay
+    from pacd_sim.reproducibility.receipts import receipt_path_for
+
+    ws = isolated_workspace
+    planner = runpy.run_path(str(REPO_ROOT / "docs/work_orders/passive_plan.py"))
+    full = planner["passive_plan"](ws.repo_root)
+    plan = ComparisonPlan.model_validate(
+        full.model_dump() | {"attempts": [a.model_dump() for a in full.attempts[2:4]]}
+    )
+    options, launch = _enroll(ws, plan, command)
+    nominal = launch(0)
+    launch(1)
+    read = ["metrics", *options, FLAG]
+    prior = command(*read)
+    points = prior["telemetry_delay"]["curves"][0]["points"]
+    assert points[1]["change_from_nominal"]["delivered"] == -1
+    path = {
+        "receipt": receipt_path_for(ws.root, plan.attempts[0].invocation_id),
+        "summary": nominal / "derived/episode_summary.csv",
+        "plan": Path(options[1]),
+    }[member]
+    data = path.read_bytes()
+    calls = 0
+    observe = registered._observe
+    render = telemetry_delay
+
+    def change() -> None:
+        assert data[0] != 33
+        path.write_bytes(b"!" + data[1:])
+
+    def moved(*args: Any, **kwargs: Any) -> registered.Outcome:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            change()
+        return observe(*args, **kwargs)
+
+    def late(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = render(*args, **kwargs)
+        change()
+        return result
+
+    if phase == "observe":
+        monkeypatch.setattr(registered, "_observe", moved)
+    else:
+        monkeypatch.setattr(registered, "telemetry_delay", late)
+    if member == "plan" or phase == "render":
+        refused = command(*read, code=2)
+        assert refused["status"] == "INVALID" and "changed" in refused["reason"]
+        assert (
+            not {"attempts", "observed_counts", "telemetry_delay", "report_sha256"} & refused.keys()
+        )
+    else:
+        report = command(*read)
+        left, right = report["attempts"]
+        assert left["status"] == "INVALID" and left["metrics"] is None
+        assert right["status"] == "COMPLETED" and right["metrics"] is not None
+        assert report["completion_fraction"]["denominator"] == 2
+        first, second = report["telemetry_delay"]["curves"][0]["points"]
+        assert first["observed"] is None and second["observed"] is not None
+        assert first["change_from_nominal"] is second["change_from_nominal"] is None
+    assert path.read_bytes() != data
+
+
 def _enroll(
     ws: IsolatedWorkspace, plan: ComparisonPlan, command: Command
 ) -> tuple[list[str], Callable[[int], Path]]:
@@ -185,6 +305,7 @@ def test_both_seeds_and_incomplete_controls(
         "COMPLETED",
     ]
     assert all(report["attempts"][i]["metrics"] is None for i in (5, 6))
+    assert "metric_id" not in grid
     assert [c["seed"] for c in grid["curves"]] == [424242, 424243]
     for curve, deliveries, stale in zip(
         grid["curves"], ((9, 7), (11, 10)), ((1, 2), (1, 4)), strict=True
@@ -194,8 +315,11 @@ def test_both_seeds_and_incomplete_controls(
             data = point["observed"]
             assert point["additional_delay_ticks"] == 2 * i
             assert data["scheduled_within_horizon"] == 12 - 2 * i
-            assert data["covered"] == data["arrived_by_horizon"]["denominator"] == 14
-            assert data["arrived_by_horizon"]["numerator"] == deliveries[i]
+            assert data["covered"] == 14
+            assert "arrived_by_horizon" not in data
+            assert data["delivery_fraction"]["denominator"] == 12 - 2 * i
+            assert data["delivery_fraction"]["numerator"] == deliveries[i]
+            assert data["covered"] == data["scheduled_within_horizon"] + data["censored"]
             assert data["not_covered"] == 4 and data["censored"] == 2 + 2 * i
             assert data["delivered"] == deliveries[i] and data["lost"] == 12 - 2 * i - deliveries[i]
             assert data["quiet_delivered"] == 2 and data["submitted_candidates"] == 3
@@ -206,7 +330,10 @@ def test_both_seeds_and_incomplete_controls(
             assert trace["candidates"]["fresh"] == trace["candidates"]["total"] == 3
             assert trace["review_responses"]["stale"] == trace["review_responses"]["total"] == 2
             assert trace["executions"]["total"] == 0
-            assert trace["executions"]["stale_fraction"]["value"] is None
+            for stage in ("candidates", "review_responses", "executions"):
+                counts = trace[stage]
+                assert set(counts) == {"total", "fresh", "stale"}
+                assert counts["total"] == counts["fresh"] + counts["stale"]
             submitted = [r for r in trace["readings"] if r["candidate_action_id"]]
             assert len(submitted) == 3
             assert any(
@@ -231,7 +358,10 @@ def test_both_seeds_and_incomplete_controls(
                     assert stages[-1]["age_ticks"] == original_age + 2 * i + 4
                     assert stages[-1]["freshness"] == "stale"
                     assert stages[-1]["request_digest"] == stages[-2]["request_digest"]
-            assert point["change_from_nominal"]["delivered"] == deliveries[i] - deliveries[0]
+            assert point["change_from_nominal"] == {
+                "delivered": deliveries[i] - deliveries[0],
+                "submitted_candidates": 0,
+            }
     for wrong in ([str(runs[0])], args[:2], [*args[:3], "a" * 64]):
         denied = command("metrics", *wrong, FLAG, code=2)
         assert denied["status"] == "INVALID" and "telemetry_delay" not in denied
@@ -335,7 +465,7 @@ def test_separate_approved_fixture_traces_actual_execution(
     assert second[-1]["timely"] is True and second[-1]["prestate_matches"] is False
     assert second[-1]["reviewed_action_id"] and second[-1]["execution_id"] is None
     assert third[-1]["outcome"] == "refused"
-    assert joined["executions"]["stale_fraction"]["value"] == 1.0
+    assert joined["executions"] == {"total": 1, "fresh": 0, "stale": 1}
     assert delayed["observed"]["attribution"]["executions"]["total"] == 0
     executed = [
         e

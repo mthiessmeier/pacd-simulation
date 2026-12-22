@@ -118,6 +118,8 @@ class SimulatedExecutionBroker:
             reason = "governor authorization does not bind the supplied environment state"
         elif decision.disposition is not PolicyDisposition.APPROVE:
             reason = "non-approved governor disposition cannot execute"
+        elif decision.tick < state.tick:
+            reason = "governor authorization predates the supplied environment state"
         elif action.requested_authority != "automatic":
             reason = "only automatic-authority diagnostic actions may execute"
         elif not action.reversible:

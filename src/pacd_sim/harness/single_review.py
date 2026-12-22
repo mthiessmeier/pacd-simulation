@@ -91,6 +91,7 @@ def check_single_review_plan(plan: ComparisonPlan, selected: PlannedAttempt) -> 
     expected = _members(selected.expected.code_commit)
     if (
         plan.format != "pacd-development-comparison-plan-v3"
+        or plan.failure_audit != "raw_prefix_v1"
         or len(rows) != len(expected)
         or any(a.comparison_mode != "controlled" or a.seed != _SEED for a in rows)
         or {canonical_sha256(a.expected) for a in rows} != {canonical_sha256(e) for e in expected}

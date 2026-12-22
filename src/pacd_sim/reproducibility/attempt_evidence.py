@@ -19,7 +19,7 @@ from pacd_sim.reproducibility.failed_peers import (
     decode_failed_peers,
     read_failed_peers,
 )
-from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
+from pacd_sim.reproducibility.manifest import RunManifest, occurrence_episode_id, strict_json_loads
 from pacd_sim.reproducibility.parquet_bounds import (
     _parquet_identity_is_stable,
     _StableParquetIdentity,
@@ -280,7 +280,18 @@ def _check_retry_capture(
     }
     if "raw_event_format" in schema.names:
         required.update(raw_event_format=raw_format, configuration_hash=capture.config_sha256)
+    if "episode_id" in schema.names:
+        required["episode_id"] = occurrence_episode_id(run.run_id)
+    policy_version = ""
     if "scenario_id" in schema.names:
+        # Use the same policy builder as the writer and completed-run verifier.
+        # The harness also calls this module when allocating a retry.
+        from pacd_sim.harness.run import _build_policy
+
+        policy = config.get("safety_policy")
+        if not isinstance(policy, dict):
+            raise RetryParentBindingMismatch("Retry parent lacks the pinned safety policy")
+        policy_version = _build_policy(policy).policy_version
         if not {"scenario", "baseline_definition"} <= config.keys():
             raise RetryParentBindingMismatch("Retry parent lacks the raw definition identities")
         required.update(
@@ -308,6 +319,10 @@ def _check_retry_capture(
         for sequence, row in enumerate(rows, 1):
             if row["sequence"] != sequence or any(row[k] != v for k, v in required.items()):
                 raise ValueError("Raw row does not match its parent")
+            if "policy_version" in schema.names:
+                expected = policy_version if row["action_id"] else ""
+                if row["policy_version"] != expected:
+                    raise ValueError("Raw policy does not match the parent action")
             if "created_at" in row:
                 created = row["created_at"]
                 if (

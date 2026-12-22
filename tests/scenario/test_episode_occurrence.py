@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -20,8 +21,8 @@ from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_s
 from pacd_sim.reproducibility.manifest import semantic_events_hash
 
 from .test_approval_burden import Command
-from .test_failed_prefix import _interrupt
-from .test_mission_allocation import _inventory, _withheld
+from .test_failed_prefix import _interrupt, _prefix_plan
+from .test_mission_allocation import _captured, _inventory, _withheld
 from .test_raw_custody import _regenerate, _run
 
 
@@ -163,6 +164,52 @@ def test_other_occurrences_and_missing_duplicate_or_reassigned_ids_cannot_releas
     assert any("episode" in err.lower() for err in report["errors"])
     assert "metrics" not in command("metrics", str(run), "--terminal-evidence", code=1)
     assert command("verify", str(other))["valid"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("change", ["every_episode", "last_episode", "action_policy", "no_action"])
+def test_foreign_identity_before_parent_capture_cannot_admit_a_retry(
+    isolated_workspace: IsolatedWorkspace, command: Command, change: str
+) -> None:
+    ws = isolated_workspace
+    plan, pin = _prefix_plan(ws, OCCURRENCE_METRIC_FILE)
+    original, retry = plan.attempts
+    args = [
+        "diagnostic",
+        *pin,
+        "--metrics",
+        str(ws.config_root / "metrics" / OCCURRENCE_METRIC_FILE),
+        "--invocation-id",
+    ]
+
+    def wrong_episode(raw: Path, derived: Path, *, workspace_root: Path) -> None:
+        directory = raw.parents[1]
+        rows = pq.read_table(raw).to_pylist()
+        assert len(rows) > 1
+        foreign = _episode(directory.with_name("another-episode"))
+        if change in {"action_policy", "no_action"}:
+            action = change == "action_policy"
+            selected = next(r for r in rows if bool(r["action_id"]) == action)
+            selected["policy_version"] = "substituted-policy"
+        else:
+            for row in rows if change == "every_episode" else rows[-1:]:
+                assert row["episode_id"] != foreign
+                row["episode_id"] = foreign
+        _rewrite(directory, rows)
+        raise RuntimeError("interrupted after peer substitution")
+
+    with patch.object(harness, "summarize_raw_events", wrong_episode):
+        command(*args, original.invocation_id, code=1)
+    parent = _captured(ws, original.invocation_id)
+    before = _inventory(parent)
+    refused = command(*args, retry.invocation_id, code=2)
+    assert "Retry parent evidence unavailable" in refused["reason"]
+    assert not (ws.root / "var/invocations" / retry.invocation_id).exists()
+    report = command("metrics", *pin, "--terminal-evidence")
+    assert report["completion_fraction"]["denominator"] == 2
+    assert [row["status"] for row in report["attempts"]] == ["FAILED", "INCOMPLETE"]
+    assert all(row["metrics"] is None for row in report["attempts"])
+    assert before == _inventory(parent)
 
 
 @pytest.mark.reproducibility

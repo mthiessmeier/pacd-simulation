@@ -1,15 +1,30 @@
 """Attribute verified review referrals to the original delivered measurements."""
 
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
 from pacd_sim.evidence.context import MAX_AGE_TICKS, EvidenceReading, evidence_trace
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
-from pacd_sim.metrics.sensing_freshness import _ages, _stage, _Support
+from pacd_sim.metrics.sensing_freshness import _ages, _Support
 
 type Row = Mapping[str, object]
+
+
+def _stage(actions: list[dict[str, object]]) -> dict[str, object]:
+    """Show disposition counts while retaining every original observation."""
+    counts = Counter(row["classification"] for row in actions)
+    return {
+        "actions": actions,
+        "total_count": len(actions),
+        "fresh_count": counts["fresh"],
+        "stale_count": counts["stale"],
+        "unknown_count": counts["unknown"],
+    }
+
+
 # Pin the evaluated v1 contracts independently of the policy under test.
 CORROBORATED_V1 = "pacd_corroborated_review_v1"
 REVIEW_CONDITIONS = ("static_signal_review_v1", CORROBORATED_V1)
@@ -180,7 +195,6 @@ def review_freshness_metrics(
         )
     return {
         "format": "pacd-review-freshness-v1",
-        "metric_id": "CAL-006",
         "condition": condition,
         "freshness_policy": "evidence_context_v1",
         "max_age_ticks": MAX_AGE_TICKS,

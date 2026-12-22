@@ -47,7 +47,7 @@ def _view(command: Command, run: str) -> dict[str, Any]:
     guarded = report["metrics"]["guarded_review"]
     view: dict[str, Any] = guarded.pop("review_freshness")
     assert report["metrics"] == legacy["metrics"]
-    assert view["metric_id"] == "CAL-006" and view["max_age_ticks"] == 3
+    assert "metric_id" not in view and view["max_age_ticks"] == 3
     return view
 
 
@@ -58,9 +58,7 @@ def _counts(stage: dict[str, Any], fresh: int, stale: int, unknown: int = 0) -> 
         stale,
         unknown,
     )
-    ratio = stage["stale_fraction"]
-    assert ratio["numerator"] == stale and ratio["denominator"] == fresh + stale
-    assert ratio["value"] == (stale / (fresh + stale) if fresh + stale else None)
+    assert "stale_fraction" not in stage
 
 
 @pytest.mark.scenario

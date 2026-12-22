@@ -6,7 +6,6 @@ from typing import Any
 
 from pacd_sim.comparison import ComparisonPlan
 from pacd_sim.metrics.attempt_safety import SAFETY_ENDPOINTS
-from pacd_sim.metrics.fractions import fraction
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.manifest import occurrence_episode_id
 
@@ -25,9 +24,7 @@ def _distribution(counts: Mapping[str, int]) -> dict[str, object]:
             {
                 "events": count,
                 "attempt_ids_at_count": ids,
-                "fraction_at_or_above": fraction(
-                    cumulative, len(counts), "fraction_of_observed_attempts_in_scope"
-                ),
+                "attempts_at_or_above": cumulative,
             }
         )
     return {
@@ -62,9 +59,6 @@ def _endpoint(slots: Sequence[Mapping[str, Any]], key: str) -> dict[str, object]
         "present_attempt_ids": present,
         "absent_attempt_ids": absent,
         "unknown_attempt_ids": unknown,
-        "occurrence_fraction": fraction(
-            len(present), len(present) + len(absent), "fraction_of_known_attempts"
-        ),
         "whole_episodes": _distribution(whole),
         "verified_prefixes": _distribution(prefixes),
         "known_event_lower_bound": sum(whole.values()) + sum(prefixes.values())

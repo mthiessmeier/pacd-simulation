@@ -519,6 +519,7 @@ class BaselineConfig(DiagnosticRecord):
             "review_coordinated_v1",
             "review_independent_v1",
             "static_signal_review_v1",
+            "fixed_playbook_v1",
             "pacd_corroborated_review_v1",
             "sensing_fixed_v1",
             "sensing_adaptive_v1",
@@ -532,6 +533,12 @@ class BaselineConfig(DiagnosticRecord):
 
 class StaticReviewBaselineConfig(DiagnosticRecord):
     name: Literal["static_signal_review_v1"]
+    observations: Literal["synthetic_only"]
+    actions: Literal["require_human_review"]
+
+
+class FixedPlaybookConfig(DiagnosticRecord):
+    name: Literal["fixed_playbook_v1"]
     observations: Literal["synthetic_only"]
     actions: Literal["require_human_review"]
 
@@ -562,6 +569,7 @@ class SensingReviewConfig(DiagnosticRecord):
 
 type ReviewConfig = Annotated[
     StaticReviewBaselineConfig
+    | FixedPlaybookConfig
     | CorroboratedReviewConfig
     | SensingReviewConfig
     | MatchedReviewConfig,

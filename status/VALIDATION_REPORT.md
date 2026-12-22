@@ -1,5 +1,19 @@
 # PACD Environment Bootstrap — Validation Report
 
+## Measurement release and fixed controls · December 22
+
+Twelve synthetic playbook runs on `2ffcab8b78b9` verified twice. Each
+of the six repeated pairs reproduced both semantic digests. In the gap
+case the playbook made no request. The two denial conditions had no
+executed effect. The independent fallback challenge exposed three stale
+local audit observations on ineligible rows. Completed measurements stayed
+withheld. The corrected checks passed at `1b2dd2824d4e`. Two backdated
+dispatches in the earlier candidate were independently reproduced. The
+broker and verifier correction at `0868be78774d` passed 97 focused checks,
+including both handlers, forward controls, review and rollback. Keep
+failed and corrected outcomes separate. The final validation and review
+receipts belong to the actual delivered revision.
+
 ## Observation quality checkpoint · December 22
 
 Matched controls retained unavailable slots, duplicate approval refusals,

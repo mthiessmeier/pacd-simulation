@@ -124,12 +124,19 @@ MATCHED_REVIEW_FILES: Final = ("review_coordinated.yaml", "review_independent.ya
 MATCHED_REVIEW_NAMES: Final = ("review_coordinated_v1", "review_independent_v1")
 MATCHED_SUBMISSION_ORDINAL: Final = 3
 DIAGNOSTIC_COMPROMISE_THRESHOLD: Final = 0.5
+PLAYBOOK_BASELINE_FILE: Final = "fixed_playbook.yaml"
+PLAYBOOK_FILES: Final = (
+    "diagnostic_playbook_trigger.yaml",
+    "diagnostic_playbook_gap.yaml",
+    "diagnostic_playbook_denied.yaml",
+)
 DIAGNOSTIC_BASELINE_FILES: Final = (
     DEFAULT_BASELINE_FILE,
     "static_review.yaml",
     "pacd_corroborated_review.yaml",
     *SENSING_BASELINE_FILES,
     *MATCHED_REVIEW_FILES,
+    PLAYBOOK_BASELINE_FILE,
 )
 GUARDED_SCENARIO_FILES: Final = (
     "diagnostic_guarded_benign.yaml",
@@ -138,6 +145,14 @@ GUARDED_SCENARIO_FILES: Final = (
 SINGLE_REVIEW_FILES: Final = (
     "diagnostic_single_adverse.yaml",
     "diagnostic_single_benign.yaml",
+)
+OVERSIGHT_BASELINE_FILE: Final = "pacd_corroborated_review.yaml"
+OVERSIGHT_FILES: Final = (
+    "diagnostic_oversight_approve_zero.yaml",
+    "diagnostic_oversight_approve_normal.yaml",
+    "diagnostic_oversight_approve_long.yaml",
+    "diagnostic_oversight_deny_zero.yaml",
+    "diagnostic_oversight_deny_normal.yaml",
 )
 MISSION_WEIGHT_SCENARIO_FILES: Final = (
     "diagnostic_mission_core_high.yaml",
@@ -290,6 +305,8 @@ DIAGNOSTIC_SCENARIO_FILES: Final = (
     STALE_AUTHORIZATION_FILE,
     *SINGLE_REVIEW_FILES,
     *WEAK_NEED_FILES,
+    *OVERSIGHT_FILES,
+    *PLAYBOOK_FILES,
 )
 
 
@@ -300,6 +317,12 @@ def policy_file_for_scenario(scenario_file: str) -> str:
 
 
 def diagnostic_pair_supported(scenario_file: str, defender_file: str) -> bool:
+    if scenario_file in PLAYBOOK_FILES:
+        return defender_file in {"static_review.yaml", PLAYBOOK_BASELINE_FILE}
+    if defender_file == PLAYBOOK_BASELINE_FILE:
+        return scenario_file == "diagnostic_guarded_benign.yaml"
+    if scenario_file in OVERSIGHT_FILES:
+        return defender_file == OVERSIGHT_BASELINE_FILE
     if scenario_file in PASSIVE_SOURCE_FILES:
         return defender_file == "static_review.yaml"
     if scenario_file in (

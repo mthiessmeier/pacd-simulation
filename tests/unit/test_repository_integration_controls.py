@@ -33,10 +33,7 @@ def test_owner_and_checks_are_independent_rulesets() -> None:
     )
     assert workflow["on"] == {
         "push": {"branches": ["main"]},
-        "pull_request": {
-            "branches": ["**"],
-            "types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"],
-        },
+        "pull_request": {"branches": ["main"]},
     }
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]

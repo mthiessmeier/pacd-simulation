@@ -61,9 +61,11 @@ def _check_comparison(group: dict[str, Any]) -> None:
         for sensor in sensors:
             assert sensor["covered"] + sensor["not_covered"] == 3
             assert sensor["covered"] == sensor["due_in_window"] + sensor["censored"]
-            assert sensor["loss_fraction"]["denominator"] == sensor["due_in_window"]
-            assert sensor["quiet_fraction"]["denominator"] == sensor["delivered"]
-        assert observed["attribution"]["executions"]["stale_fraction"]["value"] is None
+            assert "loss_fraction" not in sensor and "quiet_fraction" not in sensor
+            assert sensor["lost"] + sensor["delivered"] == sensor["due_in_window"]
+            assert sensor["quiet_delivered"] <= sensor["delivered"]
+        assert observed["attribution"]["executions"]["total"] == 0
+        assert "stale_fraction" not in observed["attribution"]["executions"]
         assert not observed["due_by_tick"][0]["delivered"]
         assert observed["due_by_tick"][0]["none_due"]
         if name == _CLEAR:
@@ -71,8 +73,12 @@ def _check_comparison(group: dict[str, Any]) -> None:
         contrast = group["contrasts"][name]
         assert contrast["status"] == "matched"
         delta = contrast["change"]
-        signal = contrast["changed_signal_fraction"]
-        assert signal["denominator"] == observed["delivered"]
+        assert "changed_signal_fraction" not in contrast
+        assert set(delta) == {"delivered", "submitted_candidates"}
+        assert contrast["paired_deliveries"] == observed["delivered"]
+        signals = contrast["different_signals"]
+        stage = observed["attribution"]["candidates"]
+        assert "stale_fraction" not in stage
         assert delta["delivered"] == observed["delivered"] - 14
         assert delta["submitted_candidates"] == (
             observed["submitted_candidates"] - baseline["submitted_candidates"]
@@ -80,35 +86,38 @@ def _check_comparison(group: dict[str, Any]) -> None:
         if name.endswith("boundary"):
             assert observed["due_by_tick"][8]["delivered"] == 4
             assert observed["fresh_at_delivery"] == 14
-            assert observed["attribution"]["candidates"]["stale_fraction"]["value"] == 0
+            assert stage["fresh"] == stage["total"] > 0
         if name.endswith("late"):
             assert observed["delivered"] == observed["stale_at_delivery"] == 10
             assert observed["lost"] == 0 and observed["censored"] == 4
-            assert observed["attribution"]["candidates"]["stale_fraction"]["value"] == 1
+            assert stage["stale"] == stage["total"] > 0
         if name.endswith("blackout"):
-            assert signal["value"] is None
+            assert contrast["paired_deliveries"] == 0
             assert observed["lost"] == 14 and observed["quiet_delivered"] == 0
-            assert all(r["quiet_fraction"]["value"] is None for r in sensors)
-            assert all(r["loss_fraction"]["value"] == 1 for r in sensors)
+            assert all(r["delivered"] == r["quiet_delivered"] == 0 for r in sensors)
+            assert all(r["lost"] == r["due_in_window"] for r in sensors)
             assert observed["due_by_tick"][1]["lost"] == 5
             assert not observed["due_by_tick"][1]["none_due"]
             assert not observed["attribution"]["readings"]
-            assert observed["attribution"]["candidates"]["stale_fraction"]["value"] is None
+            assert stage["total"] == 0
         if name.endswith("lossy"):
             assert observed["lost"] == 7 and observed["quiet_delivered"] == (
                 2 if group["seed"] == 424242 else 0
             )
             assert observed["lost"] + observed["delivered"] == 14
         if name.endswith("untrusted"):
-            assert delta["failed_integrity"] == 3 and delta["submitted_candidates"] == 0
+            assert (
+                sum(s["failed_integrity"] for s in sensors) == 3
+                and delta["submitted_candidates"] == 0
+            )
         else:
-            assert delta["failed_integrity"] == 0
+            assert not any(s["failed_integrity"] for s in sensors)
         if name.endswith("noisy"):
-            assert signal["numerator"] == 14
+            assert signals == 14
         elif name.endswith("inverted"):
-            assert signal["numerator"] == 3 and delta["quiet_delivered"] == 3
+            assert signals == 3 and observed["quiet_delivered"] == baseline["quiet_delivered"] + 3
         else:
-            assert signal["numerator"] == 0
+            assert signals == 0
 
 
 @pytest.mark.scenario

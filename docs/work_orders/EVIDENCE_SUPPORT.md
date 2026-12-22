@@ -46,9 +46,9 @@ An empty stream returns zero steps.
   group of sources has a null range. A missing subject has no attributable sources.
   Silence supplies no signal. The range describes observations only.
 - The draft CAL-005 signal boundaries are inclusive. Values up to 0.25 are low,
-  values from 0.75 are high and values between are intermediate. Count each
-  pair of distinct resolved sources once, including intermediate sources.
-  Each low/high pair appears in `contrary_source_pairs` in source-key order.
+  values from 0.75 are high and values between are intermediate. List each
+  low/high pair of distinct resolved sources once in `contrary_source_pairs`
+  in source-key order. The delivery view defines no new pair denominator.
   Source independence remains unassessed.
 - A contrary pair takes precedence in `comparison`. Other unresolved source
   groups stay visible. Without a contrary pair the result is `unresolved` if
