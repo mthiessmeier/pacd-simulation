@@ -343,7 +343,7 @@ def _check_retry_capture(
         # policy bindings. A failed worker must not authenticate forged peers
         # merely because it captured their physical hashes afterwards.
         if "episode_id" in schema.names:
-            writer_model = OccurrenceAuditEvent
+            writer_model: type[AuditEvent] = OccurrenceAuditEvent
         elif "scenario_id" in schema.names:
             writer_model = DefinitionAuditEvent
         elif "source_module" in schema.names:
@@ -410,7 +410,8 @@ def _check_retry_capture(
         if manifest is not None:
             if manifest.raw_semantic_hash != semantic_events_hash(rows):
                 raise ValueError("Manifest raw semantic hash contradicts its captured records")
-            assert document is not None
+            if document is None:
+                raise RetryParentBindingMismatch("Retry parent lacks its failed manifest")
             original = dict(document)
             original.pop("failure_type")
             original["completion_status"] = "COMPLETED"
