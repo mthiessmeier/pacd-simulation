@@ -4,12 +4,18 @@ from collections.abc import Callable
 from typing import Final, TypedDict
 
 from pacd_sim.actions.models import DefensiveAction
-from pacd_sim.configuration import GuardedReviewConfig, SensingOperatorConfig
+from pacd_sim.configuration import GuardedReviewConfig, ScenarioConfig, SensingOperatorConfig
+from pacd_sim.constants import PermitChallenge
 from pacd_sim.defenders.baselines.static import propose_review
 from pacd_sim.defenders.observations import BaselineObservation, ReviewProposal
 from pacd_sim.evidence.context import MAX_AGE_TICKS
 from pacd_sim.oversight.guarded import GuardedReviewQueue, ReviewEvent
-from pacd_sim.telemetry.generator import Observation
+from pacd_sim.telemetry.generator import (
+    DetectorProfile,
+    Observation,
+    Sensor,
+    SyntheticTelemetryGenerator,
+)
 
 # These evaluator settings define the same referral episode in every guarded condition.
 _ELEVATED_SIGNAL: Final = 0.75
@@ -53,8 +59,38 @@ def review_detector_options(config: GuardedReviewConfig | None) -> _DetectorOpti
     }
 
 
+def check_matched_detector(
+    generator: SyntheticTelemetryGenerator, scenario: ScenarioConfig, seed: int
+) -> None:
+    """Both specialist conditions use one full-coverage detector before arbitration."""
+    guarded = scenario.guarded_review
+    if guarded is None or scenario.observation_sources is not None:
+        raise ValueError("Matched review requires its single governed detector")
+    profile = DetectorProfile(
+        id="detector-profile-diagnostic",
+        configuration_version=scenario.protocol_version,
+        benign_signal_mean=guarded.matched_signal_mean,
+        adversary_signal_mean=guarded.matched_signal_mean,
+        noise_standard_deviation=scenario.telemetry.noise_standard_deviation,
+    )
+    sensor = Sensor(
+        id="sensor-synthetic-diagnostic",
+        configuration_version=scenario.protocol_version,
+        detector_profile_id=profile.id,
+        coverage=1.0,
+        delay_ticks=scenario.telemetry.delay_ticks,
+        enabled=True,
+    )
+    generator.require_binding(seed, sensor, profile)
+
+
 def review_queue(
-    config: GuardedReviewConfig, observe: Callable[[ReviewEvent], None]
+    config: GuardedReviewConfig,
+    observe: Callable[[ReviewEvent], None],
+    *,
+    refusal_control: bool = False,
+    policy_unavailable: bool = False,
+    permit_challenge: PermitChallenge | None = None,
 ) -> GuardedReviewQueue:
     return GuardedReviewQueue(
         capacity=config.capacity,
@@ -62,6 +98,9 @@ def review_queue(
         ttl_ticks=config.validity_ticks,
         approve={"approve": True, "deny": False, "no_response": None}[config.response],
         rollback=config.rollback,
+        refusal_control=refusal_control,
+        policy_unavailable=policy_unavailable,
+        permit_challenge=permit_challenge,
         include_brief=config.decision_brief is not None,
         override_policy=config.override_policy,
         observe=observe,

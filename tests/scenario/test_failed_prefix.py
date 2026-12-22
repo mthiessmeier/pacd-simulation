@@ -247,6 +247,19 @@ def test_declared_prefix_also_authenticates_a_late_failed_manifest(
     path.write_bytes(canonical_json_bytes(status))
     changed = command("metrics", *args, "--attempt-safety")["attempts"][0]
     assert changed["attempt_safety"]["reason"] == "failed_manifest_prefix_conflict"
+    retry = plan.attempts[1].invocation_id
+    denied = command(
+        "diagnostic",
+        *args,
+        "--metrics",
+        str(ws.config_root / "metrics" / PROVENANCE_METRIC_FILE),
+        "--invocation-id",
+        retry,
+        code=2,
+    )
+    assert "Retry parent evidence unavailable" in denied["reason"]
+    assert not (ws.root / "var/invocations" / retry).exists()
+    assert not (ws.root / "var/receipts" / (retry + ".json")).exists()
 
 
 @pytest.mark.scenario
@@ -279,6 +292,12 @@ def test_missing_prefix_is_explicit_and_retention_requires_the_new_plan_contract
         report["attempt_safety"]["endpoints"]["policy_prohibitions"]["known_event_lower_bound"]
         is None
     )
+    # A pre-raw interruption has no finalized manifest to contradict.
+    retry = plan.attempts[1].invocation_id
+    command("diagnostic", *args, "--invocation-id", retry)
+    rows = command("metrics", *args, "--attempt-safety")["attempts"]
+    assert [row["status"] for row in rows] == ["TIMED_OUT", "COMPLETED"]
+    assert rows[0]["metrics"] is None and rows[1]["metrics"] is not None
 
 
 def test_retrospective_register_authenticates_status_without_releasing_plan_prefix(

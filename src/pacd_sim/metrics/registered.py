@@ -20,6 +20,7 @@ from pacd_sim.configuration import BoundedArray
 from pacd_sim.constants import EVIDENCE_LABEL
 from pacd_sim.metrics.attempt_safety import safety_denominators, unresolved_safety
 from pacd_sim.metrics.coordination import CoordinationEvidence, paired_coordination_report
+from pacd_sim.metrics.counterparts import Deliveries, controlled_counterparts
 from pacd_sim.metrics.dispositions import (
     EpisodeDispositions,
     episode_dispositions,
@@ -28,16 +29,21 @@ from pacd_sim.metrics.dispositions import (
 )
 from pacd_sim.metrics.execution_outcomes import unresolved_execution_outcomes
 from pacd_sim.metrics.fairness_modes import fairness_modes, mode_binding
+from pacd_sim.metrics.hard_failures import hard_failures
 from pacd_sim.metrics.recovery_distribution import planned_recovery_distributions
 from pacd_sim.metrics.registered_controls import (
     control_denominators,
     slot_controls,
 )
+from pacd_sim.metrics.resource_audit import resource_audit
 from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, telemetry_degradation
 from pacd_sim.metrics.telemetry_delay import DelayInput, telemetry_delay
+from pacd_sim.metrics.telemetry_quality import QualityInput, telemetry_quality
 from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.attempt_evidence import (
     OwnedRun,
+    RetryParentBindingMismatch,
+    TerminalEvidence,
     direct_stat,
     directory_present,
     owned_run,
@@ -45,6 +51,7 @@ from pacd_sim.reproducibility.attempt_evidence import (
     unreceipted_terminal,
 )
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.completion import completion_audit
 from pacd_sim.reproducibility.evidence_validation import strict_json_loads
 from pacd_sim.reproducibility.failed_audit import FailedAuditUnavailable, reconstruct_failed_audit
 from pacd_sim.reproducibility.fixture_scope import FixtureScope
@@ -78,9 +85,6 @@ class Outcome:
     reason: str
     run_id: str | None = None
     metrics: EpisodeDispositions | None = None
-    completion: CompletionSnapshot | None = field(
-        default=None, kw_only=True, repr=False, compare=False
-    )
     observed: ComparisonInputs | None = None
     observed_seed: int | None = None
     observed_invocation_id: str | None = None
@@ -99,6 +103,14 @@ class Outcome:
     terminal_source: dict[str, object] | None = None
     loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
     delay_input: DelayInput | None = field(default=None, kw_only=True)
+    quality_input: QualityInput | None = field(default=None, kw_only=True)
+    resource_observation: dict[str, object] | None = field(default=None, kw_only=True)
+    deliveries: Deliveries | None = field(default=None, kw_only=True)
+    failure_terminal: TerminalEvidence | None = field(default=None, kw_only=True, repr=False)
+    failure_owner: str | None = field(default=None, kw_only=True, repr=False)
+    completion: CompletionSnapshot | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
 
 
 def _final_outcome(
@@ -115,6 +127,7 @@ def _final_outcome(
     include_action_diversity: bool,
     include_polymorphism_class_coverage: bool,
     include_sensing_freshness: bool,
+    include_review_freshness: bool,
     include_function_availability: bool,
     include_mission_collateral: bool,
     include_profile_decay: bool,
@@ -132,6 +145,10 @@ def _final_outcome(
     include_terminal_evidence: bool,
     include_negative_controls: bool,
     include_telemetry_delay: bool = False,
+    include_telemetry_quality: bool = False,
+    include_paired_inputs: bool = False,
+    include_resource_audit: bool = False,
+    include_controlled_counterparts: bool = False,
     include_control_responses: bool,
 ) -> Outcome:
     if receipt:
@@ -140,6 +157,7 @@ def _final_outcome(
             workspace,
             repo_root=repo,
             include_comparison_inputs=isinstance(attempt, PlannedAttempt),
+            include_observations=include_controlled_counterparts,
             include_coordination_evidence=isinstance(attempt, PlannedAttempt)
             and attempt.coordination_pair is not None,
             include_switching_frequency=include_switching_frequency,
@@ -147,6 +165,7 @@ def _final_outcome(
             include_action_diversity=include_action_diversity,
             include_polymorphism_class_coverage=include_polymorphism_class_coverage,
             include_sensing_freshness=include_sensing_freshness,
+            include_review_freshness=include_review_freshness,
             include_function_availability=include_function_availability,
             include_mission_collateral=include_mission_collateral,
             include_profile_decay=include_profile_decay,
@@ -164,6 +183,9 @@ def _final_outcome(
             include_terminal_evidence=include_terminal_evidence,
             include_negative_controls=include_negative_controls,
             include_telemetry_delay=include_telemetry_delay,
+            include_telemetry_quality=include_telemetry_quality,
+            include_paired_inputs=include_paired_inputs,
+            include_resource_audit=include_resource_audit,
             include_control_responses=include_control_responses,
         )
         if (
@@ -188,6 +210,13 @@ def _final_outcome(
                 observed=summary.comparison_inputs,
                 loss_input=summary.loss_input,
                 delay_input=summary.delay_input,
+                quality_input=summary.quality_input,
+                resource_observation=summary.resource_observation,
+                deliveries=Deliveries(
+                    len(summary.observations), canonical_sha256(summary.observations)
+                )
+                if include_controlled_counterparts
+                else None,
                 seed_identity=verified.seed_identity,
                 mode_binding=verified.mode_binding,
                 unit_validation=verified.unit_validation,
@@ -269,6 +298,7 @@ def _final_outcome(
         failure.reason,
         run.run_id,
         attempt_safety=safety,
+        failure_terminal=failure,
         terminal_source=terminal_source,
     )
 
@@ -285,6 +315,7 @@ def _observe(
     include_action_diversity: bool,
     include_polymorphism_class_coverage: bool,
     include_sensing_freshness: bool,
+    include_review_freshness: bool,
     include_function_availability: bool,
     include_mission_collateral: bool,
     include_profile_decay: bool,
@@ -302,6 +333,10 @@ def _observe(
     include_terminal_evidence: bool,
     include_negative_controls: bool,
     include_telemetry_delay: bool = False,
+    include_telemetry_quality: bool = False,
+    include_paired_inputs: bool = False,
+    include_resource_audit: bool = False,
+    include_controlled_counterparts: bool = False,
     include_control_responses: bool,
 ) -> Outcome:
     key = attempt.invocation_id
@@ -355,6 +390,7 @@ def _observe(
                 include_action_diversity=include_action_diversity,
                 include_polymorphism_class_coverage=include_polymorphism_class_coverage,
                 include_sensing_freshness=include_sensing_freshness,
+                include_review_freshness=include_review_freshness,
                 include_function_availability=include_function_availability,
                 include_mission_collateral=include_mission_collateral,
                 include_profile_decay=include_profile_decay,
@@ -372,6 +408,10 @@ def _observe(
                 include_terminal_evidence=include_terminal_evidence,
                 include_negative_controls=include_negative_controls,
                 include_telemetry_delay=include_telemetry_delay,
+                include_telemetry_quality=include_telemetry_quality,
+                include_paired_inputs=include_paired_inputs,
+                include_resource_audit=include_resource_audit,
+                include_controlled_counterparts=include_controlled_counterparts,
                 include_control_responses=include_control_responses,
             )
         elif receipt or final:
@@ -386,6 +426,8 @@ def _observe(
             or directory_present(run.staging, run.identity) != staging
         ):
             return Outcome("INVALID", "evidence_changed_during_read", run.run_id)
+        if outcome.status in {"FAILED", "TIMED_OUT"}:
+            outcome = replace(outcome, failure_owner=digest)
         if isinstance(attempt, PlannedAttempt):
             observed_pin = marker.get("plan_sha256")
             outcome = replace(
@@ -411,10 +453,13 @@ def _observe(
                     )
                 try:
                     parent = retry_parent_evidence(workspace, plan, attempt, plan_digest)
-                except (OSError, ValueError):
-                    return replace(
-                        outcome, status="INVALID", reason="retry_parent_unavailable", metrics=None
+                except (OSError, ValueError) as error:
+                    reason = (
+                        "retry_parent_binding_mismatch"
+                        if isinstance(error, RetryParentBindingMismatch)
+                        else "retry_parent_unavailable"
                     )
+                    return replace(outcome, status="INVALID", reason=reason, metrics=None)
                 expected_parent = canonical_sha256(parent) if parent is not None else None
                 if marker.get("retry_parent_sha256") != expected_parent:
                     return replace(
@@ -538,6 +583,29 @@ def _still_eligible(
     return outcome.completion is not None and outcome.completion.current()
 
 
+def _same_failure(first: Outcome, current: Outcome) -> bool:
+    """Preserve the initial refusal if the same failed attempt still has no audit facts."""
+    if first == current:
+        return True
+    if (
+        first.status not in {"FAILED", "TIMED_OUT"}
+        or first.failure_terminal is None
+        or first.failure_owner is None
+        or first.metrics is not None
+        or first.attempt_safety != unresolved_safety("terminal_evidence_changed")
+    ):
+        return False
+    # The first replay saw a peer change. A second read may now encounter
+    # the damaged peer before reconstruction. Compare every other field,
+    # including the status, manifest, ownership, enrollment and ancestry.
+    reason = (current.attempt_safety or {}).get("reason")
+    return (
+        isinstance(reason, str)
+        and current.attempt_safety == unresolved_safety(reason)
+        and replace(current, attempt_safety=first.attempt_safety) == first
+    )
+
+
 def registered_metrics(
     path: Path,
     workspace: Path,
@@ -550,6 +618,7 @@ def registered_metrics(
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
+    include_review_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
     include_profile_decay: bool = False,
@@ -563,12 +632,18 @@ def registered_metrics(
     include_approval_queue_distribution: bool = False,
     include_operational_burden: bool = False,
     include_attempt_safety: bool = False,
+    include_hard_failures: bool = False,
     include_execution_outcomes: bool = False,
     include_terminal_evidence: bool = False,
+    include_completion_audit: bool = False,
     include_recovery_distribution: bool = False,
     include_telemetry_degradation: bool = False,
     include_telemetry_delay: bool = False,
+    include_telemetry_quality: bool = False,
+    include_paired_inputs: bool = False,
     include_paired_resources: bool = False,
+    include_resource_audit: bool = False,
+    include_controlled_counterparts: bool = False,
     include_fairness_modes: bool = False,
     include_negative_controls: bool = False,
     include_control_responses: bool = False,
@@ -577,12 +652,18 @@ def registered_metrics(
     register: ComparisonPlan | AttemptRegister
     if include_approval_queue_distribution and expected_digest is None:
         raise ValueError("Approval queue distributions require a pinned plan or register")
+    if include_review_freshness and expected_digest is None:
+        raise ValueError("Review freshness requires a pinned plan or register")
     if include_recovery_distribution and expected_digest is None:
         raise ValueError("Recovery distributions require a pinned plan or register")
     if include_execution_outcomes and (not planned or expected_digest is None):
         raise ValueError("Execution outcomes require a pinned comparison plan")
+    if include_completion_audit and expected_digest is None:
+        raise ValueError("Completion audits require a pinned register or comparison plan")
     if include_terminal_evidence and (not planned or expected_digest is None):
         raise ValueError("Registered terminal evidence requires a pinned comparison plan")
+    if include_hard_failures and (not planned or expected_digest is None):
+        raise ValueError("Hard failure evidence requires a pinned comparison plan")
     if include_attempt_safety and (not planned or expected_digest is None):
         raise ValueError("Attempt safety requires a pinned comparison plan")
     if include_negative_controls and (not planned or expected_digest is None):
@@ -591,10 +672,18 @@ def registered_metrics(
         raise ValueError("Registered control responses require a pinned comparison plan")
     if include_telemetry_degradation and (not planned or expected_digest is None):
         raise ValueError("Telemetry degradation requires a pinned comparison plan")
+    if include_telemetry_quality and (not planned or expected_digest is None):
+        raise ValueError("Telemetry quality requires a pinned comparison plan")
     if include_telemetry_delay and (not planned or expected_digest is None):
         raise ValueError("Telemetry delay requires a pinned comparison plan")
     if include_fairness_modes and (not planned or expected_digest is None):
         raise ValueError("Fairness modes require a pinned comparison plan")
+    if include_controlled_counterparts:
+        if not planned or expected_digest is None:
+            raise ValueError("Controlled counterparts require a pinned comparison plan")
+        include_resource_audit = True
+    if include_resource_audit and (not planned or expected_digest is None):
+        raise ValueError("Resource audits require a pinned comparison plan")
     if planned:
         register, digest = load_register(path, workspace, ComparisonPlan, expected_digest)
     else:
@@ -604,6 +693,8 @@ def registered_metrics(
         and register.format == "pacd-development-comparison-plan-v3"
     )
     paired = isinstance(register, ComparisonPlan) and bool(register.coordination_pairs())
+    if include_paired_inputs and (not paired or expected_digest is None):
+        raise ValueError("Paired inputs require a pinned plan with enrolled matched pairs")
     if include_paired_resources and (not paired or expected_digest is None):
         raise ValueError(
             "Paired resources require a pinned comparison plan with enrolled matched pairs"
@@ -615,20 +706,24 @@ def registered_metrics(
     pair_outcomes: dict[str, Outcome] = {}
     loss_inputs: dict[str, MatchedLossInput] = {}
     delay_inputs: dict[str, DelayInput] = {}
+    quality_inputs: dict[str, QualityInput] = {}
+    resource_inputs: dict[str, dict[str, object]] = {}
+    deliveries: dict[str, Deliveries] = {}
     scripts = (
         declared_scripts(repo, (a.expected for a in register.attempts))
         if include_negative_controls and isinstance(register, ComparisonPlan)
         else {}
     )
     control_slots: list[dict[str, object]] = []
+    failure_observations: list[dict[str, object]] = []
     definitions: set[str | None] = set()
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
-    observed_outcomes = []
-    for attempt in register.attempts:
+
+    def observe_slot(attempt: RegisteredAttempt) -> Outcome:
         try:
-            outcome = _observe(
+            return _observe(
                 attempt,
                 workspace,
                 repo,
@@ -636,12 +731,17 @@ def registered_metrics(
                 plan=register if isinstance(register, ComparisonPlan) else None,
                 include_negative_controls=include_negative_controls,
                 include_telemetry_delay=include_telemetry_delay,
+                include_telemetry_quality=include_telemetry_quality,
+                include_paired_inputs=include_paired_inputs,
+                include_resource_audit=include_resource_audit,
+                include_controlled_counterparts=include_controlled_counterparts,
                 include_control_responses=include_control_responses,
                 include_switching_frequency=include_switching_frequency,
                 include_switching_cost=include_switching_cost,
                 include_action_diversity=include_action_diversity,
                 include_polymorphism_class_coverage=include_polymorphism_class_coverage,
                 include_sensing_freshness=include_sensing_freshness,
+                include_review_freshness=include_review_freshness,
                 include_function_availability=include_function_availability,
                 include_mission_collateral=include_mission_collateral,
                 include_profile_decay=include_profile_decay,
@@ -656,23 +756,44 @@ def registered_metrics(
                 include_operational_burden=include_operational_burden,
                 include_attempt_safety=include_attempt_safety,
                 include_execution_outcomes=include_execution_outcomes,
-                include_terminal_evidence=include_terminal_evidence,
+                include_terminal_evidence=include_terminal_evidence
+                or include_hard_failures
+                or include_completion_audit,
             )
         except (OSError, ValueError, RecursionError):
-            outcome = Outcome("INVALID", "invalid_invocation_evidence")
-        observed_outcomes.append(outcome)
-    # A later observation can invalidate an earlier one before aggregation.
+            return Outcome("INVALID", "invalid_invocation_evidence")
+
+    observed_outcomes = [observe_slot(entry) for entry in register.attempts]
+    # An earlier receipt or its evidence can disappear during a later read.
+    # Recheck before any rollup, paired comparison or per-slot measurement.
+    failed: list[tuple[RegisteredAttempt, Outcome]] = []
     eligible: list[tuple[RegisteredAttempt, Outcome]] = []
+    local_audits: list[tuple[Path, Outcome, dict[str, object]]] = []
     for attempt, outcome in zip(register.attempts, observed_outcomes, strict=True):
         if outcome.status == "COMPLETED":
             if _still_eligible(workspace, register, digest, attempt, outcome):
                 eligible.append((attempt, outcome))
             else:
                 outcome = Outcome("INVALID", "evidence_changed_during_read", outcome.run_id)
+        elif outcome.status in {"FAILED", "TIMED_OUT"}:
+            # A verified failure prefix must still identify the same retained
+            # attempt after later reads. Never upgrade an earlier adverse result.
+            if not _same_failure(outcome, observe_slot(attempt)):
+                outcome = Outcome("INVALID", "evidence_changed_during_read", outcome.run_id)
+            else:
+                failed.append((attempt, outcome))
         if isinstance(attempt, PlannedAttempt) and attempt.coordination_pair is not None:
             pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
         metric = outcome.metrics
+        if (
+            include_resource_audit
+            and outcome.status == "COMPLETED"
+            and outcome.resource_observation is not None
+        ):
+            resource_inputs[attempt.attempt_id] = outcome.resource_observation
+            if include_controlled_counterparts and outcome.deliveries is not None:
+                deliveries[attempt.attempt_id] = outcome.deliveries
         if (
             include_telemetry_degradation
             and outcome.status == "COMPLETED"
@@ -685,6 +806,12 @@ def registered_metrics(
             and outcome.delay_input is not None
         ):
             delay_inputs[attempt.attempt_id] = outcome.delay_input
+        if (
+            include_telemetry_quality
+            and outcome.status == "COMPLETED"
+            and outcome.quality_input is not None
+        ):
+            quality_inputs[attempt.attempt_id] = outcome.quality_input
         if metric is not None and include_recovery_distribution:
             metric = with_recovery_distribution(metric)
         if metric is not None:
@@ -731,19 +858,47 @@ def registered_metrics(
             binding["unit_validation"] = outcome.unit_validation
         if metric is not None and outcome.fixture_scope is not None:
             binding["fixture_scope"] = outcome.fixture_scope.model_dump()
-        if include_attempt_safety:
-            binding["attempt_safety"] = (
+        if include_attempt_safety or include_hard_failures:
+            safety = (
                 outcome.attempt_safety
                 if outcome.status in {"COMPLETED", "FAILED", "TIMED_OUT"}
                 and outcome.attempt_safety is not None
                 else unresolved_safety(outcome.reason)
             )
-            if isinstance(binding["attempt_safety"], dict):
+            if include_hard_failures:
+                failure_observations.append(safety)
+            if include_attempt_safety:
                 binding["attempt_safety"] = {
-                    k: v
-                    for k, v in binding["attempt_safety"].items()
-                    if k not in {"execution_outcomes", "raw_chain"}
+                    k: v for k, v in safety.items() if k not in {"execution_outcomes", "raw_chain"}
                 }
+        if include_completion_audit:
+            retained = (
+                workspace / "var/runs" / outcome.run_id
+                if outcome.run_id
+                and (
+                    outcome.status in {"COMPLETED", "FAILED", "TIMED_OUT"}
+                    or outcome.reason
+                    in {
+                        "retry_parent_binding_mismatch",
+                        "retry_parent_unavailable",
+                        "completion_without_receipt",
+                        "completion_verification_failed",
+                        "evidence_changed_during_read",
+                    }
+                )
+                else None
+            )
+            audit = completion_audit(
+                workspace,
+                retained,
+                status=outcome.status,
+                reason=outcome.reason,
+                snapshot=outcome.completion if outcome.status == "COMPLETED" else None,
+                source=outcome.terminal_source,
+            )
+            binding["completion_audit"] = audit
+            if retained is not None and outcome.status != "COMPLETED":
+                local_audits.append((retained, outcome, audit))
         if include_terminal_evidence:
             binding["terminal_evidence"] = terminal_evidence(
                 outcome.status, outcome.reason, outcome.run_id, outcome.terminal_source
@@ -786,6 +941,8 @@ def registered_metrics(
     }
     if include_telemetry_degradation and isinstance(register, ComparisonPlan):
         report["telemetry_degradation"] = telemetry_degradation(register, rows, loss_inputs)
+    if include_telemetry_quality and isinstance(register, ComparisonPlan):
+        report["telemetry_quality"] = telemetry_quality(register, rows, quality_inputs)
     if include_telemetry_delay and isinstance(register, ComparisonPlan):
         report["telemetry_delay"] = telemetry_delay(register, rows, delay_inputs)
     if include_recovery_distribution and isinstance(register, ComparisonPlan):
@@ -831,12 +988,21 @@ def registered_metrics(
                 register.coordination_pairs(),
                 pair_outcomes,
                 include_resources=include_paired_resources,
+                include_inputs=include_paired_inputs,
             )
             report["paired_coordination"] = coordination
             pair_rows = cast(list[dict[str, object]], coordination["pairs"])
     if include_fairness_modes and isinstance(register, ComparisonPlan):
         report["fairness_modes"] = (
             None if mixed else fairness_modes(pair_rows, register.attempts, rows, digest)
+        )
+    if include_resource_audit and isinstance(register, ComparisonPlan):
+        report["resource_audit"] = resource_audit(
+            register, digest, rows, resource_inputs, pair_rows, mixed=mixed
+        )
+    if include_controlled_counterparts and isinstance(register, ComparisonPlan):
+        report["controlled_counterparts"] = controlled_counterparts(
+            register, digest, rows, resource_inputs, deliveries, mixed=mixed
         )
     if lineage:
         report["format"] = "pacd-development-comparison-metrics-v3"
@@ -863,6 +1029,10 @@ def registered_metrics(
             if all_slots_compatible
             else None
         )
+    if include_hard_failures and isinstance(register, ComparisonPlan):
+        report["hard_failures"] = hard_failures(
+            register, rows, failure_observations, all_slots_compatible=all_slots_compatible
+        )
     result = {**report, "report_sha256": canonical_sha256(report)}
     # Rollups and audit reconstruction may read other evidence. If a source
     # changes during rendering, suppress every derived row and aggregate.
@@ -873,6 +1043,20 @@ def registered_metrics(
             load_register(path, workspace, AttemptRegister, digest)
     except (OSError, ValueError, RuntimeError) as error:
         raise ValueError("Register or comparison plan changed during report assembly") from error
+    for enrolled, retained_failure in failed:
+        if not _same_failure(retained_failure, observe_slot(enrolled)):
+            raise ValueError("Failure evidence changed during report assembly")
+    # A refusal may still describe a local receipt, status and raw pair that
+    # are not part of the verified failure. Check the exact fields we display.
+    for local_root, observed, rendered in local_audits:
+        if rendered != completion_audit(
+            workspace,
+            local_root,
+            status=observed.status,
+            reason=observed.reason,
+            source=observed.terminal_source,
+        ):
+            raise ValueError("Local completion audit changed during report assembly")
     for enrolled, verified in eligible:
         if not _still_eligible(workspace, register, digest, enrolled, verified):
             raise ValueError("Completion evidence changed during report assembly")

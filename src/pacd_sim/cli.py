@@ -19,11 +19,13 @@ from pacd_sim.defenders.baselines.static import (
 from pacd_sim.defenders.observations import BaselineObservation
 from pacd_sim.defenders.pacd import corroboration
 from pacd_sim.evidence.context import evidence_trace
+from pacd_sim.evidence.support import evidence_trace_with_support
 from pacd_sim.harness.run import ConfigurationError, run_diagnostic
 from pacd_sim.metrics.dispositions import episode_dispositions, with_recovery_distribution
 from pacd_sim.metrics.registered import load_register, registered_metrics
 from pacd_sim.metrics.terminal import terminal_evidence
 from pacd_sim.reproducibility.canonical import canonical_sha256
+from pacd_sim.reproducibility.completion import completion_audit
 from pacd_sim.reproducibility.doctor import run_doctor
 from pacd_sim.reproducibility.paths import (
     PathBoundaryError,
@@ -183,6 +185,12 @@ def _parser() -> argparse.ArgumentParser:
         replay = subparsers.add_parser(name, help=description)
         replay.add_argument("run_dir", type=Path)
         replay.add_argument("--workspace-root", type=Path)
+        if name == "evidence-trace":
+            replay.add_argument(
+                "--show-support",
+                action="store_true",
+                help="show fresh sources and conflicting signals for each delivered subject",
+            )
     metrics = subparsers.add_parser("metrics", help="report one episode or a registered set")
     source = metrics.add_mutually_exclusive_group(required=True)
     source.add_argument("run_dir", nargs="?", type=Path)
@@ -202,9 +210,29 @@ def _parser() -> argparse.ArgumentParser:
         help="Attribute verified development observations to the modes in a pinned plan.",
     )
     metrics.add_argument(
+        "--controlled-counterparts",
+        action="store_true",
+        help="Trace system-level rules to controlled inputs and resource records in a pinned plan.",
+    )
+    metrics.add_argument(
+        "--paired-inputs",
+        action="store_true",
+        help="Compare verified readings, detector, streams and measurement inputs.",
+    )
+    metrics.add_argument(
         "--paired-resources",
         action="store_true",
         help="Account for observed worker resources across the pinned plan's matched pairs.",
+    )
+    metrics.add_argument(
+        "--resource-audit",
+        action="store_true",
+        help="Show proposals, worker resources and missing measurements per pinned attempt.",
+    )
+    metrics.add_argument(
+        "--hard-failures",
+        action="store_true",
+        help="show safety event counts, lower bounds and tails for a pinned comparison plan",
     )
     metrics.add_argument(
         "--attempt-safety",
@@ -248,6 +276,11 @@ def _parser() -> argparse.ArgumentParser:
         help="measure verified use of the six polymorphism classes in guarded episodes",
     )
     metrics.add_argument(
+        "--review-freshness",
+        action="store_true",
+        help="show original evidence ages for static and corroborated guarded reviews",
+    )
+    metrics.add_argument(
         "--sensing-freshness",
         action="store_true",
         help="include candidate and execution evidence ages for verified WP08 sensing episodes",
@@ -271,6 +304,11 @@ def _parser() -> argparse.ArgumentParser:
         "--mission-impact",
         action="store_true",
         help="include time-integrated mission loss weighted by criticality for guarded episodes",
+    )
+    metrics.add_argument(
+        "--telemetry-quality",
+        action="store_true",
+        help="compare passive impairments with a clear reference in a pinned controlled plan",
     )
     metrics.add_argument(
         "--telemetry-delay",
@@ -313,6 +351,11 @@ def _parser() -> argparse.ArgumentParser:
         help="include admitted requests, waiting time, expiry and modeled review vetoes",
     )
     metrics.add_argument("--workspace-root", type=Path)
+    metrics.add_argument(
+        "--completion-audit",
+        action="store_true",
+        help="show raw event generation and verified measurement eligibility separately",
+    )
     metrics.add_argument(
         "--terminal-evidence",
         action="store_true",
@@ -442,6 +485,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         ):
             flag = "--terminal-evidence" if arguments.terminal_evidence else "--execution-outcomes"
             raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
+        if arguments.telemetry_quality and (
+            arguments.plan is None or arguments.plan_sha256 is None
+        ):
+            raise ValueError("--telemetry-quality requires --plan and --plan-sha256")
         if arguments.telemetry_delay and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--telemetry-delay requires --plan and --plan-sha256")
         if arguments.telemetry_degradation and (
@@ -450,6 +497,8 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
             raise ValueError("--telemetry-degradation requires --plan and --plan-sha256")
         if arguments.fairness_modes and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--fairness-modes requires --plan and --plan-sha256")
+        if arguments.hard_failures and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--hard-failures requires --plan and --plan-sha256")
         if arguments.attempt_safety and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--attempt-safety requires --plan and --plan-sha256")
         if (
@@ -459,8 +508,16 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         ):
             flag = "--control-responses" if arguments.control_responses else "--negative-controls"
             raise ValueError(f"{flag} requires a retained run or --plan and --plan-sha256")
+        if arguments.paired_inputs and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--paired-inputs requires --plan and --plan-sha256")
         if arguments.paired_resources and (arguments.plan is None or arguments.plan_sha256 is None):
             raise ValueError("--paired-resources requires --plan and --plan-sha256")
+        if arguments.controlled_counterparts and (
+            arguments.plan is None or arguments.plan_sha256 is None
+        ):
+            raise ValueError("--controlled-counterparts requires --plan and --plan-sha256")
+        if arguments.resource_audit and (arguments.plan is None or arguments.plan_sha256 is None):
+            raise ValueError("--resource-audit requires --plan and --plan-sha256")
         if arguments.plan_sha256 is not None and arguments.plan is None:
             raise ValueError("--plan-sha256 requires --plan")
         if arguments.plan is not None:
@@ -474,11 +531,17 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     arguments.plan_sha256,
                     planned=True,
                     include_attempt_safety=arguments.attempt_safety,
+                    include_hard_failures=arguments.hard_failures,
                     include_execution_outcomes=arguments.execution_outcomes,
                     include_terminal_evidence=arguments.terminal_evidence,
+                    include_completion_audit=arguments.completion_audit,
                     include_paired_resources=arguments.paired_resources,
+                    include_paired_inputs=arguments.paired_inputs,
+                    include_resource_audit=arguments.resource_audit,
+                    include_controlled_counterparts=arguments.controlled_counterparts,
                     include_telemetry_degradation=arguments.telemetry_degradation,
                     include_telemetry_delay=arguments.telemetry_delay,
+                    include_telemetry_quality=arguments.telemetry_quality,
                     include_recovery_distribution=arguments.recovery_distribution,
                     include_fairness_modes=arguments.fairness_modes,
                     include_negative_controls=arguments.negative_controls,
@@ -488,6 +551,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                     include_action_diversity=arguments.action_diversity,
                     include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                     include_sensing_freshness=arguments.sensing_freshness,
+                    include_review_freshness=arguments.review_freshness,
                     include_function_availability=arguments.function_availability,
                     include_mission_collateral=arguments.mission_collateral,
                     include_profile_decay=arguments.profile_decay,
@@ -509,11 +573,13 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
                 workspace,
                 repository,
                 arguments.register_sha256,
+                include_completion_audit=arguments.completion_audit,
                 include_switching_frequency=arguments.switching_frequency,
                 include_switching_cost=arguments.switching_cost,
                 include_action_diversity=arguments.action_diversity,
                 include_polymorphism_class_coverage=arguments.polymorphism_class_coverage,
                 include_sensing_freshness=arguments.sensing_freshness,
+                include_review_freshness=arguments.review_freshness,
                 include_function_availability=arguments.function_availability,
                 include_mission_collateral=arguments.mission_collateral,
                 include_profile_decay=arguments.profile_decay,
@@ -545,6 +611,7 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         include_polymorphism_class_coverage=arguments.command == "metrics"
         and arguments.polymorphism_class_coverage,
         include_sensing_freshness=arguments.command == "metrics" and arguments.sensing_freshness,
+        include_review_freshness=arguments.command == "metrics" and arguments.review_freshness,
         include_mission_collateral=arguments.command == "metrics" and arguments.mission_collateral,
         include_profile_decay=arguments.command == "metrics" and arguments.profile_decay,
         include_profile_reliability=arguments.command == "metrics"
@@ -562,12 +629,15 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         and arguments.approval_queue_distribution,
         include_operational_burden=arguments.command == "metrics" and arguments.operational_burden,
         include_execution_outcomes=arguments.command == "metrics" and arguments.execution_outcomes,
-        include_terminal_evidence=arguments.command == "metrics" and arguments.terminal_evidence,
+        include_terminal_evidence=arguments.command == "metrics"
+        and (arguments.terminal_evidence or arguments.completion_audit),
         include_negative_controls=arguments.command == "metrics" and arguments.negative_controls,
         include_control_responses=arguments.command == "metrics" and arguments.control_responses,
     )
     payload = verification.to_dict()
     if not verification.valid or material is None:
+        if arguments.command == "metrics" and arguments.completion_audit:
+            payload["completion_audit"] = completion_audit(workspace, verification.run_dir)
         payload["status"] = "INVALID"
         _emit_json(payload)
         return 1
@@ -587,6 +657,15 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
             metrics = with_recovery_distribution(metrics)
         payload["run_id"] = verification.run_dir.name
         payload["metrics"] = metrics
+        if arguments.completion_audit:
+            payload["completion_audit"] = completion_audit(
+                workspace,
+                verification.run_dir,
+                status="COMPLETED",
+                reason="verified_completion",
+                snapshot=material.completion,
+                source=material.attempt_safety,
+            )
         if arguments.terminal_evidence and material.attempt_safety is not None:
             payload["terminal_evidence"] = terminal_evidence(
                 "COMPLETED",
@@ -606,12 +685,25 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
     elif arguments.command == "defender-trace":
         payload["defender_trace"] = _defender_trace(material.observations)
     elif arguments.command == "evidence-trace":
-        payload["evidence_trace"] = evidence_trace(material.evidence_readings)
+        if arguments.show_support:
+            trace, support = evidence_trace_with_support(material.evidence_readings)
+            payload["evidence_trace"] = trace
+            payload["evidence_support"] = support
+        else:
+            payload["evidence_trace"] = evidence_trace(material.evidence_readings)
     else:
         payload["baseline"] = _static_report(material.observations)
     if material.completion is None or not material.completion.current():
         refusal = verification.withheld("Completion evidence changed before report release")
-        _emit_json({**refusal.to_dict(), "status": "INVALID"})
+        refused = refusal.to_dict()
+        if arguments.command == "metrics" and arguments.completion_audit:
+            refused["completion_audit"] = completion_audit(
+                workspace,
+                verification.run_dir,
+                status="INVALID",
+                reason="evidence_changed_during_read",
+            )
+        _emit_json({**refused, "status": "INVALID"})
         return 1
     _emit_json(payload)
     return 0

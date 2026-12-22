@@ -1,5 +1,12 @@
 # PACD Environment Bootstrap — Command Log
 
+## December 22 · Observation quality and guarded recovery
+
+See the [diagnostic commands](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)
+and [registry procedure](../docs/CAMPAIGN_REGISTRY.md). The private command
+records bind inputs, invocation, exit, revision and elapsed time. They retain
+failed probes, changes and repeat results separately.
+
 ## December 22 · Passive telemetry development and recovery
 
 The [work order](../docs/work_orders/PASSIVE_DELAY.md) gives the comparison

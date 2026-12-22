@@ -78,6 +78,14 @@ def source_opportunities(
                 status = "censored"
             else:
                 observation = generator.generate(measurement)
+                if observation is not None and source.diagnostic_fault is not None:
+                    # Operate only on the sampled value. Never consult the scripted label.
+                    if source.diagnostic_fault == "invert_signal_v1":
+                        observation = observation.model_copy(
+                            update={"signal": 1.0 - observation.signal}
+                        )
+                    else:
+                        observation = observation.model_copy(update={"integrity": 0.0})
                 status = "lost" if observation is None else "delivered"
             opportunities.append(
                 Opportunity(

@@ -10,10 +10,34 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from pacd_sim.audit.writer import (
+    AttributedAuditEvent,
+    AuditEvent,
+    DefinitionAuditEvent,
+    OccurrenceAuditEvent,
+    ProvenanceAuditEvent,
+    event_schema,
+)
 from pacd_sim.comparison import ComparisonPlan, PlannedAttempt, RegisteredAttempt
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
+from pacd_sim.reproducibility.failed_peers import (
+    FailedAuditUnavailable,
+    _bounded_file,
+    decode_failed_peers,
+    read_failed_peers,
+)
+from pacd_sim.reproducibility.manifest import (
+    RunManifest,
+    checksum_index_bytes,
+    occurrence_episode_id,
+    semantic_events_hash,
+    strict_json_loads,
+)
+from pacd_sim.reproducibility.parquet_bounds import (
+    _parquet_identity_is_stable,
+    _StableParquetIdentity,
+)
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, CapturedPrefix, PrefixRecord
 from pacd_sim.reproducibility.receipts import (
@@ -220,6 +244,201 @@ def unreceipted_terminal(
     )
 
 
+class RetryParentBindingMismatch(ValueError):
+    """A retained capture contradicts its physical records or declared occurrence."""
+
+
+def _check_retry_capture(
+    run: OwnedRun,
+    parent: PlannedAttempt,
+    failure: TerminalEvidence,
+    identities: list[_StableParquetIdentity],
+) -> None:
+    """Check the captured prefix against its writer and deterministic schedule."""
+    capture = failure.raw_prefix
+    if not isinstance(capture, CapturedPrefix):
+        # A declared unavailable prefix cannot attest to a finalized manifest.
+        # Preserve genuine pre-raw interruptions and non-prefix plans.
+        if capture is not None and failure.manifest_sha256 is not None:
+            raise RetryParentBindingMismatch("Retry parent lacks the declared manifest capture")
+        return
+    hashes = {
+        "raw/events.jsonl": capture.jsonl_sha256,
+        "raw/events.parquet": capture.parquet_sha256,
+    }
+    started = datetime.fromisoformat(run.started_at)
+    ended = datetime.fromisoformat(capture.captured_at)
+    document: dict[str, object] | None = None
+    manifest: RunManifest | None = None
+    if failure.manifest_sha256 is not None:
+        document = retained_object(run.final / "manifest.json", 4 * 1024**2)
+        manifest = RunManifest.model_validate(document)
+        artifacts = manifest.artifact_hashes
+        manifest_end = datetime.fromisoformat(manifest.ended_at)
+        if (
+            canonical_sha256(document) != failure.manifest_sha256
+            or artifacts.configuration != capture.config_sha256
+            or artifacts.seeds != capture.registry_sha256
+            or artifacts.events_jsonl != capture.jsonl_sha256
+            or artifacts.events_parquet != capture.parquet_sha256
+            or manifest.started_at != run.started_at
+            or manifest_end.tzinfo != UTC
+            or manifest_end.isoformat() != manifest.ended_at
+            or not started <= manifest_end <= ended
+        ):
+            raise RetryParentBindingMismatch("Retry parent capture conflicts with its manifest")
+        ended = manifest_end
+    config = retained_object(run.final / "canonical_config.json", 4 * 1024**2)
+    definition = config.get("metric_definition")
+    if canonical_sha256(config) != capture.config_sha256 or not isinstance(definition, dict):
+        raise RetryParentBindingMismatch("Retry parent capture conflicts with its configuration")
+    raw_format = definition.get("raw_event_format")
+    schema = event_schema(raw_format)
+    required: dict[str, object] = {
+        "evidence_label": EVIDENCE_LABEL,
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run.run_id,
+        "seed": parent.seed,
+        "config_hash": capture.config_sha256,
+    }
+    if "raw_event_format" in schema.names:
+        required.update(raw_event_format=raw_format, configuration_hash=capture.config_sha256)
+    if "episode_id" in schema.names:
+        required["episode_id"] = occurrence_episode_id(run.run_id)
+    policy_version = ""
+    if "scenario_id" in schema.names:
+        # Use the same policy builder as the writer and completed-run verifier.
+        # The harness also calls this module when allocating a retry.
+        from pacd_sim.harness.run import _build_policy
+
+        policy = config.get("safety_policy")
+        if not isinstance(policy, dict):
+            raise RetryParentBindingMismatch("Retry parent lacks the pinned safety policy")
+        policy_version = _build_policy(policy).policy_version
+        if not {"scenario", "baseline_definition"} <= config.keys():
+            raise RetryParentBindingMismatch("Retry parent lacks the raw definition identities")
+        required.update(
+            scenario_id=canonical_sha256(config["scenario"]),
+            condition_id=canonical_sha256(config["baseline_definition"]),
+            code_commit=parent.expected.code_commit,
+        )
+    try:
+        peers = read_failed_peers(run.final, hashes, identities)
+    except FailedAuditUnavailable as error:
+        if str(error) != "failed_raw_digest_mismatch":
+            raise
+        raise RetryParentBindingMismatch(
+            "Retry parent raw evidence conflicts with capture"
+        ) from error
+    except MemoryError as error:
+        raise ValueError("Retry parent raw evidence unavailable") from error
+    raw = peers["raw/events.jsonl"]
+    count = raw.count(b"\n")
+    # Even the identity fields alone must fit once per row before Parquet materialization.
+    if count == 0 or count * len(canonical_json_bytes(required)) > len(raw):
+        raise RetryParentBindingMismatch("Retry parent capture has an invalid record count")
+    try:
+        rows = decode_failed_peers(peers, schema, count)
+        # The writer's typed model checks each format's direct and nested
+        # policy bindings. A failed worker must not authenticate forged peers
+        # merely because it captured their physical hashes afterwards.
+        if "episode_id" in schema.names:
+            writer_model: type[AuditEvent] = OccurrenceAuditEvent
+        elif "scenario_id" in schema.names:
+            writer_model = DefinitionAuditEvent
+        elif "source_module" in schema.names:
+            writer_model = AttributedAuditEvent
+        elif "created_at" in schema.names:
+            writer_model = ProvenanceAuditEvent
+        else:
+            writer_model = AuditEvent
+        for sequence, row in enumerate(rows, 1):
+            if row["sequence"] != sequence or any(row[k] != v for k, v in required.items()):
+                raise ValueError("Raw row does not match its parent")
+            if canonical_json_bytes(
+                writer_model.model_validate(row).model_dump()
+            ) != canonical_json_bytes(row):
+                raise ValueError("Raw row differs from its writer model")
+            if "policy_version" in schema.names:
+                expected = policy_version if row["action_id"] else ""
+                if row["policy_version"] != expected:
+                    raise ValueError("Raw policy does not match the parent action")
+        # Reuse the completed-run verifier's independently reconstructed
+        # sequence. This covers decision digests, action identities, source,
+        # ordering and payloads in both current and older raw formats. Only a
+        # genuine prefix is needed: a failure has no completed episode metric.
+        from pacd_sim.reproducibility.evidence_validation import (
+            _expected_event_rows,
+            _validate_raw_row_semantics,
+        )
+
+        expected_rows = _expected_event_rows(config, parent.seed, failed_prefix=True)
+        if count > len(expected_rows) or (manifest is not None and count != len(expected_rows)):
+            raise ValueError("Raw prefix length contradicts the deterministic schedule")
+        expected_rows = expected_rows[:count]
+        interval = {
+            "run_id": run.run_id,
+            "seed": parent.seed,
+            "code_commit": parent.expected.code_commit,
+            "started_at": run.started_at,
+            "ended_at": ended.isoformat(),
+        }
+        replay_errors: list[str] = []
+        _validate_raw_row_semantics(interval, config, rows, expected_rows, schema, replay_errors)
+        if replay_errors and manifest is None and failure.status == "FAILED":
+            # The worker may report a bounded rollback error in its last row.
+            # The alternative must match the independent pre-error schedule.
+            from pacd_sim.reproducibility.failed_audit import _last_rollback_failure
+
+            observed = _last_rollback_failure(rows[-1], expected_rows)
+            if observed is not None:
+                alternative = expected_rows[-1] | {
+                    "outcome": "rollback_failed",
+                    "payload": observed,
+                }
+                replay_errors = []
+                _validate_raw_row_semantics(
+                    interval,
+                    config,
+                    rows,
+                    [*expected_rows[:-1], alternative],
+                    schema,
+                    replay_errors,
+                )
+        if replay_errors:
+            raise ValueError("Raw prefix contradicts deterministic replay")
+        if manifest is not None:
+            if manifest.raw_semantic_hash != semantic_events_hash(rows):
+                raise ValueError("Manifest raw semantic hash contradicts its captured records")
+            if document is None:
+                raise RetryParentBindingMismatch("Retry parent lacks its failed manifest")
+            original = dict(document)
+            original.pop("failure_type")
+            original["completion_status"] = "COMPLETED"
+            index, identity = _bounded_file(run.final / "SHA256SUMS.txt", 65536)
+            identities.append(identity)
+            expected_index = checksum_index_bytes(
+                manifest.artifact_hashes.model_dump(by_alias=True)
+                | {"manifest.json": canonical_sha256(original)}
+            )
+            if index != expected_index:
+                raise ValueError("Failed manifest contradicts the original writer index")
+    except MemoryError as error:
+        raise ValueError("Retry parent raw records unavailable") from error
+    except (
+        IndexError,
+        KeyError,
+        OSError,
+        OverflowError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as error:
+        raise RetryParentBindingMismatch(
+            "Retry parent raw records disagree or are invalid"
+        ) from error
+
+
 def retry_parent_evidence(
     workspace: Path, plan: ComparisonPlan, attempt: PlannedAttempt, plan_sha256: str
 ) -> dict[str, object] | None:
@@ -232,6 +451,7 @@ def retry_parent_evidence(
         current = by_id[current.retry_of]
         ancestors.append(current)
     proof: dict[str, object] | None = None
+    identities: list[_StableParquetIdentity] = []
     for parent in reversed(ancestors):
         marker, marker_hash = read_ownership_marker(workspace, parent.invocation_id)
         previous_hash = canonical_sha256(proof) if proof is not None else None
@@ -256,6 +476,7 @@ def retry_parent_evidence(
         )
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
+        _check_retry_capture(run, parent, failure, identities)
         if (
             read_ownership_marker(workspace, parent.invocation_id)[1] != marker_hash
             or direct_stat(receipt) is not None
@@ -277,4 +498,6 @@ def retry_parent_evidence(
             "status_sha256": failure.status_sha256,
             "failure_manifest_sha256": failure.manifest_sha256,
         }
+    if any(not _parquet_identity_is_stable(identity) for identity in identities):
+        raise ValueError("Retry parent raw evidence changed during observation")
     return proof

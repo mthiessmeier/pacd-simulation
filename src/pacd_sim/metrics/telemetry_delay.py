@@ -64,7 +64,7 @@ def delay_context(
     return extra, canonical_sha256(dict(config) | {"scenario": other})
 
 
-def _measurement(rows: tuple[dict[str, object], ...], horizon: int) -> dict[str, Any]:
+def passive_measurement(rows: tuple[dict[str, object], ...], horizon: int) -> dict[str, Any]:
     """Use replayed observations and the terminal census only on the evaluator side."""
     signals: dict[tuple[str, str], tuple[int, float]] = {}
     counts: Counter[str] = Counter()
@@ -162,7 +162,7 @@ def matched_delay_input(
     return DelayInput(
         *match,
         raw_hash,
-        _measurement(rows, config["scenario"]["guarded_review"]["end_tick"]),
+        passive_measurement(rows, config["scenario"]["guarded_review"]["end_tick"]),
         half_delivery=half,
     )
 

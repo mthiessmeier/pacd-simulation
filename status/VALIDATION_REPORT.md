@@ -1,5 +1,31 @@
 # PACD Environment Bootstrap — Validation Report
 
+## Measurement release and fixed controls · December 22
+
+Twelve synthetic playbook runs on `2ffcab8b78b9` verified twice. Each
+of the six repeated pairs reproduced both semantic digests. In the gap
+case the playbook made no request. The two denial conditions had no
+executed effect. The independent fallback challenge exposed three stale
+local audit observations on ineligible rows. Completed measurements stayed
+withheld. The corrected checks passed at `1b2dd2824d4e`. Two backdated
+dispatches in the earlier candidate were independently reproduced. The
+broker and verifier correction at `0868be78774d` passed 97 focused checks,
+including both handlers, forward controls, review and rollback. Keep
+failed and corrected outcomes separate. The final validation and review
+receipts belong to the actual delivered revision.
+
+## Observation quality checkpoint · December 22
+
+Matched controls retained unavailable slots, duplicate approval refusals,
+unsuccessful restorations and adverse consequences. The installed 12-slot
+sensing plan at `3df381ac4c94` completed all slots and reproduced the
+same report digest on a separate read. The original profile mismatch
+and Windows directory-symlink privilege limitation remain recorded.
+These focused results do not certify a later revision or override a failed
+gate. See [the handoff](SESSION_HANDOFF.md) and current external packet.
+
+## Historical environment report
+
 **Generated:** 2026-08-23T02:37:12-04:00
 **Evidence label:** `NON_REPORTABLE_DIAGNOSTIC`
 **Validated implementation commit:** `39cc2bcb04e36dee9133e66e71bd03ef33596e83`
