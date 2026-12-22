@@ -6,19 +6,25 @@ from pathlib import Path
 from uuid import uuid4
 
 from pacd_sim.comparison import ComparisonPlan
-from pacd_sim.constants import SENSING_EVIDENCE_FILE
+from pacd_sim.constants import PASSIVE_QUALITY, SENSING_EVIDENCE_FILE
 from pacd_sim.harness.run import load_yaml_config, validate_diagnostic_configuration_files
 from pacd_sim.reproducibility.canonical import canonical_sha256
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
 
 
-def passive_plan(repo: Path, *, include_half: bool = False) -> ComparisonPlan:
-    """Enroll both development seeds and one repeat of the delayed condition."""
+def passive_plan(
+    repo: Path, *, include_half: bool = False, quality: bool = False
+) -> ComparisonPlan:
+    """Enroll both development seeds and one repeat under its own invocation."""
+    if quality and include_half:
+        raise ValueError("Use separate plans for quality controls and half-delivery delays")
     head = git_commit(repo)
     if git_is_dirty(repo):
         raise ValueError("Enroll a clean, committed checkout")
     expected = {}
     names = ["diagnostic_sensor_fabric", "diagnostic_sensor_delayed"]
+    if quality:
+        names = list(PASSIVE_QUALITY)
     if include_half:
         names.extend(["diagnostic_sensor_half_delivery", "diagnostic_sensor_half_delayed"])
     for name in names:
@@ -40,7 +46,7 @@ def passive_plan(repo: Path, *, include_half: bool = False) -> ComparisonPlan:
     if git_commit(repo) != head or git_is_dirty(repo):
         raise ValueError("Source checkout changed during enrollment")
     cells = [(seed, name) for seed in (424242, 424243) for name in expected]
-    cells.append((424242, "diagnostic_sensor_delayed"))
+    cells.append((424242, "diagnostic_sensor_noisy" if quality else "diagnostic_sensor_delayed"))
     return ComparisonPlan.model_validate(
         {
             "format": "pacd-development-comparison-plan-v1",
@@ -62,10 +68,17 @@ def passive_plan(repo: Path, *, include_half: bool = False) -> ComparisonPlan:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument(
+        "--quality", action="store_true", help="Use the eight single-impairment quality controls"
+    )
+    study.add_argument(
         "--include-half", action="store_true", help="Also pair the two half-delivery conditions"
     )
+    options = parser.parse_args()
     plan = passive_plan(
-        Path(__file__).resolve().parents[2], include_half=parser.parse_args().include_half
+        Path(__file__).resolve().parents[2],
+        include_half=options.include_half,
+        quality=options.quality,
     )
     print(json.dumps({"plan": plan.model_dump(mode="json"), "sha256": canonical_sha256(plan)}))

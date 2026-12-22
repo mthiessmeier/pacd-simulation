@@ -1,5 +1,15 @@
 # PACD Environment Bootstrap — Final Report
 
+## Observation quality checkpoint · December 22
+
+See the [campaign handoff](SESSION_HANDOFF.md). This successor has separate
+local and public revisions. The external evidence must bind the actual
+candidate, complete validation results and independent dispositions. The
+historical environment classification below applies only to its original
+bootstrap.
+
+## Historical environment report
+
 **Acceptance classification:** `PASSED — environment bootstrap complete`
 **Date/time:** 2026-08-23T02:37:12-04:00
 **Repository/branch/PR:** private `pacd-simulation` / `codex/environment-bootstrap-v1` / PR #1 (`OPEN`, unmerged)

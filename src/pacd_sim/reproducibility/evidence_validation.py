@@ -13,11 +13,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import BinaryIO, cast
 
 import pyarrow as pa
-import pyarrow.compute as pc
-import pyarrow.parquet as pq
 
 from pacd_sim.actions.models import DefensiveAction
 from pacd_sim.audit.attribution import EVENT_SOURCES, SourceModule
@@ -37,10 +35,13 @@ from pacd_sim.constants import (
     DIAGNOSTIC_COMPROMISE_THRESHOLD,
     DIAGNOSTIC_SCENARIO_FILES,
     EVIDENCE_LABEL,
+    FAILED_REVIEW_CONTROLS,
     MATCHED_REVIEW_NAMES,
     METRIC_EVENT_FORMATS,
     MISSION_FIELD_BYTES,
+    POLICY_UNAVAILABLE,
     PROCESS_FIELD_BYTES,
+    REFUSED_ROLLBACK,
     SCHEMA_VERSION,
     SENSING_EVIDENCE_FIELD_BYTES,
     diagnostic_pair_supported,
@@ -55,7 +56,7 @@ from pacd_sim.engine.scheduler import DeterministicScheduler
 from pacd_sim.environment.availability import continuity_transition, evaluate_availability
 from pacd_sim.environment.model import EnvironmentState
 from pacd_sim.evidence.context import MAX_AGE_TICKS, EvidenceReading, evidence_trace_with_readings
-from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
+from pacd_sim.evidence.normalize import EvidenceItem
 from pacd_sim.execution.verification import expected_isolation
 from pacd_sim.governance.governor import GovernanceContext, SafetyGovernor
 from pacd_sim.harness.run import (
@@ -77,7 +78,6 @@ from pacd_sim.harness.static_review import (
     sensor_reading,
     static_review_candidate,
 )
-from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.calibration import CalibrationEpisode, calibration_from_rows
 from pacd_sim.metrics.mission_impact import (
     critical_outage,
@@ -105,6 +105,8 @@ from pacd_sim.metrics.summarize import (
 )
 from pacd_sim.metrics.user_service_friction import GuardedStatePoint, user_service_friction
 from pacd_sim.metrics.worker_resources import WorkerResources, verified_worker_resources
+from pacd_sim.reproducibility.belief_replay import BeliefReplay
+from pacd_sim.reproducibility.calibration_replay import replay_calibration_details
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import ManifestRegistryIdentity
 from pacd_sim.reproducibility.guarded_review import (
@@ -115,6 +117,8 @@ from pacd_sim.reproducibility.guarded_review import (
 )
 from pacd_sim.reproducibility.manifest import (
     RunLimitations,
+    occurrence_episode_id,
+    semantic_events_hash,
     sha256_file,
 )
 from pacd_sim.reproducibility.manifest import (
@@ -122,9 +126,23 @@ from pacd_sim.reproducibility.manifest import (
 )
 from pacd_sim.reproducibility.matched_review import ExpectedMatchedReview
 from pacd_sim.reproducibility.metric_definition import MetricDefinitionIdentity
+from pacd_sim.reproducibility.parquet_bounds import (
+    _MAX_RAW_ARTIFACT_BYTES,
+    _MAX_RAW_LINE_BYTES,
+    _opened_parquet_identity,
+    _parquet_identity_is_stable,
+    _preflight_parquet_file,
+    _StableParquetIdentity,
+    _validate_materialized_table,
+    _validate_raw_strings,
+    _validate_string_bounds,
+)
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
-from pacd_sim.reproducibility.source_replay import expected_source_records
+from pacd_sim.reproducibility.source_replay import (
+    expected_matched_observations,
+    expected_source_records,
+)
 from pacd_sim.schema import (
     MAX_AUDIT_PAYLOAD_BYTES,
     EnrolledUnitValidation,
@@ -138,17 +156,9 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 _RUN_ID_RE = re.compile(r"^diagnostic-(\d{8}T\d{6}\.\d{6}Z)-seed-([0-9]+)(?:-[0-9a-f]{32})?$")
 _MAX_RETAINED_JSON_BYTES = 4 * 1024 * 1024
-_MAX_RAW_ARTIFACT_BYTES = 64 * 1024 * 1024
 _MAX_SUMMARY_ARTIFACT_BYTES = 4 * 1024 * 1024
 _MAX_PARQUET_AGGREGATE_ENCODED_BYTES = 64 * 1024 * 1024
 _MAX_PARQUET_AGGREGATE_DECODED_BYTES = 64 * 1024 * 1024
-_MAX_PARQUET_METADATA_BYTES = 2 * 1024 * 1024
-_MAX_PARQUET_ROW_GROUPS = 128
-_MAX_PARQUET_COLUMN_CHUNKS = 4096
-_MAX_PARQUET_THRIFT_STRING_BYTES = 1024 * 1024
-_MAX_PARQUET_THRIFT_CONTAINER_ITEMS = 8192
-_MAX_RAW_LINE_BYTES = 128 * 1024
-_MAX_RAW_IDENTIFIER_BYTES = 500
 _MAX_SUMMARY_STRING_BYTES = 1024
 _ACTION_EVENT_TYPES = frozenset(
     {
@@ -759,11 +769,15 @@ def _expected_event_rows(
     *,
     mission_timeline: list[GuardedStatePoint] | None = None,
     model_study: MissionModelStudy | None = None,
+    failed_prefix: bool = False,
 ) -> list[dict[str, object]]:
     scenario = cast(dict[str, object], canonical_config["scenario"])
     baseline_definition = cast(dict[str, object], canonical_config["baseline_definition"])
     review_only = baseline_definition["actions"] == "require_human_review"
     scenario_config = ScenarioConfig.model_validate(scenario)
+    control = FAILED_REVIEW_CONTROLS.get(scenario_config.name)
+    if control is not None and not failed_prefix:
+        raise ValueError(f"{control.label} cannot produce a completed episode")
     guarded = scenario_config.guarded_review
     sensing = scenario_config.sensing_operator
     planner = (
@@ -778,6 +792,8 @@ def _expected_event_rows(
     source_records: list[dict[str, object]] = []
     if scenario_config.observation_sources is not None:
         observations, source_records = expected_source_records(scenario_config, seed)
+    elif baseline_definition["name"] in MATCHED_REVIEW_NAMES:
+        observations = expected_matched_observations(scenario_config, seed)
     else:
         scheduled_events = _build_events(scenario, protocol_version)
         observations = SyntheticTelemetryGenerator(
@@ -852,12 +868,21 @@ def _expected_event_rows(
     )
     evidence_items: list[EvidenceItem] = []
     selection_prefix: list[EvidenceReading] = []
-    belief_state = BeliefState(configuration_version=protocol_version)
+    beliefs = BeliefReplay()
     state = environment
     actions_processed = False
     governor = SafetyGovernor(_build_policy(policy_config))
     queue = (
-        ExpectedReviewQueue(guarded, governor, rows, mission_timeline, model_study)
+        ExpectedReviewQueue(
+            guarded,
+            governor,
+            rows,
+            mission_timeline,
+            model_study,
+            refusal_control=scenario_config.name == REFUSED_ROLLBACK,
+            policy_unavailable=scenario_config.name == POLICY_UNAVAILABLE,
+            permit_challenge=control.permit_challenge if control is not None else None,
+        )
         if guarded is not None
         else None
     )
@@ -948,14 +973,9 @@ def _expected_event_rows(
                 **sensing_fields,
             },
         )
-        evidence = normalize_observation(observation)
-        if guarded is not None and guarded.decision_brief is not None:
-            # Bind the independently regenerated post-profile delivery to its true position.
-            # The producer's evidence and the retained brief are checked against this input.
-            delivery_digest = canonical_sha256(
-                {"observation_key": ordinal, "observation": observation}
-            )
-            evidence = evidence.model_copy(update={"delivery_digest": delivery_digest})
+        evidence, belief_state, compromise_probability = beliefs.observe(
+            observation, bind_delivery=guarded is not None and guarded.decision_brief is not None
+        )
         evidence_items.append(evidence)
         benign = evidence.category == "benign_context"
         classification = "benign_negative_control" if benign else "synthetic_adversary_indicator"
@@ -996,12 +1016,6 @@ def _expected_event_rows(
             entity_id=state.id,
             outcome="immutable_snapshot",
             payload=state_payload,
-        )
-        belief_state = update_beliefs(evidence_items)
-        compromise_probability = (
-            belief_state.compromise_probability(evidence.subject_id)
-            if evidence.subject_id is not None
-            else 0.1
         )
         emit(
             "hypothesis",
@@ -1333,6 +1347,10 @@ def _expected_event_rows(
     if guarded is not None and queue is not None:
         final_tick = float(guarded.end_tick)
         advance(guarded.end_tick, state, queue)
+    if control is not None:
+        if tuple(row["outcome"] for row in rows[-2:]) != control.terminal_outcomes:
+            raise ValueError(f"{control.label} did not reach the scheduled failure")
+        return rows
     rows.extend(source_records)
     emit(
         "manifest",
@@ -1400,21 +1418,6 @@ class RetainedEvidenceValidation:
 
 
 @dataclass(frozen=True)
-class _StableParquetIdentity:
-    """Opened-file identity binding one table and digest to one path."""
-
-    path: Path
-    device: int
-    inode: int
-    size: int
-    mtime_ns: int
-    link_count: int
-
-    def stat_tuple(self) -> tuple[int, int, int, int, int]:
-        return (self.device, self.inode, self.size, self.mtime_ns, self.link_count)
-
-
-@dataclass(frozen=True)
 class _BoundedParquetIngestion:
     errors: tuple[str, ...]
     raw_table: pa.Table | None = None
@@ -1425,70 +1428,6 @@ class _BoundedParquetIngestion:
     summary_rows: tuple[dict[str, object], ...] = ()
     summary_encoded_sha256: str | None = None
     summary_file_identity: _StableParquetIdentity | None = None
-
-
-def _opened_parquet_identity(path: Path, handle: BinaryIO) -> _StableParquetIdentity:
-    before = path.stat(follow_symlinks=False)
-    opened = os.fstat(handle.fileno())
-    before_tuple = (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-        before.st_nlink,
-    )
-    opened_tuple = (
-        opened.st_dev,
-        opened.st_ino,
-        opened.st_size,
-        opened.st_mtime_ns,
-        opened.st_nlink,
-    )
-    if (
-        path_has_symlink_or_reparse(path)
-        or not stat.S_ISREG(before.st_mode)
-        or not stat.S_ISREG(opened.st_mode)
-        or before.st_nlink != 1
-        or before_tuple != opened_tuple
-    ):
-        raise ValueError("Parquet path is not a stable, singly linked regular file")
-    return _StableParquetIdentity(
-        path=path,
-        device=opened.st_dev,
-        inode=opened.st_ino,
-        size=opened.st_size,
-        mtime_ns=opened.st_mtime_ns,
-        link_count=opened.st_nlink,
-    )
-
-
-def _parquet_identity_is_stable(
-    identity: _StableParquetIdentity,
-    handle: BinaryIO | None = None,
-) -> bool:
-    try:
-        path_stat = identity.path.stat(follow_symlinks=False)
-        if path_has_symlink_or_reparse(identity.path) or identity.stat_tuple() != (
-            path_stat.st_dev,
-            path_stat.st_ino,
-            path_stat.st_size,
-            path_stat.st_mtime_ns,
-            path_stat.st_nlink,
-        ):
-            return False
-        if handle is not None:
-            opened = os.fstat(handle.fileno())
-            if identity.stat_tuple() != (
-                opened.st_dev,
-                opened.st_ino,
-                opened.st_size,
-                opened.st_mtime_ns,
-                opened.st_nlink,
-            ):
-                return False
-    except OSError:
-        return False
-    return True
 
 
 def _sha256_open_parquet(handle: BinaryIO, identity: _StableParquetIdentity) -> str:
@@ -1506,175 +1445,6 @@ def _sha256_open_parquet(handle: BinaryIO, identity: _StableParquetIdentity) -> 
     return digest.hexdigest()
 
 
-def _preflight_parquet_file(
-    source: BinaryIO,
-    *,
-    artifact_name: str,
-    expected_schema: pa.Schema,
-    expected_row_count: int,
-    decoded_size_limit: int,
-    errors: list[str],
-) -> tuple[Any | None, int]:
-    """Open only Parquet metadata and reject unbounded or inexact structures."""
-    try:
-        starting_error_count = len(errors)
-        parquet_file = pq.ParquetFile(
-            source,
-            thrift_string_size_limit=_MAX_PARQUET_THRIFT_STRING_BYTES,
-            thrift_container_size_limit=_MAX_PARQUET_THRIFT_CONTAINER_ITEMS,
-        )
-        metadata = parquet_file.metadata
-        if not parquet_file.schema_arrow.equals(expected_schema, check_metadata=True):
-            errors.append(f"{artifact_name} schema is not exact")
-        if metadata.num_rows != expected_row_count:
-            if artifact_name == "Raw Parquet":
-                errors.append(
-                    "Raw event count does not match the independently reconstructed "
-                    "diagnostic chain"
-                )
-            else:
-                errors.append(
-                    f"{artifact_name} row count is not exactly {expected_row_count}: "
-                    f"{metadata.num_rows}"
-                )
-        if metadata.num_columns != len(expected_schema):
-            errors.append(f"{artifact_name} column metadata count is not exact")
-        if not 1 <= metadata.num_row_groups <= min(_MAX_PARQUET_ROW_GROUPS, expected_row_count):
-            errors.append(f"{artifact_name} row-group metadata exceeds the bounded limit")
-        serialized_size = metadata.serialized_size
-        if serialized_size < 0 or serialized_size > _MAX_PARQUET_METADATA_BYTES:
-            errors.append(f"{artifact_name} footer metadata exceeds the bounded limit")
-        if len(errors) != starting_error_count:
-            return parquet_file, 0
-
-        decoded_column_bytes = 0
-        column_chunks = 0
-        row_group_rows = 0
-        for row_group_index in range(metadata.num_row_groups):
-            row_group = metadata.row_group(row_group_index)
-            row_group_rows += row_group.num_rows
-            if row_group.num_rows <= 0 or row_group.num_rows > expected_row_count:
-                errors.append(f"{artifact_name} row-group row count is invalid")
-            if row_group.num_columns != len(expected_schema):
-                errors.append(f"{artifact_name} row-group column count is not exact")
-                continue
-            if row_group.total_byte_size < 0 or row_group.total_byte_size > decoded_size_limit:
-                errors.append(f"{artifact_name} row-group decoded size exceeds the bounded limit")
-            for column_index in range(row_group.num_columns):
-                column_chunks += 1
-                if column_chunks > _MAX_PARQUET_COLUMN_CHUNKS:
-                    errors.append(f"{artifact_name} column metadata exceeds the bounded limit")
-                    break
-                column = row_group.column(column_index)
-                decoded_size = column.total_uncompressed_size
-                encoded_size = column.total_compressed_size
-                if decoded_size < 0 or encoded_size < 0:
-                    errors.append(f"{artifact_name} column metadata contains an invalid size")
-                    continue
-                if column.num_values != row_group.num_rows:
-                    errors.append(f"{artifact_name} column value count is not exact")
-                decoded_column_bytes += decoded_size
-                if decoded_column_bytes > decoded_size_limit:
-                    errors.append(f"{artifact_name} decoded column data exceeds the bounded cap")
-                    break
-        if row_group_rows != metadata.num_rows:
-            errors.append(f"{artifact_name} row-group totals do not match its row count")
-        return parquet_file, decoded_column_bytes
-    except (
-        IndexError,
-        MemoryError,
-        OSError,
-        OverflowError,
-        RuntimeError,
-        TypeError,
-        ValueError,
-    ) as error:
-        errors.append(f"Could not preflight {artifact_name}: {error}")
-        return None, 0
-
-
-def _validate_materialized_table(
-    table: pa.Table,
-    *,
-    artifact_name: str,
-    expected_schema: pa.Schema,
-    expected_row_count: int,
-    decoded_size_limit: int,
-    errors: list[str],
-) -> None:
-    """Validate the bounded table before exposing it to any verifier consumer."""
-    if not table.schema.equals(expected_schema, check_metadata=True):
-        errors.append(f"Materialized {artifact_name} schema is not exact")
-    if table.num_rows != expected_row_count:
-        errors.append(f"Materialized {artifact_name} row count is not exact")
-    if table.nbytes > decoded_size_limit:
-        errors.append(f"Materialized {artifact_name} exceeds the decoded-size cap")
-
-
-def _validate_string_bounds(
-    table: pa.Table,
-    *,
-    artifact_name: str,
-    field_limits: Mapping[str, int],
-    errors: list[str],
-) -> None:
-    """Enforce Arrow-buffer UTF-8 bounds before rows reach Python consumers."""
-    try:
-        for field_name, byte_limit in field_limits.items():
-            column = table[field_name]
-            if column.null_count:
-                errors.append(f"{artifact_name} field {field_name} contains a null value")
-                continue
-            maximum = pc.max(pc.binary_length(column)).as_py()
-            if not isinstance(maximum, int) or maximum > byte_limit:
-                errors.append(f"{artifact_name} field {field_name} exceeds its bounded UTF-8 limit")
-    except (
-        IndexError,
-        KeyError,
-        MemoryError,
-        OverflowError,
-        RuntimeError,
-        TypeError,
-        ValueError,
-    ) as error:
-        errors.append(f"Could not validate {artifact_name} string bounds: {error}")
-
-
-def _validate_raw_strings(raw_table: pa.Table, raw_schema: pa.Schema, errors: list[str]) -> None:
-    _validate_string_bounds(
-        raw_table,
-        artifact_name="Raw Parquet",
-        field_limits={
-            "evidence_label": _MAX_RAW_IDENTIFIER_BYTES,
-            "schema_version": _MAX_RAW_IDENTIFIER_BYTES,
-            "run_id": _MAX_RAW_IDENTIFIER_BYTES,
-            "event_type": _MAX_RAW_IDENTIFIER_BYTES,
-            "entity_id": _MAX_RAW_IDENTIFIER_BYTES,
-            "action_id": _MAX_RAW_IDENTIFIER_BYTES,
-            "disposition": _MAX_RAW_IDENTIFIER_BYTES,
-            "outcome": _MAX_RAW_IDENTIFIER_BYTES,
-            "config_hash": _MAX_RAW_IDENTIFIER_BYTES,
-            "payload_json": MAX_AUDIT_PAYLOAD_BYTES,
-            **(
-                {
-                    "raw_event_format": len(raw_schema.metadata[b"raw_event_format"]),
-                    "configuration_hash": 64,
-                    "created_at": 32,
-                }
-                if "raw_event_format" in raw_schema.names
-                else {}
-            ),
-            **({"source_module": 64} if "source_module" in raw_schema.names else {}),
-            **(
-                {"scenario_id": 64, "condition_id": 64, "policy_version": 256, "code_commit": 40}
-                if "scenario_id" in raw_schema.names
-                else {}
-            ),
-        },
-        errors=errors,
-    )
-
-
 def _ingest_bounded_parquet(
     artifacts: Mapping[str, Path],
     *,
@@ -1688,6 +1458,7 @@ def _ingest_bounded_parquet(
     summary_schema = {
         b"episode_ids_v1": IDENTIFIED_SUMMARY_SCHEMA,
         b"episode_accounting_v1": ACCOUNTING_SUMMARY_SCHEMA,
+        b"episode_occurrence_v1": ACCOUNTING_SUMMARY_SCHEMA,
         b"episode_execution_v1": EXECUTION_SUMMARY_SCHEMA,
         b"episode_controls_v1": CONTROL_SUMMARY_SCHEMA,
         b"episode_burden_v1": BURDEN_SUMMARY_SCHEMA,
@@ -2028,6 +1799,11 @@ def _validate_raw_row_semantics(
         policy_version = _build_policy(
             cast(Mapping[str, object], canonical_config["safety_policy"])
         ).policy_version
+    if "episode_id" in raw_keys:
+        if not isinstance(run_id, str) or not run_id:
+            errors.append("Raw episode occurrence needs a run identity")
+            return
+        definition_ids["episode_id"] = occurrence_episode_id(run_id)
     provenance = "created_at" in raw_keys
     if provenance and check_capture_interval:
         # The manifest interval was validated before Parquet preflight.
@@ -2205,16 +1981,100 @@ def sensing_measurements_from_raw(
     )
 
 
+def _check_calibration_inputs(
+    rows: list[dict[str, object]],
+    study: CalibrationStudy,
+    horizon: int,
+    episode: CalibrationEpisode,
+) -> None:
+    """Bind every forecast to the independently replayed four-row delivery chain."""
+    starts = [i for i, row in enumerate(rows) if row["event_type"] == "observation"]
+    if (
+        episode.study_sha256 != canonical_sha256(study)
+        or episode.horizon_ticks != horizon
+        or episode.rules.bin_edges != study.bin_edges
+        or episode.rules.confidence_thresholds != study.confidence_thresholds
+        or episode.rules.log_clip != study.log_clip
+        or len(episode.forecasts) != len(starts)
+    ):
+        raise ValueError("Calibration forecast inputs differ from the enrolled study")
+
+    labels = {outcome.event_id: outcome for outcome in study.outcomes}
+    eligible: list[tuple[Fraction, bool]] = []
+    unlabelled = 0
+    squared_error = Fraction()
+    for i, forecast in zip(starts, episode.forecasts, strict=True):
+        # Native replay has checked the observation, evidence, state and
+        # hypothesis in this order. Tied clocks alone cannot identify a pair.
+        source, issued = rows[i], rows[i + 3]
+        reading = strict_json_loads(str(source["payload_json"]), source="forecast origin")
+        prediction = strict_json_loads(str(issued["payload_json"]), source="issued forecast")
+        if not isinstance(reading, dict) or not isinstance(prediction, dict):
+            raise ValueError("Missing replayed forecast input")
+        event = reading["event_id"]
+        label = labels.pop(event, None)
+        if label is not None and (label.subject_id, label.forecast_tick) != (
+            source["entity_id"],
+            source["tick"],
+        ):
+            raise ValueError("Calibration forecast input has a misaligned evaluator label")
+        release = label.release_tick if label else None
+        probability = prediction["compromise_probability"]
+        actual = None
+        if label is None:
+            status = "unlabelled"
+            unlabelled += 1
+        elif label.release_tick > horizon:
+            status = "release_after_horizon"
+        else:
+            status = "scored"
+            actual = label.compromised
+            issued_probability = Fraction(str(probability))
+            eligible.append((issued_probability, actual))
+            squared_error += (issued_probability - int(actual)) ** 2
+        expected = {
+            "event_id": event,
+            "subject_id": source["entity_id"],
+            "tick": int(cast(float, source["tick"])),
+            "source_sequence": source["sequence"],
+            "forecast_sequence": issued["sequence"],
+            "source_semantic_sha256": semantic_events_hash([source]),
+            "forecast_semantic_sha256": semantic_events_hash([issued]),
+            "probability": probability,
+            "status": status,
+            "release_tick": release,
+            "outcome": actual,
+        }
+        if canonical_json_bytes(forecast) != canonical_json_bytes(expected):
+            raise ValueError("Calibration forecast input differs from its delivery or label")
+
+    scored = len(eligible)
+    counts = {
+        "issued": len(starts),
+        "scored": scored,
+        "unlabelled": unlabelled,
+        "release_after_horizon": len(starts) - scored - unlabelled,
+        "brier_sum_exact": str(squared_error),
+        "brier_mean_exact": str(squared_error / scored) if scored else None,
+    }
+    observed = {key: episode.scores[key] for key in counts if key in episode.scores}
+    if labels or canonical_json_bytes(observed) != canonical_json_bytes(counts):
+        raise ValueError("Calibration denominator or Brier score differs from replayed inputs")
+    expected_scores = {**counts, **replay_calibration_details(eligible, study)}
+    if canonical_json_bytes(episode.scores) != canonical_json_bytes(expected_scores):
+        raise ValueError("Calibration scores differ from independent replay")
+
+
 def calibration_measurements_from_raw(
     rows: list[dict[str, object]], schema: pa.Schema
 ) -> CalibrationEpisode:
     config = _replay_native_declaration(rows, schema)
     metrics = cast(dict[str, object], config["metric_definition"])
-    return calibration_from_rows(
-        rows,
-        CalibrationStudy.model_validate(metrics.get("calibration_study")),
-        int(cast(float, rows[-1]["tick"])),
-    )
+    study = CalibrationStudy.model_validate(metrics.get("calibration_study"))
+    horizon = int(cast(float, rows[-1]["tick"]))
+    episode = calibration_from_rows([row.copy() for row in rows], study, horizon)
+    _check_calibration_inputs(rows, study, horizon, episode)
+    return episode
 
 
 def mission_measurements_from_raw(

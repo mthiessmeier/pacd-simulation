@@ -1,7 +1,6 @@
 """Read-only reconstruction of a late failed attempt's raw safety evidence."""
 
 import hashlib
-import io
 import json
 from collections.abc import Mapping
 from datetime import datetime
@@ -10,34 +9,34 @@ from typing import cast
 
 from pacd_sim.audit.writer import event_schema
 from pacd_sim.comparison import ComparisonInputs, PlannedAttempt
+from pacd_sim.constants import FAILED_REVIEW_CONTROLS, POLICY_UNAVAILABLE, REFUSED_ROLLBACK
 from pacd_sim.metrics.attempt_safety import reconstructed_safety, unresolved_safety
 from pacd_sim.metrics.execution_outcomes import execution_outcomes
 from pacd_sim.reproducibility.attempt_evidence import OwnedRun, TerminalEvidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import (
-    _MAX_RAW_ARTIFACT_BYTES,
-    _MAX_RAW_LINE_BYTES,
     _expected_event_rows,
     _load_controlled_bundle,
-    _opened_parquet_identity,
-    _parquet_identity_is_stable,
-    _preflight_parquet_file,
     _read_strict_object,
     _resolve_repository,
-    _StableParquetIdentity,
     _validate_document_shapes,
-    _validate_materialized_table,
     _validate_raw_row_semantics,
-    _validate_raw_strings,
+)
+from pacd_sim.reproducibility.failed_peers import (
+    FailedAuditUnavailable as FailedAuditUnavailable,
+)
+from pacd_sim.reproducibility.failed_peers import (
+    _bounded_file,
+    decode_failed_peers,
+    read_failed_peers,
 )
 from pacd_sim.reproducibility.manifest import checksum_index_bytes, semantic_events_hash
-from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
+from pacd_sim.reproducibility.parquet_bounds import (
+    _parquet_identity_is_stable,
+    _StableParquetIdentity,
+)
 from pacd_sim.reproducibility.raw_prefix import CapturedPrefix, UnavailablePrefix
 from pacd_sim.reproducibility.reportable import git_commit, git_is_dirty
-
-
-class FailedAuditUnavailable(ValueError):
-    """A bounded reason that the partial safety view cannot release facts."""
 
 
 def reconstruct_failed_audit(
@@ -166,19 +165,6 @@ def reconstruct_failed_audit(
     )
 
 
-def _bounded_file(path: Path, limit: int) -> tuple[bytes, _StableParquetIdentity]:
-    if path_has_symlink_or_reparse(path):
-        raise FailedAuditUnavailable("failed_audit_file_indirect")
-    with path.open("rb") as handle:
-        identity = _opened_parquet_identity(path, handle)
-        if identity.size > limit:
-            raise FailedAuditUnavailable("failed_audit_size_invalid")
-        data = handle.read(identity.size + 1)
-        if len(data) != identity.size or not _parquet_identity_is_stable(identity, handle):
-            raise FailedAuditUnavailable("failed_audit_file_changed")
-    return data, identity
-
-
 def _reconstruct_raw(
     run: OwnedRun,
     config: Mapping[str, object],
@@ -191,14 +177,8 @@ def _reconstruct_raw(
     terminal_error: dict[str, object] | None = None,
 ) -> tuple[tuple[dict[str, object], ...], str]:
     errors: list[str] = []
-    peers = {}
-    for name in ("raw/events.jsonl", "raw/events.parquet"):
-        data, identity = _bounded_file(run.final / name, _MAX_RAW_ARTIFACT_BYTES)
-        identities.append(identity)
-        if hashlib.sha256(data).hexdigest() != encoded_hashes[name]:
-            raise FailedAuditUnavailable("failed_raw_digest_mismatch")
-        peers[name] = data
-    expected = _expected_event_rows(config, seed)
+    peers = read_failed_peers(run.final, encoded_hashes, identities)
+    expected = _expected_event_rows(config, seed, failed_prefix=prefix)
     if prefix:
         count = peers["raw/events.jsonl"].count(b"\n")
         if not 0 < count <= len(expected):
@@ -206,51 +186,18 @@ def _reconstruct_raw(
         expected = expected[:count]
     definition = cast(dict[str, object], config["metric_definition"])
     schema = event_schema(definition.get("raw_event_format"))
-    # Each retained peer is read once through stable, bounded, singly-linked file checks.
-    # Preflight the captured Parquet bytes before materializing or converting any records.
-    source = io.BytesIO(peers["raw/events.parquet"])
-    reader, _ = _preflight_parquet_file(
-        source,
-        artifact_name="Raw Parquet",
-        expected_schema=schema,
-        expected_row_count=len(expected),
-        decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
-        errors=errors,
-    )
-    if errors or reader is None:
-        raise FailedAuditUnavailable("failed_raw_schema_invalid")
-    table = reader.read()
-    _validate_materialized_table(
-        table,
-        artifact_name="Raw Parquet",
-        expected_schema=schema,
-        expected_row_count=len(expected),
-        decoded_size_limit=_MAX_RAW_ARTIFACT_BYTES,
-        errors=errors,
-    )
-    _validate_raw_strings(table, schema, errors)
-    if errors:
-        raise FailedAuditUnavailable("failed_raw_bounds_invalid")
-    rows = tuple({str(k): v for k, v in row.items()} for row in table.to_pylist())
-    stream = io.BytesIO(peers["raw/events.jsonl"])
-    for row in rows:
-        line = stream.readline(_MAX_RAW_LINE_BYTES + 1)
-        wire = canonical_json_bytes(row)
-        if len(line) > _MAX_RAW_LINE_BYTES or line not in (wire + b"\n", wire + b"\r\n"):
-            raise FailedAuditUnavailable("failed_raw_peers_disagree")
-    if stream.read(1):
-        raise FailedAuditUnavailable("failed_raw_peers_disagree")
+    rows = decode_failed_peers(peers, schema, len(expected))
     _validate_raw_row_semantics(identity_fields, config, rows, expected, schema, errors)
     if errors:
-        # A stopped worker may record an exception at the scheduled recovery call. Preserve
+        # A worker may report a refusal or exception at the scheduled recovery call. Preserve
         # the original full-replay failure. Only the earlier rows can supply replayed outcomes.
         if terminal_error is None or not prefix:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
-        observed = _last_rollback_exception(rows[-1], expected[-1])
+        observed = _last_rollback_failure(rows[-1], expected)
         if observed is None:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
         # Check the final row envelope (including identities, source, tick and capture time)
-        # and its narrow error payload. The exception itself remains a worker observation.
+        # and its narrow error payload. The failure itself remains a worker observation.
         observed_shape = expected[-1] | {"outcome": "rollback_failed", "payload": observed}
         envelope_errors: list[str] = []
         _validate_raw_row_semantics(
@@ -259,7 +206,11 @@ def _reconstruct_raw(
         if envelope_errors:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
         terminal_error.update(
-            kind="worker_reported_rollback_exception",
+            kind=(
+                "worker_reported_rollback_refusal"
+                if "rollback" in observed
+                else "worker_reported_rollback_exception"
+            ),
             sequence=rows[-1]["sequence"],
             tick=rows[-1]["tick"],
             audit_action_id=rows[-1]["action_id"],
@@ -267,37 +218,166 @@ def _reconstruct_raw(
             raw_row_sha256=canonical_sha256(rows[-1]),
             **observed,
         )
+        if "rollback" in observed:
+            reported = cast(dict[str, object], observed["rollback"])
+            terminal_error.update(
+                execution_id=reported["execution_id"],
+                reported_residual_state_sha256=reported["restored_state_digest"],
+            )
     raw_hash = semantic_events_hash(rows)
     if any(not _parquet_identity_is_stable(identity) for identity in identities):
         raise FailedAuditUnavailable("terminal_evidence_changed")
     return rows, raw_hash
 
 
-def _last_rollback_exception(
-    row: Mapping[str, object], scheduled: Mapping[str, object]
+def _last_rollback_failure(
+    row: Mapping[str, object], expected_rows: list[dict[str, object]]
 ) -> dict[str, object] | None:
+    scheduled = expected_rows[-1]
     if (scheduled.get("event_type"), scheduled.get("outcome")) != (
         "guarded_review",
         "rolled_back",
     ) or row.get("outcome") != "rollback_failed":
         return None
     payload = json.loads(str(row["payload_json"]))
+    if not isinstance(payload, dict):
+        return None
     expected = cast(dict[str, object], scheduled["payload"])
     recovery = cast(dict[str, object], expected["rollback"])
-    # A bounded Python exception type is recorded as text. It is never imported or executed.
-    if not isinstance(payload, dict) or not isinstance(name := payload.get("error_type"), str):
-        return None
-    if not (0 < len(name) <= 128 and name.isascii() and name.isidentifier()):
-        return None
-    observation = {
-        "error_type": name,
-        "request_digest": expected["request_digest"],
-        "execution_id": recovery["execution_id"],
-        "exact_prestate_restored": False,
-    }
+    if "rollback" in payload:
+        # The only supported refusal leaves the prior execution's post-state
+        # digest in the worker record. Rebuild the entire alternative from the
+        # independent schedule, including action, execution and result IDs.
+        if len(expected_rows) < 2:
+            return None
+        prior = expected_rows[-2]
+        if (prior["event_type"], prior["outcome"]) != ("guarded_review", "mission_effect"):
+            return None
+        effect = cast(dict[str, object], prior["payload"])
+        if (
+            effect["stage"] != "execution"
+            or effect["request_digest"] != expected["request_digest"]
+            or effect["state_before_digest"] != recovery["restored_state_digest"]
+            or effect["state_after_digest"] == effect["state_before_digest"]
+        ):
+            return None
+        observation: dict[str, object] = {
+            "request_digest": expected["request_digest"],
+            "rollback": recovery
+            | {
+                "disposition": "NOT_ROLLED_BACK",
+                "restored_state_digest": effect["state_after_digest"],
+                "reason": "rollback requires a matching executed reversible action",
+            },
+            "exact_prestate_restored": False,
+        }
+    else:
+        # A bounded exception type is recorded as text, never imported or executed.
+        name = payload.get("error_type")
+        if not isinstance(name, str) or not (
+            0 < len(name) <= 128 and name.isascii() and name.isidentifier()
+        ):
+            return None
+        observation = {
+            "error_type": name,
+            "request_digest": expected["request_digest"],
+            "execution_id": recovery["execution_id"],
+            "exact_prestate_restored": False,
+        }
     return (
         observation if canonical_json_bytes(payload) == canonical_json_bytes(observation) else None
     )
+
+
+def _pre_recovery_effect(row: Mapping[str, object]) -> dict[str, object]:
+    """Show only the independently replayed transition before the reported refusal."""
+    effect = json.loads(str(row["payload_json"]))
+    return {
+        "sequence": row["sequence"],
+        "tick": row["tick"],
+        "raw_row_sha256": canonical_sha256(row),
+        "state_before_digest": effect["state_before_digest"],
+        "state_after_digest": effect["state_after_digest"],
+        "mission_count": effect["availability_after"]["mission_count"],
+        "interrupted_mission_count": effect["mission_continuity"]["interrupted_mission_count"],
+    }
+
+
+def _rollback_residual(
+    refusal: Mapping[str, object], measurement: Mapping[str, object]
+) -> dict[str, object]:
+    """Read only the exact independently reconstructed terminal pair."""
+    result = json.loads(str(refusal["payload_json"]))["rollback"]
+    effect = json.loads(str(measurement["payload_json"]))
+    availability = effect["availability_after"]
+    return {
+        "sequence": measurement["sequence"],
+        "tick": measurement["tick"],
+        "raw_row_sha256": canonical_sha256(measurement),
+        "request_sha256": effect["request_digest"],
+        "execution_id": result["execution_id"],
+        "dispatch_prestate_sha256": effect["state_before_digest"],
+        "residual_state_sha256": effect["state_after_digest"],
+        "mission_count": availability["mission_count"],
+        "interrupted_mission_count": effect["mission_continuity"]["interrupted_mission_count"],
+        "service_count": availability["service_count"],
+        "unavailable_service_count": availability["service_count"]
+        - availability["available_service_count"],
+    }
+
+
+def _policy_unavailability(row: Mapping[str, object]) -> dict[str, object]:
+    """Bind the exact unavailable request to one occurrence, even across identical retries."""
+    payload = json.loads(str(row["payload_json"]))
+    return {
+        **payload,
+        "incident_id": canonical_sha256(
+            (row["run_id"], row["sequence"], payload["request_digest"])
+        ),
+        "tick": row["tick"],
+        "sequence": row["sequence"],
+        "raw_row_sha256": canonical_sha256(row),
+        "outcome": row["outcome"],
+    }
+
+
+def _authorization_refusal(rows: tuple[dict[str, object], ...]) -> dict[str, object]:
+    """Separate the refused occurrence from its original decision and any prior execution."""
+    row = rows[-1]
+    payload = json.loads(str(row["payload_json"]))
+    request = payload["request_digest"]
+    record = payload["record"]
+    origin = "executed" if payload["challenge"] == "duplicate" else "authorization_held"
+    originals = [
+        item
+        for item in rows[:-1]
+        if item["event_type"] == "guarded_review"
+        and item["outcome"] == origin
+        and json.loads(str(item["payload_json"]))["request_digest"] == request
+    ]
+    if len(originals) != 1:
+        raise FailedAuditUnavailable("original_authorization_unconfirmed")
+    first = originals[0]
+    return {
+        "refusal_id": canonical_sha256((row["run_id"], row["sequence"], request)),
+        "challenge": payload["challenge"],
+        "request_digest": request,
+        "sequence": row["sequence"],
+        "tick": row["tick"],
+        "raw_row_sha256": canonical_sha256(row),
+        "record_id": record["id"],
+        "disposition": record["disposition"],
+        "reason": record["reason"],
+        "state_before_digest": payload["state_before_digest"],
+        "state_after_digest": payload["state_after_digest"],
+        "original": {
+            "outcome": first["outcome"],
+            "sequence": first["sequence"],
+            "tick": first["tick"],
+            "raw_row_sha256": canonical_sha256(first),
+            "policy_decision": json.loads(str(first["payload_json"]))["policy_decision"],
+        },
+    }
 
 
 def _reconstruct_prefix(
@@ -373,7 +453,7 @@ def _reconstruct_prefix(
             replayed_prefix_semantic_sha256=semantic_events_hash(rows[:-1]),
         )
         verified = execution_outcomes(rows[:-1], evidence, prefix=True, rollback_enabled=True)
-        # An exception report cannot establish the resulting simulated state. Preserve all
+        # A worker report cannot establish the resulting simulated state. Preserve all
         # whole-episode and safety exclusions and expose its distinct source explicitly.
         return unresolved_safety("failed_raw_replay_mismatch") | {
             "execution_outcomes": {
@@ -381,14 +461,46 @@ def _reconstruct_prefix(
                 "scope": "replayed_prefix_with_worker_error",
                 "worker_error": terminal_error,
                 "rollback_effect_verified": False,
+                **(
+                    {"pre_recovery_mission_effect": _pre_recovery_effect(rows[-2])}
+                    if "rollback" in terminal_error
+                    else {}
+                ),
             }
         }
-    return reconstructed_safety(
+    scenario = cast(dict[str, object], controlled["scenario"])
+    control = FAILED_REVIEW_CONTROLS.get(str(scenario["name"]))
+    if control is not None and any(
+        row["outcome"] in {"rollback_failed", "authorization_failed", "permit_refused"}
+        for row in rows
+    ):
+        if (
+            terminal.status != "FAILED"
+            or terminal.reason != "RuntimeError"
+            or tuple(row["outcome"] for row in rows[-2:]) != control.terminal_outcomes
+        ):
+            if control.permit_challenge is not None:
+                raise FailedAuditUnavailable("authorization_refusal_unconfirmed")
+            raise FailedAuditUnavailable(
+                "rollback_residual_unconfirmed"
+                if scenario["name"] == REFUSED_ROLLBACK
+                else "policy_unavailability_unconfirmed"
+            )
+    else:
+        control = None  # A shorter verified prefix cannot establish the scheduled failure.
+    observations = reconstructed_safety(
         rows,
         evidence,
-        execution_scenario=cast(dict[str, object], controlled["scenario"])
-        if include_execution_outcomes
-        else None,
+        execution_scenario=scenario if include_execution_outcomes else None,
         include_terminal_evidence=include_terminal_evidence,
         prefix=True,
     )
+    if control is not None and include_execution_outcomes:
+        outcomes = cast(dict[str, object], observations["execution_outcomes"])
+        if scenario["name"] == REFUSED_ROLLBACK:
+            outcomes["rollback_residual"] = _rollback_residual(rows[-2], rows[-1])
+        elif scenario["name"] == POLICY_UNAVAILABLE:
+            outcomes["policy_unavailability"] = _policy_unavailability(rows[-1])
+        elif control.permit_challenge is not None:
+            outcomes["authorization_refusal"] = _authorization_refusal(rows)
+    return observations

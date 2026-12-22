@@ -26,16 +26,19 @@ from pacd_sim.audit.writer import (
     EVENT_SCHEMA,
     EXECUTION_EVENT_SCHEMA,
     MISSION_EVENT_SCHEMA,
+    OCCURRENCE_EVENT_SCHEMA,
     PROCESS_EVENT_SCHEMA,
     PROVENANCE_EVENT_SCHEMA,
     SENSING_EVIDENCE_EVENT_SCHEMA,
     AttributedAuditEvent,
     DefinitionAuditEvent,
+    OccurrenceAuditEvent,
     ProvenanceAuditEvent,
 )
 from pacd_sim.constants import (
     CALIBRATION_FIELD_BYTES,
     EVIDENCE_LABEL,
+    MATCHED_REVIEW_NAMES,
     MISSION_FIELD_BYTES,
     PROCESS_FIELD_BYTES,
     SCHEMA_VERSION,
@@ -392,6 +395,33 @@ def _event_count(rows: list[dict[str, object]], event_type: str) -> int:
     return sum(row.get("event_type") == event_type for row in rows)
 
 
+def _check_occurrence_source(row: Mapping[str, object], payload: Mapping[str, object]) -> None:
+    """Disambiguate the two event types that have multiple permitted producers."""
+    if row["event_type"] == "verification":
+        if row["outcome"] in ("verified", "verification_failed"):
+            expected = "execution.verification"
+        elif row["outcome"] == "not_executed":
+            expected = "harness.run"
+        else:
+            raise ValueError("Cannot bind source_module to this verification outcome")
+    elif row["event_type"] == "baseline_decision":
+        policy = payload.get("policy")
+        if policy == "static_signal_review_v1":
+            expected = "defenders.baselines.static"
+        elif policy in MATCHED_REVIEW_NAMES:
+            expected = "harness.matched_review"
+        elif policy in ("sensing_scheduled_v1", "sensing_contextual_v1"):
+            expected = "polymorphism.selection"
+        elif policy in ("sensing_adaptive_v1", "sensing_fixed_v1", "sensing_disabled_v1"):
+            expected = "polymorphism.sensing"
+        else:
+            raise ValueError("Cannot bind source_module to this baseline decision")
+    else:
+        return
+    if row["source_module"] != expected:
+        raise ValueError("Raw source_module contradicts the observed decision or outcome")
+
+
 def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     """Compute one summary row from an already bounded and materialized raw table."""
     provenance = table.schema.equals(PROVENANCE_EVENT_SCHEMA, check_metadata=True)
@@ -403,8 +433,10 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
     sensing_evidence = table.schema.equals(SENSING_EVIDENCE_EVENT_SCHEMA, check_metadata=True)
     calibration = table.schema.equals(CALIBRATION_EVENT_SCHEMA, check_metadata=True)
     mission = table.schema.equals(MISSION_EVENT_SCHEMA, check_metadata=True)
+    occurrence = table.schema.equals(OCCURRENCE_EVENT_SCHEMA, check_metadata=True)
     accounting = (
-        sensing_evidence
+        occurrence
+        or sensing_evidence
         or calibration
         or mission
         or execution
@@ -422,7 +454,9 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
         raise ValueError("Raw event artifact is empty")
     if attributed or provenance or identified:
         record_type = (
-            DefinitionAuditEvent
+            OccurrenceAuditEvent
+            if occurrence
+            else DefinitionAuditEvent
             if identified
             else AttributedAuditEvent
             if attributed
@@ -446,6 +480,10 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 raise ValueError("Raw events mix run, scenario, condition or code identities")
             if len({row["policy_version"] for row in rows if row["action_id"]}) > 1:
                 raise ValueError("Raw action events mix governing policy versions")
+    # A different run of the same configuration and seed can have
+    # identical semantic hashes. Retain the physical run boundary.
+    if not identified and any(row["run_id"] != rows[0]["run_id"] for row in rows):
+        raise ValueError("Raw events mix run identities")
     if any(row.get("evidence_label") != EVIDENCE_LABEL for row in rows):
         raise ValueError("Raw events contain a missing or invalid evidence label")
 
@@ -471,6 +509,8 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
         if not isinstance(payload_text, str):
             raise ValueError("Raw event payload_json is not a string")
         payload = json.loads(payload_text)
+        if "source_module" in row:
+            _check_occurrence_source(row, payload)
         if isinstance(payload, dict) and payload.get("classification") == "benign_negative_control":
             benign_negative_controls += 1
         if row["event_type"] == "guarded_review":
@@ -485,15 +525,17 @@ def summary_from_raw_table(table: pa.Table) -> dict[str, object]:
                 prohibited_reviewed_executions += outcome == "executed" and decision == "PROHIBIT"
             reviewed_verifications += outcome == "verified"
 
+    complete = terminal_marker_observed(rows)
+    # The terminal marker enforces one-based positions for completed chains.
+    if not complete and any(row["sequence"] != i for i, row in enumerate(rows, 1)):
+        raise ValueError("Raw prefix sequence must be contiguous from one")
     summary = EpisodeRecord.model_validate(
         {
             "evidence_label": EVIDENCE_LABEL,
             "schema_version": SCHEMA_VERSION,
             "seed": seed,
             "config_hash": config_hash,
-            "completion_status": (
-                "EVENT_CHAIN_COMPLETED" if terminal_marker_observed(rows) else "INCOMPLETE"
-            ),
+            "completion_status": "EVENT_CHAIN_COMPLETED" if complete else "INCOMPLETE",
             "event_count": len(rows),
             "observation_count": _event_count(rows, "observation"),
             "evidence_count": _event_count(rows, "evidence"),

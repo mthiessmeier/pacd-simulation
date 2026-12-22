@@ -1,5 +1,36 @@
 # Autonomous implementation handoff
 
+## Observation quality and guarded recovery · December 22, 2026
+
+Use [the campaign work order](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)
+and [registry steps](../docs/CAMPAIGN_REGISTRY.md). This successor started
+at 02:38:52.3119185 UTC on December 22 after independent local delivery at
+`69adc24d382154b2812d08a0f4afb564bb60ae87`. The original deadline remains
+10:38:52.3119185 UTC on December 22. Never restart that clock. Later
+campaigns require separate authority.
+
+The public branch depends on #49 at
+`dda95c021c295776e07945fa3bbe4f98209dd407`. Source, tests, configuration,
+work orders and evidence rows come from the local checkpoint
+`0b0ef60a524ce5558ac6945525341d6ee25fb213`. Local commit IDs in evidence
+rows identify source versions. They need not resolve on the public remote.
+Use the named files in this branch. Keep the corrected registry and dependency
+lock from #49. Preserve the original results on their actual revisions.
+
+Find **PACD Observation Quality Public Delivery** in the private registry
+and verify its independent tip before resuming. Check current Git state,
+the live target, outstanding commands and workers. Reconcile the separate
+governance bootstrap (#50) before integration. Update the generated views
+against the combined ledger. Main `0364cb5a` already contains all 14 #48
+decisions. This stack still starts on the older 32/307 ledger and adds
+evidence only. The integrated baseline is 46/293. Keep #43 separate,
+R-MD-084 reserved, R-MD-109 partial and R-EC-061 draft. Preserve the
+receiptless failure, the original 91/92 and all later distinct repeats.
+
+No authority follows from an entry. Only staged public delivery is active.
+Repeat full validation and both independent reviews at the delivered SHA.
+Keep exact candidate and review receipts outside that commit.
+
 ## Passive timing and recovery · December 22, 2026
 
 The owner lifted the December 1 pause for one four-hour local campaign.

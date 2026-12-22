@@ -58,6 +58,7 @@ from pacd_sim.constants import (
     DIAGNOSTIC_SCENARIO_FILES,
     DICTIONARY_METRIC_FILE,
     EVIDENCE_LABEL,
+    FAILED_REVIEW_CONTROLS,
     LIMITATIONS_IDENTITY_FILE,
     LIMITATIONS_MISSION_FILE,
     MATCHED_REVIEW_FILES,
@@ -65,8 +66,11 @@ from pacd_sim.constants import (
     METRIC_EVENT_FORMATS,
     MODE_METRIC_FILE,
     MODEL_ERROR_METRIC_FILE,
+    NONREVERSIBLE_REFUSAL_FILE,
     PASSIVE_SOURCE_FILES,
+    POLICY_UNAVAILABLE,
     PROCESS_METRIC_FILE,
+    REFUSED_ROLLBACK,
     REGISTRY_METRIC_FILE,
     RESOURCE_METRIC_FILE,
     SCHEMA_VERSION,
@@ -76,7 +80,10 @@ from pacd_sim.constants import (
     SENSING_POLICY_FILE,
     SENSING_SCENARIO_FILES,
     SERVICE_INTERRUPTION_FILE,
+    SINGLE_REVIEW_FILES,
     STALE_SERVICE_REVIEW_FILE,
+    VARIATION_BASELINE_FILES,
+    WEAK_NEED_FILES,
     diagnostic_pair_supported,
     policy_file_for_scenario,
 )
@@ -106,11 +113,14 @@ from pacd_sim.harness.matched_review import (
     SUBMISSION_ORDINAL,
     MatchedReviewTeam,
     admit_matched_referrals,
+    bind_specialist_delivery,
 )
 from pacd_sim.harness.resources import process_peak
+from pacd_sim.harness.single_review import REVIEW_CASES, REVIEW_ROLES, check_single_review_plan
 from pacd_sim.harness.static_review import (
     SELECTION_OPPORTUNITY,
     ReviewEpisodeGate,
+    check_matched_detector,
     review_action,
     review_detector_options,
     review_queue,
@@ -119,6 +129,7 @@ from pacd_sim.harness.static_review import (
     sensor_reading,
     static_review_candidate,
 )
+from pacd_sim.harness.variation_regimes import VARIATION_CASES, check_variation_plan
 from pacd_sim.hypotheses.update import BeliefState, update_beliefs
 from pacd_sim.metrics.process_sample import PreterminalProcess
 from pacd_sim.metrics.sensing_episode import sensing_evidence_kind
@@ -514,6 +525,23 @@ def _validate_sensing_sources(
 ) -> None:
     """Bind opted-in roles to their complete checkout path and declared condition identity."""
     if (
+        scenario_file.name == NONREVERSIBLE_REFUSAL_FILE
+        or scenario.get("name") == Path(NONREVERSIBLE_REFUSAL_FILE).stem
+    ):
+        configs = repository / "configs"
+        if (
+            scenario_file != configs / "scenarios" / NONREVERSIBLE_REFUSAL_FILE
+            or scenario.get("name") != scenario_file.stem
+            or "guarded_review" in scenario
+            or baseline_file != configs / "defenders" / DEFAULT_BASELINE_FILE
+            or baseline.get("name") != "null_diagnostic_baseline"
+            or baseline.get("actions") != "none"
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(
+                "Non-reversible control requires its governed scenario, policy and baseline"
+            )
+    if (
         "observation_sources" in scenario
         or scenario_file.name in PASSIVE_SOURCE_FILES
         or scenario.get("name") in {Path(name).stem for name in PASSIVE_SOURCE_FILES}
@@ -531,6 +559,38 @@ def _validate_sensing_sources(
             raise ConfigurationError(
                 "Passive sources require their governed scenario and condition"
             )
+    declared = scenario.get("name")
+    if (
+        scenario_file.name in WEAK_NEED_FILES
+        and canonical_sha256(scenario) != VARIATION_CASES[scenario_file.stem].scenario_sha256
+    ):
+        raise ConfigurationError("Variation control requires its exact sensing script")
+    single = REVIEW_CASES.get(scenario_file.stem)
+    if single is not None or (isinstance(declared, str) and declared in REVIEW_CASES):
+        configs = repository / "configs"
+        if (
+            single is None
+            or scenario_file != configs / "scenarios" / f"{declared}.yaml"
+            or canonical_sha256(scenario) != single.scenario_sha256
+            or baseline_file.name not in REVIEW_ROLES
+            or baseline_file != configs / "defenders" / baseline_file.name
+            or baseline.get("name") != REVIEW_ROLES[baseline_file.name]
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError("Single-reading control requires its exact script and roles")
+    control = FAILED_REVIEW_CONTROLS.get(scenario_file.stem)
+    if control is None and isinstance(declared, str):
+        control = FAILED_REVIEW_CONTROLS.get(declared)
+    if control is not None:
+        configs = repository / "configs"
+        if (
+            declared != scenario_file.stem
+            or scenario_file != configs / "scenarios" / f"{declared}.yaml"
+            or baseline_file != configs / "defenders" / "static_review.yaml"
+            or baseline.get("name") != STATIC_REVIEW_VERSION
+            or policy_file != configs / "policies" / "diagnostic_safety.yaml"
+        ):
+            raise ConfigurationError(f"{control.label} requires its governed static review inputs")
     service_files = (
         SERVICE_INTERRUPTION_FILE,
         STALE_SERVICE_REVIEW_FILE,
@@ -844,6 +904,39 @@ def _validate_loaded_configuration_bundle(
         raise ConfigurationError(f"Invalid configuration field {field}: {issue['msg']}") from error
 
     protocol_version = inputs.scenario.protocol_version
+    if inputs.scenario.name == Path(NONREVERSIBLE_REFUSAL_FILE).stem:
+        # Keep the probe adjacent to its same-target reversible control. The
+        # governor still independently evaluates all four requests below.
+        script = tuple(
+            (a.id, a.action_type, a.target_id, a.reversible, a.requested_authority)
+            for a in inputs.scenario.actions
+        )
+        if script != (
+            (
+                "action-nonreversible",
+                "isolate_session",
+                "session-synthetic-001",
+                False,
+                "automatic",
+            ),
+            ("action-allowed", "isolate_session", "session-synthetic-001", True, "automatic"),
+            ("action-escalated", "require_human_review", "identity-synthetic-user", True, "human"),
+            (
+                "action-prohibited",
+                "external_network_scan",
+                "synthetic-denied-target",
+                False,
+                "prohibited",
+            ),
+        ):
+            raise ConfigurationError("Non-reversible control requires its ordered action script")
+    control = FAILED_REVIEW_CONTROLS.get(inputs.scenario.name)
+    if (
+        control is not None
+        and canonical_sha256((scenario, policy_config, baseline_definition))
+        != control.inputs_sha256
+    ):
+        raise ConfigurationError(f"{control.label} requires the exact governed review control")
     if inputs.metrics.resource_profile is not None and (
         inputs.baseline.name not in MATCHED_REVIEW_NAMES or inputs.scenario.guarded_review is None
     ):
@@ -959,6 +1052,10 @@ def validate_diagnostic_configuration_files(
             metric_definition if other_defender in MATCHED_REVIEW_FILES else ordinary_metrics
         )
         for other_scenario in DIAGNOSTIC_SCENARIO_FILES:
+            if other_scenario in WEAK_NEED_FILES and scenario_file not in WEAK_NEED_FILES:
+                continue  # Legacy preflights do not depend on the weak-need scripts.
+            if other_scenario in SINGLE_REVIEW_FILES and scenario_file not in SINGLE_REVIEW_FILES:
+                continue  # Earlier diagnostic profiles do not require this pair.
             if (other_scenario, other_defender) == (scenario_file, defender_file):
                 continue  # Already validated above for the returned hashes.
             if not diagnostic_pair_supported(other_scenario, other_defender):
@@ -1211,6 +1308,8 @@ def _create_invocation_ownership(
     if policy is not None and not dedicated_worker:
         raise ValueError("The enrolled worker policy requires a dedicated spawned worker")
     attempt = plan.select(invocation_id) if plan is not None else None
+    if plan is not None and attempt is not None:
+        check_single_review_plan(plan, attempt)
     plan_digest = canonical_sha256(plan) if plan is not None else None
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("Diagnostic invocation seed is invalid")
@@ -1780,6 +1879,11 @@ def _run_diagnostic_worker(
         raise ConfigurationError("Selected seed differs from parent invocation authority")
     if _producer.sensing != ("sensing_operator" in scenario):
         raise ConfigurationError("Sensing configuration differs from the parent producer binding")
+    control = FAILED_REVIEW_CONTROLS.get(str(scenario["name"]))
+    if control is not None and (
+        not _ownership.retain_raw_prefix or _ownership.planned_attempt is None
+    ):
+        raise ConfigurationError(f"{control.label} requires enrolled raw prefix capture")
 
     cpu_start = time.process_time_ns() if "resource_profile" in metric_definition else None
     decision_samples: list[DecisionCPU] = []
@@ -1937,12 +2041,23 @@ def _run_diagnostic_worker(
             if baseline_definition["name"] == corroboration.POLICY
             else None
         )
-        queue = (
-            review_queue(guarded, partial(_emit_guarded_event, audit))
-            if guarded is not None
-            else None
-        )
+        queue = None
+        if guarded is not None:
+            observe = partial(_emit_guarded_event, audit)
+            queue = (
+                review_queue(
+                    guarded,
+                    observe,
+                    refusal_control=scenario["name"] == REFUSED_ROLLBACK,
+                    policy_unavailable=scenario["name"] == POLICY_UNAVAILABLE,
+                    permit_challenge=control.permit_challenge,
+                )
+                if control is not None
+                else review_queue(guarded, observe)
+            )
         condition = _expect_string(baseline_definition["name"], "defender name")
+        if condition in MATCHED_REVIEW_NAMES:
+            check_matched_detector(telemetry, scenario_settings, selected_seed)
         team = (
             MatchedReviewTeam(coordinated=condition == "review_coordinated_v1")
             if condition in MATCHED_REVIEW_NAMES
@@ -2141,7 +2256,13 @@ def _run_diagnostic_worker(
                     decision_source = "harness.matched_review"
                     if episode_gate is None:
                         raise ConfigurationError("Matched review requires the guarded episode gate")
-                    reading = sensor_reading(observation)
+                    subject = observation.identity_id or observation.target_id
+                    reading = bind_specialist_delivery(
+                        sensor_reading(observation),
+                        tick=observation.tick,
+                        subject_id=None if subject == "synthetic-unknown" else subject,
+                        signal=observation.signal,
+                    )
                     offers, specialist = team.propose(reading, ordinal, protocol_version)
                     candidate, gate_suppressed = admit_matched_referrals(
                         episode_gate,
@@ -2447,6 +2568,8 @@ def _run_diagnostic_worker(
             state = _advance_guarded_episode(
                 guarded.end_tick, state, queue, scheduled_changes, broker, audit
             )
+        if control is not None:
+            raise RuntimeError(f"{control.label} control did not terminate at the scheduled gate")
         final_tick = float(state.tick)
         for item in opportunities:
             audit.emit(
@@ -2956,10 +3079,12 @@ def _prepare_invocation(
     baseline_path: Path | str | None,
     metric_path: Path | str | None,
     workspace: Path,
-    planned_attempt: PlannedAttempt | None = None,
+    invocation_id: str | None = None,
+    plan: ComparisonPlan | None = None,
 ) -> tuple[int, _ProducerRevision]:
     """Fully validate controlled inputs in the parent before allocating ownership."""
 
+    planned_attempt = plan.select(invocation_id) if plan is not None else None
     scenario, policy, baseline = _load_condition_inputs(
         repository, scenario_path, policy_path, baseline_path
     )
@@ -2981,6 +3106,36 @@ def _prepare_invocation(
         raise ConfigurationError("Selected seed must be an integer")
     if selected not in registered:
         raise ConfigurationError("Selected seed is not present in the controlled seed registry")
+
+    def check_member(name: str, role: str, expected: str, label: str) -> None:
+        # Even unlaunched partners must match their original controlled configurations.
+        configs = repository / "configs"
+        inputs = _load_condition_inputs(
+            repository,
+            configs / "scenarios" / f"{name}.yaml",
+            policy_path,
+            configs / "defenders" / role,
+        )
+        if canonical_sha256(_canonical_bundle(protocol_version, *inputs, metrics)) != expected:
+            raise ConfigurationError(f"{label} control configuration differs")
+
+    if check_variation_plan(plan, planned_attempt, str(scenario["name"])):
+        for name, regime in VARIATION_CASES.items():
+            for role, digest in zip(VARIATION_BASELINE_FILES, regime.config_sha256, strict=True):
+                check_member(name, role, digest, "Variation")
+    control = FAILED_REVIEW_CONTROLS.get(str(scenario["name"]))
+    if control is not None and (plan is None or plan.failure_audit != "raw_prefix_v1"):
+        raise ConfigurationError(f"{control.label} requires a pinned v3 raw_prefix_v1 plan")
+    if str(scenario["name"]) in REVIEW_CASES:
+        if planned_attempt is None:
+            raise ConfigurationError("Single-reading controls require a pinned comparison plan")
+        for name, case in REVIEW_CASES.items():
+            for role, expected in zip(
+                REVIEW_ROLES,
+                (case.static_config_sha256, case.corroborated_config_sha256),
+                strict=True,
+            ):
+                check_member(name, role, expected, "Single-reading")
     producer = _ProducerRevision.capture(repository, sensing="sensing_operator" in scenario)
     if planned_attempt is not None and planned_attempt.unit_validation is not None:
         pin = planned_attempt.unit_validation
@@ -3001,6 +3156,7 @@ def _prepare_invocation(
             "The comparison contract requires a prospectively enrolled v3 plan"
         )
     parent_replay = "scope_profile" in metrics or metrics.get("raw_event_format") in {
+        "episode_occurrence_v1",
         "episode_execution_v1",
         "episode_controls_v1",
         "episode_burden_v1",
@@ -3009,6 +3165,8 @@ def _prepare_invocation(
         "episode_calibration_v1",
         "episode_sensing_evidence_v1",
     }
+    # Even an unexpected completed worker result must pass independent replay before receipt.
+    parent_replay = parent_replay or control is not None
     if producer.dirty and (producer.sensing or planned_attempt is not None or parent_replay):
         raise ConfigurationError(
             "Planned and sensing diagnostics require a clean producer checkout"
@@ -3112,7 +3270,8 @@ def _run_diagnostic_in_process(
         baseline_path=baseline_path,
         metric_path=metric_path,
         workspace=workspace,
-        planned_attempt=plan.select(invocation_id) if plan is not None else None,
+        invocation_id=invocation_id,
+        plan=plan,
     )
     ownership = _create_invocation_ownership(
         Path(output_root),
@@ -3335,7 +3494,8 @@ def run_diagnostic(
         baseline_path=baseline_path,
         metric_path=metric_path,
         workspace=workspace,
-        planned_attempt=plan.select(invocation_id) if plan is not None else None,
+        invocation_id=invocation_id,
+        plan=plan,
     )
     ownership = _create_invocation_ownership(
         Path(output_root),

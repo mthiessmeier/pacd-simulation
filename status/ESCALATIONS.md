@@ -1,5 +1,16 @@
 # PACD Environment Bootstrap — Escalation Log
 
+## December 22 · Unresolved boundaries
+
+R-TM-039 lacks a verified six-tier transition contract. Do not invent one.
+Keep scientific definitions in draft, R-MD-084 separate and R-MD-109
+partial. Preserve inaccessible historical evidence, adverse observations
+and the Windows privilege skip. No privilege change is requested.
+An isolated owner environment remains necessary for the separate #50
+bootstrap. No control is activated through this simulator change.
+
+## Historical entries
+
 | ID | Timestamp | Blocker | Proposed action | Affected path/system/account | Risk | Alternatives | Cost | Author decision | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | E-001 | 2026-08-23T00:05:32.1675239-04:00 | Official uv 0.12.5 archive checksum passed, but the extracted executable was not Authenticode-signed and the provenance fetch required GitHub authentication | After E-002 approval, fetch and verify the official uv attestation; execute uv only after successful verification | `%WORKSPACE_ROOT%\var\downloads\uv-x86_64-pc-windows-msvc-0.12.5.zip`; `%WORKSPACE_ROOT%\var\cache\tools\uv\0.12.5\uv.exe`; public GitHub attestation API | Executing an unattested unsigned binary could violate provenance and host-safety controls | Provide an offline signed bundle/signed build; explicitly accept official checksum only; or stop blocked | $0; no paid service | Michael Thiessmeier approved the OAuth prerequisite; exact SLSA attestation then passed | RESOLVED |

@@ -1,5 +1,17 @@
 # PACD Environment Bootstrap — Validation Report
 
+## Observation quality checkpoint · December 22
+
+Matched controls retained unavailable slots, duplicate approval refusals,
+unsuccessful restorations and adverse consequences. The installed 12-slot
+sensing plan at `3df381ac4c94` completed all slots and reproduced the
+same report digest on a separate read. The original profile mismatch
+and Windows directory-symlink privilege limitation remain recorded.
+These focused results do not certify a later revision or override a failed
+gate. See [the handoff](SESSION_HANDOFF.md) and current external packet.
+
+## Historical environment report
+
 **Generated:** 2026-08-23T02:37:12-04:00
 **Evidence label:** `NON_REPORTABLE_DIAGNOSTIC`
 **Validated implementation commit:** `39cc2bcb04e36dee9133e66e71bd03ef33596e83`

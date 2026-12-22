@@ -561,7 +561,7 @@ def _records_from_path(path: Path) -> list[dict[str, object]]:
             for line_number, line in enumerate(handle, start=1):
                 if not line.strip():
                     continue
-                value = _load_bounded_json(
+                value = strict_json_loads(
                     line,
                     source=f"{path.name} row {line_number}",
                 )
@@ -626,6 +626,10 @@ def semantic_records_hash(
             loaded = _records_from_path(Path(records))
         else:
             loaded = [dict(record) for record in records]
+        if raw_episode_id(loaded) is not None:
+            # The verified occurrence is physical provenance, like its parent run ID.
+            for row in loaded:
+                del row["episode_id"]
         decoded = [_decode_payload(record) for record in loaded]
         for index, record in enumerate(decoded, start=1):
             for field, value in record.items():
@@ -677,6 +681,30 @@ def read_episode_csv(
 def occurrence_episode_id(run_id: str) -> str:
     """The current invocation produces exactly one episode."""
     return canonical_sha256({"format": "pacd-run-episode-v1", "run_id": run_id, "episode_index": 0})
+
+
+def raw_episode_id(rows: Sequence[Mapping[str, object]]) -> str | None:
+    """Validate the one occurrence before projecting it out of semantic replay."""
+    if not any(row.get("raw_event_format") == "episode_occurrence_v1" for row in rows):
+        return None
+    run_id = rows[0].get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("Episode occurrence requires an enclosing run")
+    episode_id = occurrence_episode_id(run_id)
+    seen: set[int] = set()
+    for row in rows:
+        position = row.get("sequence")
+        if (
+            row.get("raw_event_format") != "episode_occurrence_v1"
+            or row.get("run_id") != run_id
+            or row.get("episode_id") != episode_id
+            or type(position) is not int
+            or position <= 0
+            or position in seen
+        ):
+            raise ValueError("Mixed or invalid raw episode occurrence or position")
+        seen.add(position)
+    return episode_id
 
 
 def native_summary_preimage(row: Mapping[str, object]) -> dict[str, object]:

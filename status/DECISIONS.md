@@ -1,5 +1,19 @@
 # PACD Environment Bootstrap — Decision Log
 
+## December 22 · Bounded observation quality and guarded recovery
+
+Under the successor instruction, keep sensor, policy, prediction and
+evaluator inputs separate. Use version-specific independent replay. Confirm
+actual exposure before claiming a pair. Preserve registered failures and
+retries independently. Require raw witnesses for observed effects, refusals
+and residual state. Keep measurements with unknown or incomplete coverage
+out of complete-case claims. No new policy authority or metric adoption.
+
+The subsequent standing amendments permit sanitized development delivery.
+The separate governance bootstrap in #50 records authority and outstanding
+prerequisites. Only Stage 1 is active. No integration or disposition follows
+from this engineering checkpoint.
+
 ## December 21 · Local passive timing
 
 The owner resumed one bounded local campaign. Use the original startup deadline, preserve the interrupted setup checkouts and use a fresh branch. At the start of that campaign, #48 was separate from the b409c1d9 ledger. The corrected decisions are now in the 0364cb5a main tree. Compare two extra transit ticks at fixed source-specific probabilities, with the existing CAL-005 low-signal boundary and three-tick evidence window. Only the retrospective evaluator receives the source census. Do not infer a negative observation from silence, a loss after the horizon, or any new decision authority.

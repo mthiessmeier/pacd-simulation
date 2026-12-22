@@ -1,5 +1,14 @@
 # PACD Environment Bootstrap — Work Log
 
+## Observation quality and guarded recovery · December 22
+
+Reconstructed the reviewed passive delivery, isolated the successor and
+rechecked custody. Added matched impairment, review, calibration, verification,
+recovery and variation controls. The first two evidence updates together
+touch 24 implementation, 25 acceptance or control and 10 draft definition
+rows. They change no dispositions. The [handoff](SESSION_HANDOFF.md)
+distinguishes the source history, public projection and actual main.
+
 ## R-MD-109 local pilot · November 29
 
 The owner approved local phase delivery, the run-limitations pilot and in-scope remediation. The [handoff](SESSION_HANDOFF.md) tracks the implementation and review corrections. The private packet `review/autonomous-phase-plan-20261129` retains the initial failures, public diagnostic identities, exact-head gates and both independent review histories.

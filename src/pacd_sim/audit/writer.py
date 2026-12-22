@@ -20,7 +20,10 @@ from pacd_sim.constants import (
     RawEventFormat,
 )
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
-from pacd_sim.reproducibility.manifest import validate_retained_json_text_depth
+from pacd_sim.reproducibility.manifest import (
+    occurrence_episode_id,
+    validate_retained_json_text_depth,
+)
 from pacd_sim.reproducibility.paths import assert_write_path
 from pacd_sim.schema import (
     MAX_AUDIT_PAYLOAD_BYTES,
@@ -144,19 +147,7 @@ class EventDefinitionBinding(StrictFrozenModel):
     code_commit: CommitDigest
 
 
-class DefinitionAuditEvent(_SourcedAuditEvent):
-    raw_event_format: Literal[
-        "definition_ids_v1",
-        "episode_ids_v1",
-        "episode_accounting_v1",
-        "episode_execution_v1",
-        "episode_controls_v1",
-        "episode_burden_v1",
-        "episode_mission_v1",
-        "episode_process_v1",
-        "episode_calibration_v1",
-        "episode_sensing_evidence_v1",
-    ]
+class _DefinedAuditEvent(_SourcedAuditEvent):
     scenario_id: Sha256Digest
     condition_id: Sha256Digest
     policy_version: Annotated[str, Field(max_length=256)]
@@ -174,6 +165,34 @@ class DefinitionAuditEvent(_SourcedAuditEvent):
             not isinstance(decision, dict) or decision.get("policy_version") != self.policy_version
         ):
             raise ValueError("Raw policy version differs from the retained decision")
+        return self
+
+
+class DefinitionAuditEvent(_DefinedAuditEvent):
+    raw_event_format: Literal[
+        "definition_ids_v1",
+        "episode_ids_v1",
+        "episode_accounting_v1",
+        "episode_execution_v1",
+        "episode_controls_v1",
+        "episode_burden_v1",
+        "episode_mission_v1",
+        "episode_process_v1",
+        "episode_calibration_v1",
+        "episode_sensing_evidence_v1",
+    ]
+
+
+class OccurrenceAuditEvent(_DefinedAuditEvent):
+    """Every row belongs to the single episode of its enclosing run."""
+
+    raw_event_format: Literal["episode_occurrence_v1"]
+    episode_id: Sha256Digest
+
+    @model_validator(mode="after")
+    def _bind_episode(self) -> Self:
+        if self.episode_id != occurrence_episode_id(self.run_id):
+            raise ValueError("Raw episode_id differs from the run occurrence")
         return self
 
 
@@ -233,6 +252,10 @@ EPISODE_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
 ACCOUNTING_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
     {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_accounting_v1"}
 )
+OCCURRENCE_EVENT_SCHEMA: Final[pa.Schema] = pa.schema(
+    [*DEFINITION_EVENT_SCHEMA, pa.field("episode_id", pa.string(), nullable=False)],
+    metadata={**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_occurrence_v1"},
+)
 EXECUTION_EVENT_SCHEMA: Final[pa.Schema] = DEFINITION_EVENT_SCHEMA.with_metadata(
     {**(EVENT_SCHEMA.metadata or {}), b"raw_event_format": b"episode_execution_v1"}
 )
@@ -277,6 +300,8 @@ def event_schema(raw_event_format: object) -> pa.Schema:
         return EPISODE_EVENT_SCHEMA
     if raw_event_format == "episode_accounting_v1":
         return ACCOUNTING_EVENT_SCHEMA
+    if raw_event_format == "episode_occurrence_v1":
+        return OCCURRENCE_EVENT_SCHEMA
     if raw_event_format == "episode_execution_v1":
         return EXECUTION_EVENT_SCHEMA
     if raw_event_format == "episode_controls_v1":
@@ -386,16 +411,18 @@ class AuditWriter:
                 created_at=datetime.now(UTC).isoformat(timespec="microseconds"),
             )
             if self._definitions is not None:
-                record = DefinitionAuditEvent.model_validate(
-                    dict(
-                        fields,
-                        source_module=source_module,
-                        scenario_id=self._definitions.scenario_id,
-                        condition_id=self._definitions.condition_id,
-                        code_commit=self._definitions.code_commit,
-                        policy_version=self._definitions.policy_version if action_id else "",
-                    )
+                fields.update(
+                    source_module=source_module,
+                    scenario_id=self._definitions.scenario_id,
+                    condition_id=self._definitions.condition_id,
+                    code_commit=self._definitions.code_commit,
+                    policy_version=self._definitions.policy_version if action_id else "",
                 )
+                if self._raw_event_format == "episode_occurrence_v1":
+                    fields["episode_id"] = occurrence_episode_id(self._run_id)
+                    record = OccurrenceAuditEvent.model_validate(fields)
+                else:
+                    record = DefinitionAuditEvent.model_validate(fields)
             elif self._raw_event_format == "attributed_v1":
                 record = AttributedAuditEvent.model_validate(
                     dict(fields, source_module=source_module)

@@ -10,10 +10,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from pacd_sim.audit.writer import event_schema, parse_event_created_at
 from pacd_sim.comparison import ComparisonPlan, PlannedAttempt, RegisteredAttempt
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.failed_peers import (
+    FailedAuditUnavailable,
+    decode_failed_peers,
+    read_failed_peers,
+)
 from pacd_sim.reproducibility.manifest import RunManifest, strict_json_loads
+from pacd_sim.reproducibility.parquet_bounds import (
+    _parquet_identity_is_stable,
+    _StableParquetIdentity,
+)
 from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 from pacd_sim.reproducibility.raw_prefix import PREFIX_RECORD, CapturedPrefix, PrefixRecord
 from pacd_sim.reproducibility.receipts import (
@@ -220,6 +230,107 @@ def unreceipted_terminal(
     )
 
 
+class RetryParentBindingMismatch(ValueError):
+    """A retained capture contradicts its physical records or declared occurrence."""
+
+
+def _check_retry_capture(
+    run: OwnedRun,
+    parent: PlannedAttempt,
+    failure: TerminalEvidence,
+    identities: list[_StableParquetIdentity],
+) -> None:
+    """Authenticate captured records without inferring any failed-run outcome from them."""
+    capture = failure.raw_prefix
+    if not isinstance(capture, CapturedPrefix):
+        # A declaration that no pair was captured makes no claim about retained raw bytes.
+        return
+    hashes = {
+        "raw/events.jsonl": capture.jsonl_sha256,
+        "raw/events.parquet": capture.parquet_sha256,
+    }
+    started = datetime.fromisoformat(run.started_at)
+    ended = datetime.fromisoformat(capture.captured_at)
+    if failure.manifest_sha256 is not None:
+        document = retained_object(run.final / "manifest.json", 4 * 1024**2)
+        manifest = RunManifest.model_validate(document)
+        artifacts = manifest.artifact_hashes
+        if (
+            canonical_sha256(document) != failure.manifest_sha256
+            or artifacts.configuration != capture.config_sha256
+            or artifacts.seeds != capture.registry_sha256
+            or artifacts.events_jsonl != capture.jsonl_sha256
+            or artifacts.events_parquet != capture.parquet_sha256
+            or datetime.fromisoformat(manifest.ended_at) > ended
+        ):
+            raise RetryParentBindingMismatch("Retry parent capture conflicts with its manifest")
+        ended = datetime.fromisoformat(manifest.ended_at)
+    config = retained_object(run.final / "canonical_config.json", 4 * 1024**2)
+    definition = config.get("metric_definition")
+    if canonical_sha256(config) != capture.config_sha256 or not isinstance(definition, dict):
+        raise RetryParentBindingMismatch("Retry parent capture conflicts with its configuration")
+    raw_format = definition.get("raw_event_format")
+    schema = event_schema(raw_format)
+    required: dict[str, object] = {
+        "evidence_label": EVIDENCE_LABEL,
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run.run_id,
+        "seed": parent.seed,
+        "config_hash": capture.config_sha256,
+    }
+    if "raw_event_format" in schema.names:
+        required.update(raw_event_format=raw_format, configuration_hash=capture.config_sha256)
+    if "scenario_id" in schema.names:
+        if not {"scenario", "baseline_definition"} <= config.keys():
+            raise RetryParentBindingMismatch("Retry parent lacks the raw definition identities")
+        required.update(
+            scenario_id=canonical_sha256(config["scenario"]),
+            condition_id=canonical_sha256(config["baseline_definition"]),
+            code_commit=parent.expected.code_commit,
+        )
+    try:
+        peers = read_failed_peers(run.final, hashes, identities)
+    except FailedAuditUnavailable as error:
+        if str(error) != "failed_raw_digest_mismatch":
+            raise
+        raise RetryParentBindingMismatch(
+            "Retry parent raw evidence conflicts with capture"
+        ) from error
+    except MemoryError as error:
+        raise ValueError("Retry parent raw evidence unavailable") from error
+    raw = peers["raw/events.jsonl"]
+    count = raw.count(b"\n")
+    # Even the identity fields alone must fit once per row before Parquet materialization.
+    if count == 0 or count * len(canonical_json_bytes(required)) > len(raw):
+        raise RetryParentBindingMismatch("Retry parent capture has an invalid record count")
+    try:
+        rows = decode_failed_peers(peers, schema, count)
+        for sequence, row in enumerate(rows, 1):
+            if row["sequence"] != sequence or any(row[k] != v for k, v in required.items()):
+                raise ValueError("Raw row does not match its parent")
+            if "created_at" in row:
+                created = row["created_at"]
+                if (
+                    not isinstance(created, str)
+                    or not started <= parse_event_created_at(created) <= ended
+                ):
+                    raise ValueError("Raw row falls outside its parent occurrence")
+    except MemoryError as error:
+        raise ValueError("Retry parent raw records unavailable") from error
+    except (
+        IndexError,
+        KeyError,
+        OSError,
+        OverflowError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as error:
+        raise RetryParentBindingMismatch(
+            "Retry parent raw records disagree or are invalid"
+        ) from error
+
+
 def retry_parent_evidence(
     workspace: Path, plan: ComparisonPlan, attempt: PlannedAttempt, plan_sha256: str
 ) -> dict[str, object] | None:
@@ -232,6 +343,7 @@ def retry_parent_evidence(
         current = by_id[current.retry_of]
         ancestors.append(current)
     proof: dict[str, object] | None = None
+    identities: list[_StableParquetIdentity] = []
     for parent in reversed(ancestors):
         marker, marker_hash = read_ownership_marker(workspace, parent.invocation_id)
         previous_hash = canonical_sha256(proof) if proof is not None else None
@@ -256,6 +368,7 @@ def retry_parent_evidence(
         )
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
+        _check_retry_capture(run, parent, failure, identities)
         if (
             read_ownership_marker(workspace, parent.invocation_id)[1] != marker_hash
             or direct_stat(receipt) is not None
@@ -277,4 +390,6 @@ def retry_parent_evidence(
             "status_sha256": failure.status_sha256,
             "failure_manifest_sha256": failure.manifest_sha256,
         }
+    if any(not _parquet_identity_is_stable(identity) for identity in identities):
+        raise ValueError("Retry parent raw evidence changed during observation")
     return proof

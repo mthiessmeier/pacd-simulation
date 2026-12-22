@@ -3,10 +3,15 @@
 from collections.abc import Iterable
 from typing import Self
 
+import numpy as np
 from pydantic import model_validator
 
 from pacd_sim.engine.scheduler import ScheduledEvent
-from pacd_sim.reproducibility.canonical import create_rng
+from pacd_sim.reproducibility.canonical import (
+    canonical_json_bytes,
+    create_rng,
+    derive_component_seed,
+)
 from pacd_sim.schema import ConsequentialRecord, NonNegativeFloat, Probability, StableId
 
 
@@ -69,6 +74,18 @@ class SyntheticTelemetryGenerator:
     def sensor(self) -> Sensor:
         return self._sensor
 
+    def require_binding(self, run_seed: int, sensor: Sensor, profile: DetectorProfile) -> None:
+        """Check the actual detector against the evaluator's controlled inputs."""
+        if (
+            type(self._run_seed) is not int
+            or self._run_seed != run_seed
+            or type(self._sensor) is not Sensor
+            or type(self._profile) is not DetectorProfile
+            or canonical_json_bytes(vars(self._sensor)) != canonical_json_bytes(sensor)
+            or canonical_json_bytes(vars(self._profile)) != canonical_json_bytes(profile)
+        ):
+            raise RuntimeError("Controlled telemetry differs from its assigned detector")
+
     def generate(self, event: ScheduledEvent) -> Observation | None:
         """Generate at most one observation for an event, using no ambient RNG state."""
 
@@ -78,6 +95,16 @@ class SyntheticTelemetryGenerator:
             self._run_seed,
             f"telemetry/{self._sensor.id}/{event.id}",
         )
+        # Full coverage and zero noise can hide a wrong stream in the resulting
+        # signal. Check the actual generator before consuming even one draw.
+        expected = np.random.default_rng(
+            derive_component_seed(self._run_seed, f"telemetry/{self._sensor.id}/{event.id}")
+        )
+        if (
+            type(rng) is not np.random.Generator
+            or rng.bit_generator.state != expected.bit_generator.state
+        ):
+            raise RuntimeError("Telemetry generator differs from its initial component stream")
         if float(rng.random()) > self._sensor.coverage:
             return None
         if event.kind == "benign_administrative":
