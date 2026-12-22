@@ -10,8 +10,8 @@ merge authority. Published candidate checks are separate from approvals.
 
 | PR | Scope | Head | Recorded base | Status |
 | --- | --- | --- | --- | --- |
-| [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) | Observation quality and guarded recovery on #49 | `f8d6845796f5` | `9a67f63373a7` | Both hosted jobs passed in 51010489283. Local full suite 1,771 passed, one documented symlink privilege skip. Independent behavior review blocked twelve retry-parent cases. A replacement candidate requires fresh gates and reviews. |
-| [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50) | Dedicated owner queue and integration bootstrap | `f2eb8accdeae` | `0364cb5a7159` | Prior observed draft. Hosted run 50975379960 applies to its earlier preview only. This reporting revision requires a fresh check. |
+| [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) | Observation quality and guarded recovery on #49 | `c60bfae37e56` | `9a67f63373a7` | Both hosted jobs passed on preview da2acf6d in run 51028857897. Exact-head local lock, audit, formatting, lint, hooks, typing, static, detector adjudication, boundary and regeneration checks passed. The first full gate hit a reused scratch directory; an unchanged five-shard complete regression is in progress. Independent exact-head review in progress. The retained twelve retry-parent contradictions and positive controls passed on this revision; the final receipt is pending. |
+| [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50) | Dedicated owner queue and integration bootstrap | `f6c97627bce3` | `9a67f63373a7` | Draft governance repair pins unversioned decision background. Focused criterion, history and reconciliation checks passed. The private scanner context and new exact-head independent review remain unresolved. |
 | [#43](https://github.com/mthiessmeier/pacd-simulation/pull/43) | Measure development-seed sensitivity for paired coordination outcomes | `41b9fffb96bf` | `9ca4a794fb32` | Hold separately. Preserve v2 enrollment, mixed-definition withholding, retries and failure provenance. Revalidate any port on current main. |
 | [#24](https://github.com/mthiessmeier/pacd-simulation/pull/24) | Refresh public demonstration and progress through merged PR #22 | `821103eacb57` | `31c1645ee28a` | Check the replacement diagnostic walkthrough and historical evidence before closure. |
 | [#11](https://github.com/mthiessmeier/pacd-simulation/pull/11) | docs: preserve original scope and add Codex continuation package | `2191b41304aa` | `df3329546909` | Preserve original handoff and source material for offline recovery. Verify custody before retirement. |
@@ -26,7 +26,7 @@ No prior acceptance remains pending integration.
    Keep all fourteen decisions once.
    Earlier blocks belong to `94e42a536ab4`.
 2. [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49) at `762b374ef04c` integrated at `9a67f63373a7`. Preserve the review and post-merge records.
-3. [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) at `f8d6845796f5` has a preview on main `9a67f63373a7`. Repeat validation and both reviews on any changed candidate or base.
+3. [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) at `c60bfae37e56` has a preview on main `9a67f63373a7`. Repeat validation and both reviews on any changed candidate or base.
    [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) targets integrated main `9a67f63373a7` after [#49](https://github.com/mthiessmeier/pacd-simulation/pull/49). Require both hosted jobs on the current
    target and verify the preview parents and tree. Keep the proposed change
    to workflow scope in [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50), the dedicated bootstrap.
