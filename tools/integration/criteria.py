@@ -156,15 +156,24 @@ def _decisions(
         "Mission campaign engineering decisions",
         "Hosted architecture finding on the mission model-error reader",
         "Diagnostic Git query observations",
-        "Engineering review",
         "December 1 owner closeout instruction and integration",
     }
+    # Approval version 3 introduced the current background snapshot. Older
+    # decision logs may contain this section, but a version-3 candidate may not.
+    current_background = not history or current >= 3
+    if not current_background:
+        background.add("Engineering review")
     authorized = {
         *(_heading(name) for name in background),
         *(_heading(v["heading"]) for v in versions if v["heading"]),
         *(_heading(entry["heading"]) for entry, _ in interpretations),
     }
     require(set(headings) <= authorized, "unversioned decision section")
+    if current_background:
+        require(
+            all(headings.count(_heading(name)) == 1 for name in background),
+            "decision background heading changed",
+        )
 
     def section(entry: Object) -> int:
         name = entry["heading"]
@@ -178,6 +187,39 @@ def _decisions(
             "decision changed, absent or ambiguous",
         )
         return normalized.index(marker)
+
+    # The background prose is not an owner-approval version, but it can still
+    # mislead a reader if a candidate appends an approval claim to a known
+    # section. These digests bind every current unversioned top-level section,
+    # including its nested headings. Pre-v3 historical snapshots predate some
+    # of this prose and continue through the separately pinned approval versions.
+    if current_background:
+        require(
+            _hash(segments[0].strip())
+            == "43155307c53cd9de2d1e92ef2ca07b8f9feb1bf9f0fb4960ee3c913dedeaa4de"
+            and headings.count(_heading("PACD Environment Bootstrap — Decision Log")) == 1,
+            "decision preamble changed",
+        )
+        background_sections = {
+            "December 21 · Local passive timing": (
+                "f14234e2b1a018c1fa783f6d6c87eab7467510e8fb519d326771046a9b679c4b"
+            ),
+            "December 22 · Passive delay checkpoint": (
+                "ba44b8c5f59891f464c92fdb9ca317100c4536b0aaa00a6574e22e89d0b8264a"
+            ),
+            "December 22 · Unused plotting dependencies": (
+                "7519f053c091768ba30665354c2ddef799a6de69e3e05b5e0610ef32ee345e5c"
+            ),
+            "Earlier decisions": "83d6da9d7e3305470d829d45f672ba60838872d91329e7f639cc681d48f4b4f1",
+            "Mission campaign engineering decisions": (
+                "116eff5804b501c43ab4799cbec6f4fe43d3bf494f13490ffeb9b85caba4c49d"
+            ),
+            "December 1 owner closeout instruction and integration": (
+                "5d4c7988f3e45b8f6e116213a32fb25b93c8af27257cff24ca4a4bc942e65d7c"
+            ),
+        }
+        for name, digest in background_sections.items():
+            section({"heading": name, "decision": digest})
 
     # The recorded consolidation instruction predates a numbered approval
     # version. Keep its authority text immutable under this protected checker.

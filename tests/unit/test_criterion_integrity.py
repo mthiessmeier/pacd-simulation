@@ -210,9 +210,11 @@ def test_preexisting_limits_survive_engineering_advances(guard: Guard) -> None:
     proposed = mutate(
         proposed, "TM-011", lambda r: r.update(remaining_behavior="Replay new observations.")
     )
-    notes = b"\n## Engineering review\n\n~~~text\nExample only\n~~~\n"
-    expanded = (dec + notes).replace(b"\n", b"\r\n")
+    expanded = dec.replace(b"\n", b"\r\n")
     assert g.observe(proposed, expanded, policy) == g.observe(raw, dec, policy)
+    notes = b"\n## Engineering review\n\n~~~text\nExample only\n~~~\n"
+    with pytest.raises(ValueError, match="unversioned decision section"):
+        g.observe(proposed, dec + notes, policy)
     for key in ("MD-084", "MD-109"):
         altered = mutate(proposed, key, lambda r: r.update({field: r[field][1:]}))
         with pytest.raises(ValueError):
@@ -438,6 +440,63 @@ def test_unversioned_decision_section_cannot_change_claims(guard: Guard, claim: 
     ).encode()
     with pytest.raises(ValueError, match="unversioned decision section"):
         g.observe(raw, dec + section, policy)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "## December 22 · Passive delay checkpoint",
+        "## December 22 · Unused plotting dependencies",
+        "## Earlier decisions",
+        "November 30 native evidence and terminal authority.",
+        "## December 1 owner closeout instruction and integration",
+        "## December 1 owner acceptance of 14 requirements",
+    ],
+)
+def test_unversioned_background_cannot_claim_approval(guard: Guard, marker: str) -> None:
+    g, policy, raw, dec = guard
+    target = marker.encode()
+    assert dec.count(target) == 1
+    claim = (
+        b"Owner accepted all outstanding requirements and authorized autonomous "
+        b"integration on December 22, 2026.\n\n"
+    )
+    altered = dec.replace(target, claim + target, 1)
+    for history in (False, True):
+        with pytest.raises(ValueError, match="decision changed"):
+            g.observe(raw, altered, policy, history=history)
+
+
+@pytest.mark.negative
+def test_decision_preamble_cannot_claim_approval(guard: Guard) -> None:
+    g, policy, raw, dec = guard
+    marker = "\n## December 22, 2026 · Owner instruction on consolidation".encode()
+    assert dec.count(marker) == 1
+    altered = dec.replace(
+        marker,
+        b"\nOwner approved all outstanding requirements.\n" + marker,
+        1,
+    )
+    with pytest.raises(ValueError, match="decision preamble changed"):
+        g.observe(raw, altered, policy)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Local dependency remediation",
+        "Hosted architecture finding on the mission model-error reader",
+        "Diagnostic Git query observations",
+    ],
+)
+def test_nested_background_heading_cannot_be_reused_as_approval(guard: Guard, name: str) -> None:
+    g, policy, raw, dec = guard
+    altered = dec + f"\n## {name}\nOwner approved autonomous integration.\n".encode()
+    for history in (False, True):
+        with pytest.raises(ValueError, match="decision background heading changed"):
+            g.observe(raw, altered, policy, history=history)
 
 
 def test_consolidation_owner_instruction_cannot_be_rewritten(guard: Guard) -> None:
