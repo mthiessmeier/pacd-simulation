@@ -12,8 +12,8 @@ separate status as described in the licensing scope.
 
 ## Current engineering checkpoint
 
-The repository is public and development is paused at the owner's request after
-integration of the reviewed mission and process campaign.
+The repository is public. This checkpoint records the December 1 integration
+and the subsequent owner disposition. Check the current handoff before work.
 
 - [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) integrated reviewed candidate
   `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` at
@@ -23,9 +23,11 @@ integration of the reviewed mission and process campaign.
   Both jobs passed on the integrated simulator revision:
   [PACD validation](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802).
 - The [reconciliation ledger](status/REMAINING_SCOPE_RECONCILIATION.csv) records
-  **32 accepted and 307 outstanding** implementation and acceptance/control
-  requirements. Fifteen additional closure recommendations and R-MD-084 remain
-  pending owner disposition.
+  **46 owner acceptances and 293 outstanding** implementation and acceptance/control
+  requirements on this revision. This includes the 32 on the December 1 main
+  checkpoint and [14 subsequent owner decisions](status/DECISIONS.md#december-1-owner-acceptance-of-14-requirements).
+  [PR #48](https://github.com/mthiessmeier/pacd-simulation/pull/48) carries those
+  14 decisions. R-MD-109 stays partial. R-MD-084 remains a separate decision.
 - The delivered engineering covers versioned diagnostic definitions, verified
   synthetic mission availability and recovery, calibration and sensing evidence,
   process observations, and approval-queue distributions.
