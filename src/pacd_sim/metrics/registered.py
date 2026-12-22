@@ -58,7 +58,7 @@ from pacd_sim.reproducibility.receipts import (
     receipt_path_for,
 )
 from pacd_sim.reproducibility.registered_scripts import declared_scripts
-from pacd_sim.reproducibility.verify import verify_run_with_summary
+from pacd_sim.reproducibility.verify import CompletionSnapshot, verify_run_with_summary
 from pacd_sim.schema import RunModeBinding, RunSeedIdentity, StrictFrozenModel
 
 
@@ -78,6 +78,9 @@ class Outcome:
     reason: str
     run_id: str | None = None
     metrics: EpisodeDispositions | None = None
+    completion: CompletionSnapshot | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     observed: ComparisonInputs | None = None
     observed_seed: int | None = None
     observed_invocation_id: str | None = None
@@ -163,7 +166,12 @@ def _final_outcome(
             include_telemetry_delay=include_telemetry_delay,
             include_control_responses=include_control_responses,
         )
-        if verified.valid and summary is not None and summary.episode.seed == attempt.seed:
+        if (
+            verified.valid
+            and summary is not None
+            and summary.completion is not None
+            and summary.episode.seed == attempt.seed
+        ):
             return Outcome(
                 "COMPLETED",
                 "verified_completion",
@@ -176,6 +184,7 @@ def _final_outcome(
                     operational_burden=summary.operational_burden,
                     control_responses=summary.control_responses,
                 ),
+                completion=summary.completion,
                 observed=summary.comparison_inputs,
                 loss_input=summary.loss_input,
                 delay_input=summary.delay_input,
@@ -510,6 +519,25 @@ def _exclusion_stage(outcome: Outcome) -> str | None:
     return "unresolved"
 
 
+def _still_eligible(
+    workspace: Path,
+    register: ComparisonPlan | AttemptRegister,
+    digest: str,
+    attempt: RegisteredAttempt,
+    outcome: Outcome,
+) -> bool:
+    """A retry depends on the entire retained ancestry, including absence of receipts."""
+    if isinstance(attempt, PlannedAttempt) and attempt.retry_of is not None:
+        if not isinstance(register, ComparisonPlan) or outcome.retry_parent is None:
+            return False
+        try:
+            if retry_parent_evidence(workspace, register, attempt, digest) != outcome.retry_parent:
+                return False
+        except (OSError, ValueError, RuntimeError):
+            return False
+    return outcome.completion is not None and outcome.completion.current()
+
+
 def registered_metrics(
     path: Path,
     workspace: Path,
@@ -597,6 +625,7 @@ def registered_metrics(
     status_counts = dict.fromkeys(("COMPLETED", "FAILED", "TIMED_OUT", "INCOMPLETE", "INVALID"), 0)
     counts: Counter[str] = Counter()
     rows = []
+    observed_outcomes = []
     for attempt in register.attempts:
         try:
             outcome = _observe(
@@ -631,6 +660,15 @@ def registered_metrics(
             )
         except (OSError, ValueError, RecursionError):
             outcome = Outcome("INVALID", "invalid_invocation_evidence")
+        observed_outcomes.append(outcome)
+    # A later observation can invalidate an earlier one before aggregation.
+    eligible: list[tuple[RegisteredAttempt, Outcome]] = []
+    for attempt, outcome in zip(register.attempts, observed_outcomes, strict=True):
+        if outcome.status == "COMPLETED":
+            if _still_eligible(workspace, register, digest, attempt, outcome):
+                eligible.append((attempt, outcome))
+            else:
+                outcome = Outcome("INVALID", "evidence_changed_during_read", outcome.run_id)
         if isinstance(attempt, PlannedAttempt) and attempt.coordination_pair is not None:
             pair_outcomes[attempt.attempt_id] = outcome
         status_counts[outcome.status] += 1
@@ -825,4 +863,17 @@ def registered_metrics(
             if all_slots_compatible
             else None
         )
-    return {**report, "report_sha256": canonical_sha256(report)}
+    result = {**report, "report_sha256": canonical_sha256(report)}
+    # Rollups and audit reconstruction may read other evidence. If a source
+    # changes during rendering, suppress every derived row and aggregate.
+    try:
+        if isinstance(register, ComparisonPlan):
+            load_register(path, workspace, ComparisonPlan, digest)
+        else:
+            load_register(path, workspace, AttemptRegister, digest)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ValueError("Register or comparison plan changed during report assembly") from error
+    for enrolled, verified in eligible:
+        if not _still_eligible(workspace, register, digest, enrolled, verified):
+            raise ValueError("Completion evidence changed during report assembly")
+    return result

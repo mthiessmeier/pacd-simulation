@@ -22,6 +22,126 @@ from .test_approval_burden import Command
 FLAG = "--telemetry-delay"
 
 
+@pytest.mark.negative
+def test_a_pair_requires_both_receipts_at_release(
+    isolated_workspace: IsolatedWorkspace, command: Command, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pacd_sim.metrics import registered
+    from pacd_sim.reproducibility.receipts import receipt_path_for
+
+    ws = isolated_workspace
+    planner = runpy.run_path(str(REPO_ROOT / "docs/work_orders/passive_plan.py"))
+    complete = planner["passive_plan"](ws.repo_root)
+    plan = ComparisonPlan.model_validate(
+        complete.model_dump() | {"attempts": [a.model_dump() for a in complete.attempts[2:4]]}
+    )
+    args, launch = _enroll(ws, plan, command)
+    launch(0)
+    launch(1)
+    left, right = (receipt_path_for(ws.root, a.invocation_id) for a in plan.attempts)
+    a, b = left.read_bytes(), right.read_bytes()
+    assert a != b
+    right.write_bytes(a)
+    read = ["metrics", *args, FLAG, "--terminal-evidence"]
+    initial = command(*read)
+    assert [o["status"] for o in initial["attempts"]] == ["COMPLETED", "INVALID"]
+    observe = registered._observe
+
+    def switch(*args: Any, **kwargs: Any) -> registered.Outcome:
+        if args[0] == plan.attempts[1]:
+            assert left.read_bytes() == right.read_bytes() == a
+            left.write_bytes(b)
+            right.write_bytes(b)
+        return observe(*args, **kwargs)
+
+    monkeypatch.setattr(registered, "_observe", switch)
+    result = command(*read)
+    assert left.read_bytes() == right.read_bytes() == b
+    first, last = result["attempts"]
+    assert first["status"] == "INVALID" and first["metrics"] is None
+    assert last["status"] == "COMPLETED" and last["metrics"] is not None
+    assert first["terminal_evidence"]["completed_measurements_eligible"] is False
+    assert last["terminal_evidence"]["completed_measurements_eligible"] is True
+    curve = result["telemetry_delay"]["curves"][0]
+    assert curve["status"] == "unobserved_nominal"
+    assert all(p["change_from_nominal"] is None for p in curve["points"])
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("member", ["receipt", "summary", "plan"])
+@pytest.mark.parametrize("phase", ["observe", "render"])
+def test_passive_release_rechecks_earlier_evidence(
+    isolated_workspace: IsolatedWorkspace,
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    member: str,
+) -> None:
+    from pacd_sim.metrics import registered
+    from pacd_sim.metrics.telemetry_delay import telemetry_delay
+    from pacd_sim.reproducibility.receipts import receipt_path_for
+
+    ws = isolated_workspace
+    planner = runpy.run_path(str(REPO_ROOT / "docs/work_orders/passive_plan.py"))
+    full = planner["passive_plan"](ws.repo_root)
+    plan = ComparisonPlan.model_validate(
+        full.model_dump() | {"attempts": [a.model_dump() for a in full.attempts[2:4]]}
+    )
+    options, launch = _enroll(ws, plan, command)
+    nominal = launch(0)
+    launch(1)
+    read = ["metrics", *options, FLAG]
+    prior = command(*read)
+    points = prior["telemetry_delay"]["curves"][0]["points"]
+    assert points[1]["change_from_nominal"]["delivered"] == -1
+    path = {
+        "receipt": receipt_path_for(ws.root, plan.attempts[0].invocation_id),
+        "summary": nominal / "derived/episode_summary.csv",
+        "plan": Path(options[1]),
+    }[member]
+    data = path.read_bytes()
+    calls = 0
+    observe = registered._observe
+    render = telemetry_delay
+
+    def change() -> None:
+        assert data[0] != 33
+        path.write_bytes(b"!" + data[1:])
+
+    def moved(*args: Any, **kwargs: Any) -> registered.Outcome:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            change()
+        return observe(*args, **kwargs)
+
+    def late(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = render(*args, **kwargs)
+        change()
+        return result
+
+    if phase == "observe":
+        monkeypatch.setattr(registered, "_observe", moved)
+    else:
+        monkeypatch.setattr(registered, "telemetry_delay", late)
+    if member == "plan" or phase == "render":
+        refused = command(*read, code=2)
+        assert refused["status"] == "INVALID" and "changed" in refused["reason"]
+        assert (
+            not {"attempts", "observed_counts", "telemetry_delay", "report_sha256"} & refused.keys()
+        )
+    else:
+        report = command(*read)
+        left, right = report["attempts"]
+        assert left["status"] == "INVALID" and left["metrics"] is None
+        assert right["status"] == "COMPLETED" and right["metrics"] is not None
+        assert report["completion_fraction"]["denominator"] == 2
+        first, second = report["telemetry_delay"]["curves"][0]["points"]
+        assert first["observed"] is None and second["observed"] is not None
+        assert first["change_from_nominal"] is second["change_from_nominal"] is None
+    assert path.read_bytes() != data
+
+
 def _enroll(
     ws: IsolatedWorkspace, plan: ComparisonPlan, command: Command
 ) -> tuple[list[str], Callable[[int], Path]]:

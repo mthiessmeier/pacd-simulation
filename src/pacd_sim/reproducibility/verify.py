@@ -34,6 +34,7 @@ from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_fr
 from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_loss_input
 from pacd_sim.metrics.telemetry_delay import DelayInput, matched_delay_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
+from pacd_sim.reproducibility.attempt_evidence import direct_stat
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.episode_provenance import (
     EmbeddedRegistryDigests,
@@ -63,10 +64,11 @@ from pacd_sim.reproducibility.policy_trace import PolicyTrace, verified_policy_t
 from pacd_sim.reproducibility.receipts import (
     HISTORICAL_CONTROL_FILE_INODE_CONTINUITY_ASSURED,
     IDENTITY_ASSURANCE_SCOPE,
+    ReceiptBinding,
     verify_execution_receipt,
 )
 from pacd_sim.reproducibility.sensor_coverage import verified_sensor_coverage
-from pacd_sim.reproducibility.unit_validation import read_unit_validation
+from pacd_sim.reproducibility.unit_validation import pinned_unit_bytes, read_unit_validation
 from pacd_sim.schema import EnrolledUnitValidation, RunModeBinding, RunSeedIdentity
 
 _REQUIRED_ARTIFACTS = (
@@ -151,6 +153,18 @@ class VerificationResult:
     fixture_scope: FixtureScope | None = None
     source_conflict: dict[str, object] | None = field(default=None, kw_only=True)
 
+    def withheld(self, reason: str) -> VerificationResult:
+        """Discard derived projections when the final observation no longer holds."""
+        return VerificationResult(
+            run_dir=self.run_dir,
+            valid=False,
+            errors=(reason,),
+            checked_files=self.checked_files,
+            raw_semantic_hash=None,
+            summary_semantic_hash=None,
+            receipt_path=self.receipt_path,
+        )
+
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-ready result with a string path."""
         value = {
@@ -216,6 +230,9 @@ class VerifiedSummary:
     """Raw-derived summary and optional sensor observations from the same verified snapshot."""
 
     episode: EpisodeRecord
+    completion: CompletionSnapshot | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     csv_sha256: str
     parquet_sha256: str
     observations: tuple[BaselineObservation, ...] = ()
@@ -404,6 +421,35 @@ def _revalidate_artifact_snapshots(
         except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"Artifact changed during complete verification: {name}: {error}")
     return tuple(errors)
+
+
+@dataclass(frozen=True)
+class CompletionSnapshot:
+    """A short-lived verification result for the observed run, never a new receipt."""
+
+    workspace: Path
+    root: Path
+    artifacts: tuple[tuple[str, _ArtifactSnapshot], ...]
+    binding: ReceiptBinding
+    unit_pin: tuple[str, str] | None = None
+
+    def current(self) -> bool:
+        """Recheck every member and both controls after other observations finish."""
+        try:
+            if assert_existing_run_directory(self.root, self.workspace) != self.root:
+                return False
+            errors: list[str] = []
+            size, files = _aggregate_run_size(self.root, errors)
+            if errors or size > MAX_RUN_OUTPUT_BYTES or files != set(_REQUIRED_ARTIFACTS):
+                return False
+            if self.unit_pin is not None:
+                pinned_unit_bytes(self.workspace, *self.unit_pin)
+            if _revalidate_artifact_snapshots(dict(self.artifacts)):
+                return False
+            staging = self.workspace / "var/tmp" / (self.root.name + ".staging")
+            return direct_stat(staging) is None and self.binding.current(self.workspace, self.root)
+        except (OSError, ValueError, RuntimeError):
+            return False
 
 
 def _parse_sha256s(path: Path) -> dict[str, str]:
@@ -1325,7 +1371,13 @@ def _verify_run_impl(
             if include_negative_controls or include_control_responses
             else None
         )
-        return result, VerifiedSummary(
+        if receipt.binding is None:
+            return result.withheld("Execution receipt binding unavailable at completion"), None
+        completion = CompletionSnapshot(
+            workspace, root, tuple(artifact_snapshots.items()), receipt.binding, unit_validation
+        )
+        material = VerifiedSummary(
+            completion=completion,
             control_responses=control_responses(controls, raw_rows)
             if include_control_responses and controls is not None
             else None,
@@ -1398,6 +1450,9 @@ def _verify_run_impl(
             if include_comparison_inputs
             else None,
         )
+        if not completion.current():
+            return result.withheld("Completion evidence changed after receipt verification"), None
+        return result, material
     return result, None
 
 

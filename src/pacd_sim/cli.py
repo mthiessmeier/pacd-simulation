@@ -609,6 +609,10 @@ def _verified_report_command(arguments: argparse.Namespace) -> int:
         payload["evidence_trace"] = evidence_trace(material.evidence_readings)
     else:
         payload["baseline"] = _static_report(material.observations)
+    if material.completion is None or not material.completion.current():
+        refusal = verification.withheld("Completion evidence changed before report release")
+        _emit_json({**refusal.to_dict(), "status": "INVALID"})
+        return 1
     _emit_json(payload)
     return 0
 

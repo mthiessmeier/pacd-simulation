@@ -1,5 +1,16 @@
 # Autonomous implementation handoff
 
+## Passive release verification · December 22, 2026
+
+Independent checks on `54d7700` reproduced a stale contrast after an
+earlier receipt or summary changed during observation of another slot.
+The release checks in [the passive comparison](../docs/work_orders/PASSIVE_DELAY.md)
+carry forward the applicable R-MD-084 safeguards from dependent work.
+The owner approved separate raw and verified outcomes. Formal acceptance
+still requires the complete original demonstration. Preserve the earlier
+failed checks and repeat validation and both independent reviews on the
+corrected revision. R-MD-109 remains deferred and R-EC-061 remains draft.
+
 ## Passive timing and recovery · December 22, 2026
 
 The owner lifted the December 1 pause for one four-hour local campaign.

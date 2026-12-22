@@ -32,6 +32,16 @@ Read individual results with `pacd-sim verify RUN_DIR --show-sensor-coverage --s
 
 For each development seed, compare the nominal fabric with a two-tick increase to each of the six source delays. Nominal includes fixed loss probabilities and original delays. Only the fixture name and the validated delays are removed from the context digest. Code, ordered event script, condition, registry and seed also have to match. A completed slot needs a verified receipt, plan binding and sensing evidence profile. Failed, invalid and absent slots remain in the denominator. A repeat checks semantic identity and adds no independent sample. Discordant repeats or a mismatched partner withhold the contrast. The separate loss grid and default metrics remain unchanged.
 
+For R-MD-084 the terminal raw event records how generation ended. Only
+independent verification of the planned attempt, including its current
+receipt and required evidence, permits completed-only measurements.
+After reading all slots the register checks earlier completions again. A
+changed receipt or artifact invalidates that slot and withholds its contrasts.
+If a plan or completion changes during report assembly, the command refuses
+the report. These checks detect drift at read boundaries. They do not lock
+the workspace against concurrent writers. R-MD-097 retains reconstruction
+from raw events alone.
+
 The existing `delivery_fraction` uses only readings due within the horizon.
 Check the covered, due, delivered and censored counts alongside it. For
 development seed 424243, delivery falls from eleven readings to ten as the

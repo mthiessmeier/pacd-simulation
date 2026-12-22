@@ -95,6 +95,32 @@ _RECEIPT_KEYS = frozenset(
 
 
 @dataclass(frozen=True)
+class ReceiptBinding:
+    """Identity and content observed by the successful receipt validator."""
+
+    invocation_id: str
+    device: int
+    inode: int
+    marker_sha256: str
+    receipt_sha256: str
+
+    def current(self, workspace: Path, run: Path) -> bool:
+        """Compare validated content without imposing historical inode continuity."""
+        marker = read_ownership_marker(workspace, self.invocation_id)[1]
+        identity = run.stat(follow_symlinks=False)
+        path = receipt_path_for(workspace, self.invocation_id)
+        data = read_stable_bytes(path, max_bytes=_MAX_RECEIPT_BYTES)
+        return (
+            stat.S_ISDIR(identity.st_mode)
+            and not path_has_symlink_or_reparse(run)
+            and (identity.st_dev, identity.st_ino) == (self.device, self.inode)
+            and self.marker_sha256 == marker
+            and self.receipt_sha256 == hashlib.sha256(data).hexdigest()
+            and receipt_path_for(workspace, self.invocation_id) == path
+        )
+
+
+@dataclass(frozen=True)
 class ReceiptVerification:
     """Current cooperative binding, without historical inode continuity."""
 
@@ -106,6 +132,7 @@ class ReceiptVerification:
         HISTORICAL_CONTROL_FILE_INODE_CONTINUITY_ASSURED
     )
     reportable: bool = False
+    binding: ReceiptBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -637,6 +664,7 @@ def verify_execution_receipt(
 
     errors: list[str] = []
     receipt_path: Path | None = None
+    binding = None
     try:
         workspace = resolve_workspace_root(workspace_root)
         run_id = manifest.get("run_id")
@@ -789,6 +817,14 @@ def verify_execution_receipt(
             errors.append("Execution receipt lexical path changed before assurance")
         if _ownership_control_path(workspace, invocation_id, marker=True) != marker_path:
             errors.append("Invocation ownership marker lexical path changed before assurance")
+        if not errors:
+            binding = ReceiptBinding(
+                invocation_id,
+                final_stat.st_dev,
+                final_stat.st_ino,
+                marker_digest,
+                hashlib.sha256(encoded).hexdigest(),
+            )
     except (
         OSError,
         RecursionError,
@@ -800,6 +836,7 @@ def verify_execution_receipt(
         errors.append(str(error))
     return ReceiptVerification(
         identity_assured=not errors,
+        binding=binding,
         errors=tuple(errors),
         receipt_path=receipt_path,
         identity_assurance_scope=IDENTITY_ASSURANCE_SCOPE,
