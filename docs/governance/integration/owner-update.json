@@ -1,5 +1,5 @@
 {
-  "name": "Main owner integration",
+  "name": "Main integration through reviewed pull requests",
   "target": "branch",
   "enforcement": "active",
   "conditions": {
@@ -12,8 +12,8 @@
   },
   "bypass_actors": [
     {
-      "actor_id": 3705277,
-      "actor_type": "User",
+      "actor_id": "$EXECUTOR_APP_ID",
+      "actor_type": "Integration",
       "bypass_mode": "pull_request"
     }
   ],

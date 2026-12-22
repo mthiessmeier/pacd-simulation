@@ -1,8 +1,44 @@
 # Autonomous phase schedule
 
+## Standing delivery workflow
+
+The [December 22 instruction](../AGENTS.md#6-git-and-github-rules) governs
+sanitized GitHub work. The schedule and past approvals below describe their
+own dates. Recheck the current handoff, decisions, ledger and pending PRs at
+startup. Keep distinct records for main, accepted work awaiting integration,
+verified recommendations and incomplete engineering. Reconcile the owner
+queue from original criteria and current evidence. Route only supported
+recommendations and decisions needing owner judgment. Keep scientific choices
+separate. A publication, a review pass and a merge have no acceptance effect.
+
+Append a private campaign checkpoint at startup, after each commit, on
+interruption and at delivery. Verify the actual branch, worktrees, incomplete
+operations, deadline, retained hashes and recovery command. When registry
+tooling is on a separate candidate, run it from that verified checkout.
+Bind receipts outside the delivered commit. Store a sanitized summary on the
+development branch. Withhold claims when evidence is unavailable. Inventory
+overlapping work and preserve each candidate before preparing a public branch.
+
+Use a draft while validation is incomplete. Reconcile the full outgoing range
+before each push. Recheck the exact PR head, base and hosted jobs after posting.
+Address findings, rerun affected checks and record new independent dispositions.
+An outstanding decision blocks only work that depends on it. Continue authorized
+batches within the original delivery budget. Follow the [proposed integration
+controls](INTEGRATION_CONTROLS.md) for design context. Activation is authorized only in an isolated owner environment.
+
+## Integration checkpoints
+
+Follow the [staged bootstrap](../AGENTS.md#staged-integration-bootstrap).
+Use [the owner workflow](OWNER_WORKFLOW.md) to refresh the seven views at
+startup, after integration and at delivery. Record every head, base, policy,
+tested tree, external receipt, hosted job, control gap and outstanding owner
+decision in the private checkpoint. Verify the actual integration and its
+post-merge jobs before relying on a new baseline. A failure suspends further
+integration. Continue eligible engineering without granting further time.
+
 ## Verified starting point
 
-On November 29, merged main was `9ca4a794fb32479eaa6350f2605c8fac1a534ae9` (PR #42). The ledger at `f97976234d984f0b2d2b007f42cdb4eb952bb6ef` records 29 accepted and 310 outstanding unique implementation/control requirements (257 partial, 52 open, one not yet evidenced). PR #32 closed R-EC-020 and R-EC-022 against the 312 baseline. Of 558 source units, 119 are draft methodology, three explicitly deferred and 97 contextual. The 310 include 129 implementation and 181 acceptance/control requirements. PRs #33–42 added mission attribution and friction, POL-001–007 and matched specialist proposals. For instance R-TM-047 still needs contested decisions, order and deadlock coverage. Check live code, tests and reviews before scheduling more work. Draft PR #43 covers development-seed sensitivity. PRs #9, #11 and #24 also remain drafts at assessment. GitHub reports public visibility. This charter grants local execution only.
+On November 29, merged main was `9ca4a794fb32479eaa6350f2605c8fac1a534ae9` (PR #42). The ledger at `f97976234d984f0b2d2b007f42cdb4eb952bb6ef` records 29 accepted and 310 outstanding unique implementation/control requirements (257 partial, 52 open, one not yet evidenced). PR #32 closed R-EC-020 and R-EC-022 against the 312 baseline. Of 558 source units, 119 are draft methodology, three explicitly deferred and 97 contextual. The 310 include 129 implementation and 181 acceptance/control requirements. PRs #33–42 added mission attribution and friction, POL-001–007 and matched specialist proposals. For instance R-TM-047 still needs contested decisions, order and deadlock coverage. Check live code, tests and reviews before scheduling more work. Draft PR #43 covers development-seed sensitivity. PRs #9, #11 and #24 also remain drafts at assessment. GitHub reports public visibility. The original charter granted local execution only.
 
 The decision register v1.7, DEC-038 and the DEC-052 accepted v17 print master (DOCX SHA-256 `f9c1210d64bedf9c370cf5aa9340079dfa747ae5f51cdcb5e7aa3d896ff3256e`) preserve the Chapter 4 architecture and Chapter 6 evaluation boundary. Use the [architecture](ARCHITECTURE.md), [original WP00–WP15 criteria](REMAINING_IMPLEMENTATION_PLAN.md) and [row-level ledger](../status/REMAINING_SCOPE_RECONCILIATION.csv). The evaluation harness remains outside the eleven layers. Only simulated state transitions are permitted. Defenders receive observations, the governor decides, the broker enforces and the verifier reconstructs. Preserve unsuccessful attempts, adverse effects, explicit denominators and unknown observations. Keep fixtures, seeds, policies and measurements outside defender control.
 
@@ -22,7 +58,7 @@ The owner approves a coherent, independently verifiable outcome, its included ID
 
 In the existing [handoff](../status/SESSION_HANDOFF.md) record authority, base, branch, verified SHA, next eligible milestone and command, elapsed/remaining budget, dirty paths, obligations, failures and evidence locations. Checkpoint after each commit and before an interruption. On resume inspect Git first, identify code versus evidence commits, verify evidence hashes and replay unfinished checks. Never infer a pass from an interrupted command. Keep consequential choices in the decision log. Update the existing ledger with criterion-specific implementation paths, tests, accepted revision and independent review only when warranted. Preserve source text and standing controls. Re-run `python docs/work_orders/check_reconciliation.py <handoff-directory>` on reconciliation changes.
 
-Use targeted unit, negative, scenario and replay checks at each milestone. On the clean final SHA use the README's frozen lock, reconstructed environment, doctor, hooks, strict typing, complete pytest with branch coverage, Bandit, secret and dependency scans, external-capability boundary checks, same-seed regeneration, reportability denial and ledger check. Record commands, exit codes, lock, scope, digest and skips. Fresh behavior and compatibility reviewers can work concurrently from isolated exact-head checkouts. A blocking finding requires correction, affected tests and updated dispositions on the delivered SHA. Keep final reviewer attestations in the local evidence packet outside that commit. An unavailable reviewer, exceeded budget or unresolved failure produces a resumable handoff. Record implementation, testing, review and owner acceptance distinctly. Deliver locally. The owner controls merge.
+Use targeted unit, negative, scenario and replay checks at each milestone. On the clean final SHA use the README's frozen lock, reconstructed environment, doctor, hooks, strict typing, complete pytest with branch coverage, Bandit, secret and dependency scans, external-capability boundary checks, same-seed regeneration, reportability denial and ledger check. Record commands, exit codes, lock, scope, digest and skips. Fresh behavior and compatibility reviewers can work concurrently from isolated exact-head checkouts. A blocking finding requires correction, affected tests and updated dispositions on the delivered SHA. Keep final reviewer attestations in the local evidence packet outside that commit. An unavailable reviewer, exceeded budget or unresolved failure produces a resumable handoff. Record implementation, testing, review and owner acceptance distinctly. Preserve the local delivery and publish eligible work under the standing instruction. Apply the staged integration rules.
 
 ## Requirement routing
 
@@ -56,3 +92,25 @@ Route the 119 draft rows by subject within these families. The metric families S
 The repository reconciliation command also checks the routing table against the live outstanding IDs. When a row is formally closed or a new requirement enters scope, update the primary route in the same change. Draft and deferred source rows stay outside this implementation count.
 
 Assign worktrees under the workspace repo directory with separate environments, scratch paths and invocation IDs. C can own environment and lifecycle fixtures while D owns evidence normalization and its tests. P can reconstruct accepted evidence independently in a clean clone. One integrator owns shared configuration registration, CLI wiring, the ledger and the handoff. Serialize edits to those paths and test the combined head. Preserve unrelated worktrees and branches. External actions, destructive changes, unresolved scientific choices and safety-boundary changes require escalation.
+
+## Before each publication and integration review
+
+Use the [requirements integrity procedure](governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.
+
+## Main and branch lifecycle
+
+Follow the [December 22 branch procedure](governance/integration/BRANCHES.md)
+at startup, at each campaign checkpoint and after integration. Keep main
+authoritative. Verify actual ancestry, trees, evidence, worktrees and
+dependencies. Keep the disposition register private. Use the supplemental
+conditional authority for #49 and the routine parts of #51 only when all
+existing requirements pass. Preserve reserved changes for their applicable
+review. Prepare one historical retirement decision. Never infer deletion or
+scientific authority from integration.

@@ -2,7 +2,7 @@
 
 **Applies to:** Codex, Work with equivalent local permissions, and any automated coding agent operating in this repository.  
 **Owner and final decision authority:** Michael Thiessmeier  
-**Policy version:** 1.1 (local phase execution)
+**Policy version:** 1.2 (phase execution and standing GitHub workflow)
 **Status:** Mandatory execution control
 
 ## 1. Governing purpose
@@ -105,21 +105,89 @@ Do not reboot, elevate through UAC, change execution policy, edit the registry m
 
 ## 6. Git and GitHub rules
 
-Codex may use the authenticated GitHub account for this task.
+### Standing instruction of December 22, 2026
 
-- Search for an existing PACD simulation repository before creating one.
-- If exactly one unambiguous repository exists, clone it into the dedicated workspace and inspect it read-only before running scripts.
-- If multiple plausible repositories exist, ownership is ambiguous, the repository belongs to an organization, or existing content conflicts with this work order, escalate before writing.
-- If no repository exists, create a **private** repository named `pacd-simulation` unless that name is unavailable; if unavailable, escalate rather than choosing a materially different public identity.
-- Never change repository visibility, ownership, billing, organization membership, collaborators, secrets, webhooks, apps, deploy keys, branch protection, or runner settings without approval.
-- Work on a new branch such as `codex/environment-bootstrap-v1`.
-- Do not commit directly to the default branch.
-- Do not merge the pull request.
-- Do not force-push, rewrite history, delete branches/tags/releases, delete a repository, or close unrelated issues/PRs.
-- Do not publish a release, package, container, site, gist, or DOI.
-- Michael Thiessmeier approved Apache-2.0 with himself as licensor on November 21, 2026; follow `LICENSE`, `NOTICE`, `LICENSING.md`, and decision D-017. Do not request that settled license/authority decision again. Keep the repository private until public release is separately authorized, and do not broaden the grant to the separate works identified in `LICENSING.md` without an owner decision. `LICENSE_PENDING.md` is superseded historical context.
-- Never store tokens, passwords, cookies, API keys, private keys, or session material in files, logs, commits, issues, or PR text.
-- Prefer existing GitHub authentication through GitHub CLI or the signed-in browser. Escalate before creating a PAT, SSH key, deploy key, or new OAuth grant.
+The existing repository is public. This instruction supersedes earlier local-only
+delivery limits for the following GitHub operations. Implementation still needs
+a current owner-authorized phase. Never infer scope or time from a checkpoint.
+
+1. Verify the repository, current main, integration base, existing work and open
+   PRs. Use existing authorized authentication only for `mthiessmeier/pacd-simulation`.
+   Create project development branches in isolated checkouts. Preserve existing
+   history, evidence and dependencies. One lead integrates.
+2. Before **every** push inspect the full outgoing history, messages, identities,
+   all intermediate files and cumulative diff. Exclude credentials, session
+   information, private evidence, machine paths, confidential or proprietary
+   design and unintended artifacts. Record the check against the exact range.
+   If unsafe, hold the history locally. A new sanitized projection must preserve
+   attribution, identify its source, account for differences and pass its own gates.
+3. Push only eligible sanitized development branches. Open or update draft and
+   review-ready PRs, publish sanitized progress and traceability, monitor checks,
+   request independent reviews and address findings. Keep related work together
+   and label stack bases explicitly. Record failures, skips and incomplete checks.
+4. Before proposing integration verify the exact head and base, all applicable
+   local gates, independent behavior and compatibility dispositions, evidence,
+   hosted checks and release hygiene. Revalidate on movement of either revision.
+   Preserve unresolved findings. Local reviews cannot satisfy a required GitHub
+   approval. Do not self-approve, dismiss objections or bypass a check.
+5. Use the staged integration controls below. Recheck identity, base, tested
+   tree, reviews and gates immediately before any authorized merge. No direct
+   default-branch push, force push, history rewrite, branch deletion, release
+   publication or administrative override is permitted.
+
+### Staged integration bootstrap
+
+The second December 22 owner amendment supersedes individual approval for
+eligible future engineering merges only after technical activation. Apply the
+following in this and future separately authorized campaigns.
+
+1. **Continuous delivery**. Follow §6 above. Start here and stay here until
+   effective enforcement is proven. Historical PRs retain separate dispositions.
+2. **Technical controls**. The owner authorizes one scoped bootstrap of
+   repository protections, required checks, integration identities and
+   configuration only from an isolated owner-controlled administration
+   environment. Keep administrator and integration credentials away from
+   development and all candidate code. Require PR-only current-base validation
+   without bypass, separate main update restrictions, independent principals,
+   external policy custody and a trusted evidence check. A proposal, local test,
+   branch name, label or registry entry cannot establish effective authority.
+3. **Verification and canary**. Require independent architecture, behavior,
+   compatibility, failure and authority reviews. Prove denials, revocation,
+   evidence binding, effective GitHub enforcement and recovery. Only after all
+   prerequisites pass, one useful low-risk engineering canary is authorized.
+   Verify the merged parents, tree, main revision, hosted checks and evidence.
+4. **Autonomous integration**. Advance automatically after successful canary
+   verification. Only independently classified, fully eligible engineering PRs
+   may integrate through the protected executor. Pin the reviewed SHA, checked
+   base and tested tree. Require fresh independent behavior and compatibility
+   reviews, complete authenticated evidence and effective server protections.
+   Check post-merge results and checkpoint them before another integration.
+
+Any missing, ambiguous, stale, mixed-risk or reserved change requires owner
+review. A failed control or post-merge check suspends autonomous operation.
+Preserve all failure evidence and recover through separately reviewed changes.
+Resume only after re-verification. Reconcile [the owner views](docs/OWNER_WORKFLOW.md)
+at startup, after integration and at delivery.
+
+The owner reserves scientific methodology, hypotheses, definitions,
+calculations, denominators, protocol adoption or freeze, reportable seeds,
+human studies, reportability, formal acceptance and scope, trust boundaries,
+authorization, safety and governor semantics. After this bootstrap, changes to
+standing instructions, integration policy, gates, required reviews, permissions,
+security settings and credential authority are reserved. Publication outside
+the authorized project workflow, visibility, licensing, releases, spending,
+ownership transfer and every expansion of agent authority remain reserved.
+
+Do not create unrelated repositories, delete tags or releases, or close
+unrelated PRs or issues. Stop before a write if identity or ownership is
+ambiguous. Use only existing authorized authentication from development.
+Do not expose owner credentials. Consolidate unavoidable provisioning or
+isolation actions in one owner request. Continue independent work.
+
+The Apache-2.0 grant and exclusions in `LICENSE`, `NOTICE`, `LICENSING.md` and
+D-017 remain unchanged. Do not expose separate works. Keep authentication and
+session material out of files, logs, commits and GitHub text. See the
+[integration controls proposal](docs/INTEGRATION_CONTROLS.md).
 
 GitHub Actions may be used only for lint, unit tests, and a small diagnostic smoke test after confirming that no paid usage will be incurred. Never run the full Monte Carlo experiment through Actions. If account entitlement or cost is uncertain, commit no auto-triggering workflow; provide a proposed workflow for later approval.
 
@@ -224,7 +292,7 @@ Sanitize hostnames, usernames, tokens, serial numbers, and unrelated software de
 
 ## 14. Completion rule
 
-The bootstrap delivery rule requires a reviewed pull request. For phase-authorized work the local delivery boundary is a clean reviewable branch with applicable gates, retained hashes and logs, traceability, and explicit remaining issues. Label every unexecuted check. Independent exact-head review and owner disposition govern acceptance and merge. Open a PR or push only under express external-action authority.
+The bootstrap delivery rule requires a reviewed pull request. For phase-authorized work the local delivery boundary is a clean reviewable branch with applicable gates, retained hashes and logs, traceability, and explicit remaining issues. Label every unexecuted check. Independent exact-head review and the staged controls govern integration. The owner retains acceptance. Use §6 for standing publication authority.
 
 ## Campaign continuity
 
@@ -255,4 +323,26 @@ Use the [phase schedule](docs/AUTONOMOUS_PHASES.md), the [first work order](docs
 4. Keep progress and the next concrete action in the handoff, consequential local choices in `status/DECISIONS.md`, commands in `status/COMMAND_LOG.md` or a linked private command log, and blocked decisions in `status/ESCALATIONS.md`. Preserve implementation identity separately from later evidence-only commits. Use the phase schedule's checkpoint and verification procedures.
 5. Stop at phase delivery, withdrawal of authority or a real boundary in §12. Escalate unresolved architectural conflicts, scientific assumptions, safety changes, destructive operations, unauthorized external actions and failures beyond the phase. Park a blocked milestone and pursue independent authorized work when the boundary permits. Never relax a test, denominator, scientific criterion, isolation check or gate to obtain a pass. A resource interruption requires a resumable checkpoint.
 
-Local milestone review is the builder's responsibility. Phase approval includes separate fresh-context behavior and compatibility reviews of the aggregate candidate, concurrent when practical, plus in-scope remediation. Both conclusions must apply to the delivered commit. Preserve any stronger independent-reproduction or review requirement in a specific criterion. A later phase, public transfer, repository administration, merge, reportability, freeze, human study and scope disposition each require their own applicable authority.
+Local milestone review is the builder's responsibility. Phase approval includes separate fresh-context behavior and compatibility reviews of the aggregate candidate, concurrent when practical, plus in-scope remediation. Both conclusions must apply to the delivered commit. Preserve any stronger independent-reproduction or review requirement in a specific criterion. A later phase, public transfer, repository administration outside the authorized bootstrap, merge outside the staged process, reportability, freeze, human study and scope disposition each require their own applicable authority.
+
+## Requirements integrity for every PR
+
+Use the [requirements integrity procedure](docs/governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.
+
+## Main and branch lifecycle
+
+Follow the [December 22 branch procedure](docs/governance/integration/BRANCHES.md)
+at startup, at each campaign checkpoint and after integration. Keep main
+authoritative. Verify actual ancestry, trees, evidence, worktrees and
+dependencies. Keep the disposition register private. Use the supplemental
+conditional authority for #49 and the routine parts of #51 only when all
+existing requirements pass. Preserve reserved changes for their applicable
+review. Prepare one historical retirement decision. Never infer deletion or
+scientific authority from integration.

@@ -1,0 +1,831 @@
+"""Coordinator for protected installations only. No token storage or candidate execution.
+
+Each call is a separate bounded operation. Trusted services provide the live
+observations, independently checked permission grants and two single-purpose
+App operations. No method accepts a repository name, REST path or script from a PR.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+
+from . import verify
+from .attest import canonical
+from .bootstrap import ACTIVATION, commissioning, readback
+from .journal import Journal, _direct, _new
+from .rules import ATTESTED, REPOSITORY, REPOSITORY_ID, Object, number, require
+from .scope import POLICY, Git, digest, oid
+from .trust import TECHNICAL, Trust, fields, instant, rehash, same, stamp, wire
+from .verify import hosted, subject, verify_packet
+
+
+class Services(Protocol):
+    """Authenticated RPCs, each with its own scope. No generic write or token API."""
+
+    def current(self, pin: str) -> bool:
+        """Independent real-time revocation and installation integrity check."""
+        ...
+
+    def observe(self, pr: int) -> Object:
+        """Direct current PR and main, checks and reviews. No cached PR body or workflow data."""
+        ...
+
+    def attest_admin(self, request: Object) -> bytes:
+        """An isolated reader independently reconstructs the requested live snapshot."""
+        ...
+
+    def check(self, head: str) -> list[Object]:
+        """All runs with the required evidence name and any colliding statuses."""
+        ...
+
+    def publish(self, permit: Object) -> int:
+        """Dedicated check App. Reverify the one outstanding journal reservation locally."""
+        ...
+
+    def merge(self, permit: Object) -> str:
+        """Separate merge App. Recheck live base, SHA and authorization at dispatch."""
+        ...
+
+    def integrated(self, pr: int) -> Object:
+        """Return real main, merge object, PR disposition and completed post-merge checks."""
+        ...
+
+    def record(self, receipt: Object) -> Object:
+        """Record in private registry, refresh baseline and generate a separate status update."""
+        ...
+
+
+def _utc() -> datetime:
+    return datetime.now(UTC)
+
+
+def _receipt_hashes(receipts: dict[str, bytes]) -> Object:
+    return {role: hashlib.sha256(raw).hexdigest() for role, raw in receipts.items()}
+
+
+def _artifact(trust: Trust, key: str) -> bytes:
+    rehash(trust.vault, key)
+    data = (trust.vault / key).read_bytes()
+    require(hashlib.sha256(data).hexdigest() == key, "artifact changed")
+    return data
+
+
+def _bundle(trust: Trust, inventory: Object, roles: tuple[str, ...]) -> dict[str, bytes]:
+    return {k: _artifact(trust, v) for k, v in fields(inventory, *roles).items()}
+
+
+def _admin(
+    trust: Trust, entry: Object, kind: str, main: str, observation: str, now: datetime
+) -> list[int]:
+    raw = _artifact(trust, entry["record"]["admin"])
+    request = fields(
+        wire(raw)["payload"]["subject"],
+        "kind",
+        "requested",
+        "nonce",
+        "prior",
+        "main",
+        "observation",
+    )
+    same(
+        [request[k] for k in ("kind", "prior", "main", "observation")],
+        [kind, entry["prior"], main, observation],
+        "wrong administrative proof",
+    )
+    require(
+        instant(request["requested"]) <= instant(entry["utc"]) <= now
+        and 0
+        <= (now - instant(request["requested"])).total_seconds()
+        < POLICY["maximum_live_seconds"],
+        "expired administrative request",
+    )
+    return list(readback(trust, request, raw, now))
+
+
+def _retain(trust: Trust, item: Object) -> str:
+    """Append validated public metadata to protected, content-addressed storage."""
+    _direct(trust.vault)
+    data = canonical(item)
+    wire(data)
+    key = digest(item)
+    path = trust.vault / key
+    if not path.exists():
+        _new(path, data)
+    rehash(trust.vault, key)
+    return key
+
+
+def _checkpoint(trust: Trust, binding: Object) -> None:
+    for key in ("scope", "observation"):
+        rehash(trust.vault, binding[key])
+
+
+def _cause(exc: Exception) -> tuple[str, int]:
+    # Never copy exception text, arbitrarily supplied types, paths or arguments.
+    code = "internal"
+    for kind, label in (
+        (TimeoutError, "timeout"),
+        (ConnectionError, "connection"),
+        (OSError, "storage-or-transport"),
+        (KeyError, "missing-field"),
+        (TypeError, "type"),
+        (ValueError, "refusal"),
+    ):
+        if isinstance(exc, kind):
+            code = label
+            break
+    source = exc.__traceback__
+    line = 0
+    while source is not None:
+        if source.tb_frame.f_code.co_filename == __file__:
+            line = source.tb_lineno
+        source = source.tb_next
+    return code, line
+
+
+def _closeout(trust: Trust, receipt: Object, result: Object) -> None:
+    """Verify four distinct, linked private projections of this integration."""
+    fields(result, "binding", "registry", "requirements", "progress", "baseline", "recovery")
+    baseline = receipt["integrated"]
+    binding = digest(receipt)
+    same([result["binding"], result["baseline"]], [binding, baseline], "wrong closeout")
+    roles = {
+        "registry": dict(pr=receipt["pr"], audit=receipt["audit"], evidence=receipt["evidence"]),
+        "requirements": dict(tree=receipt["tree"], policy=receipt["policy"], dispositions=[]),
+        "progress": dict(
+            candidate=receipt["candidate"],
+            parents=receipt["parents"],
+            post_check=receipt["after"],
+            registry=result["registry"],
+            requirements=result["requirements"],
+        ),
+        "recovery": dict(
+            progress=result["progress"],
+            registry=result["registry"],
+            requirements=result["requirements"],
+            mode="read-only",
+            resume=False,
+        ),
+    }
+    for name, data in roles.items():
+        same(
+            wire(_artifact(trust, result[name])),
+            dict(
+                version=1,
+                role=name,
+                repository=REPOSITORY,
+                binding=binding,
+                baseline=baseline,
+                data=data,
+            ),
+            "invalid or substituted closeout document",
+        )
+
+
+def _claim(identities: set[int], value: int, label: str) -> None:
+    require(number(value) and value not in identities, f"invalid or reused {label}")
+    identities.add(value)
+
+
+def _fresh_identity(history: list[Object], event: str, key: str, identity: int) -> None:
+    previous: set[int] = set()
+    for entry in history:
+        if entry["event"] == event:
+            _claim(previous, entry["record"][key], key)
+    _claim(previous, identity, key)
+
+
+def _safe_post(value: Object) -> Object:
+    """Keep only bounded public identifiers and protocol values, even on failure."""
+    from .rules import HOSTED
+    from .scope import sha
+
+    def identifiers(item: object) -> bool:
+        return type(item) is str and len(item) == 40 and not (set(item) - set("0123456789abcdef"))
+
+    def accepted(item: object, allowed: tuple[str, ...]) -> bool:
+        return type(item) is str and item in allowed
+
+    def count(item: object) -> bool:
+        return type(item) is int and 0 <= item < 2**53
+
+    def flag(item: object) -> bool:
+        return type(item) is bool
+
+    def outcome(item: object) -> bool:
+        return accepted(
+            item,
+            (
+                "success",
+                "failure",
+                "neutral",
+                "skipped",
+                "cancelled",
+                "timed_out",
+                "stale",
+                "action_required",
+                "startup_failure",
+            ),
+        )
+
+    def status(item: object) -> bool:
+        return accepted(
+            item, ("queued", "pending", "in_progress", "completed", "waiting", "requested")
+        )
+
+    def job(item: object) -> bool:
+        return subset(
+            item,
+            dict(
+                id=count,
+                name=lambda v: accepted(v, HOSTED),
+                app=count,
+                run=count,
+                attempt=count,
+                head=identifiers,
+                conclusion=outcome,
+                status=status,
+                skips=count,
+            ),
+        )
+
+    def run(item: object) -> bool:
+        return subset(
+            item,
+            dict(
+                workflow=lambda v: accepted(v, (POLICY["workflow"],)),
+                workflow_sha256=sha,
+                event=lambda v: accepted(v, ("push", "pull_request")),
+                run=count,
+                attempt=count,
+                jobs=lambda v: type(v) is list and len(v) <= len(HOSTED) and all(job(j) for j in v),
+                head=identifiers,
+                base=identifiers,
+                tree=identifiers,
+                status=status,
+                conclusion=outcome,
+                tested=identifiers,
+                app=count,
+                repository_id=count,
+            ),
+        )
+
+    def subset(item: object, schema: dict[str, Callable[[object], bool]]) -> bool:
+        return (
+            type(item) is dict
+            and len(item) <= len(schema)
+            and all(type(k) is str and k in schema and schema[k](v) for k, v in item.items())
+        )
+
+    schema: dict[str, Callable[[object], bool]] = dict(
+        repository_id=count,
+        main=identifiers,
+        merged=flag,
+        pr=count,
+        head=identifiers,
+        parents=lambda v: type(v) is list and len(v) <= 2 and all(identifiers(p) for p in v),
+        tree=identifiers,
+        merge_commit=identifiers,
+        hosted=run,
+        receipt=sha,
+        protected=flag,
+        method=lambda v: accepted(v, ("merge", "squash", "rebase")),
+    )
+    if subset(value, schema):
+        return value
+    retained = {
+        k: value[k]
+        for k, check in schema.items()
+        if type(value) is dict and k in value and check(value[k])
+    }
+    return dict(version=1, failure="malformed-integration-observation", retained=retained)
+
+
+def _witness(trust: Trust, after: Object) -> None:
+    body = {k: v for k, v in after.items() if k != "receipt"}
+    same(
+        wire(_artifact(trust, after["receipt"])),
+        dict(version=1, role="post-merge", repository=REPOSITORY, observation=body),
+        "wrong post-merge witness",
+    )
+
+
+def _claim_hosted(run: Object, runs: set[int], jobs: set[int]) -> None:
+    """A hosted run or job cannot witness another event, even on a later attempt."""
+    current = {job["id"] for job in run["jobs"]}
+    require(run["run"] not in runs and jobs.isdisjoint(current), "reused hosted run or job")
+    runs.add(run["run"])
+    jobs.update(current)
+
+
+def _fresh_hosted(trust: Trust, history: list[Object], run: Object) -> None:
+    runs: set[int] = set()
+    jobs: set[int] = set()
+    for row in history:
+        record = row["record"]
+        if row["event"] == "challenge":
+            prior = wire(_artifact(trust, record["binding"]["observation"]))
+        elif row["event"] == "recording":
+            prior = wire(_artifact(trust, record["after"]))
+        else:
+            continue
+        _claim_hosted(prior["hosted"], runs, jobs)
+    _claim_hosted(run, runs, jobs)
+
+
+def recover(trust: Trust, journal: Journal) -> Object:
+    """Read historical proofs at their witnessed times. Never resume a dispatch."""
+    trust.config()
+    require(journal.pin == trust.pin, "wrong enrollment")
+    history = journal.history()
+    status = journal.status()
+    rules: list[int] = []
+    runs: set[int] = set()
+    jobs: set[int] = set()
+    reviews: set[int] = set()
+    checks: set[int] = set()
+    candidate = None
+    integrated = None
+    failure = None
+    for entry in history:
+        event = entry["event"]
+        record = entry["record"]
+        when = instant(entry["utc"])
+        if event == "canary-armed":
+            source = record["source"]
+            start = commissioning(
+                trust, source, _bundle(trust, record["receipts"], ACTIVATION), when
+            )
+            rules = _admin(trust, entry, "activation", source["main"], digest(source), when)
+            same(
+                record,
+                {
+                    **start,
+                    "receipts": record["receipts"],
+                    "source": source,
+                    "rules": rules,
+                    "admin": record["admin"],
+                },
+                "mismatched commissioning",
+            )
+        elif event == "challenge":
+            binding = record["binding"]
+            _checkpoint(trust, binding)
+            observation = wire(_artifact(trust, binding["observation"]))
+            _claim_hosted(observation["hosted"], runs, jobs)
+            same(record["review"], observation["review_id"], "wrong review binding")
+            _claim(reviews, record["review"], "review")
+            same(record["challenge"], binding["challenge"], "challenge mismatch")
+            candidate = binding["head"]
+        elif event == "published":
+            _claim(checks, record["check"], "check")
+            published = record["check"]
+        elif event in {"publishing", "merging"}:
+            if event == "merging":
+                same(record["check"], published, "authorization check changed")
+            same(record["binding"], binding, "changed subject")
+            technical = verify_packet(
+                trust, binding, _bundle(trust, record["receipts"], TECHNICAL), when
+            )
+            require(technical == record["technical"], "changed technical packet")
+            actual = _admin(
+                trust,
+                entry,
+                "publish" if event == "publishing" else "merge",
+                binding["base"],
+                binding["observation"],
+                when,
+            )
+            same(actual, rules, "changed rules")
+        elif event == "post-check":
+            integrated = record["integrated"]
+        elif event == "recording":
+            after = wire(_artifact(trust, record["after"]))
+            _claim_hosted(after["hosted"], runs, jobs)
+            _witness(trust, after)
+            same(record["check"], published, "post-merge authorization check changed")
+            same(
+                [after["main"], after["receipt"], record["candidate"], record["integrated"]],
+                [integrated, record["witness"], candidate, integrated],
+                "post-merge mismatch",
+            )
+            same(
+                _admin(trust, entry, "record", record["integrated"], record["after"], when),
+                rules,
+                "record rules",
+            )
+            rehash(trust.vault, digest(record))
+        elif event == "verified":
+            recovery = record["recovery"]
+            rehash(trust.vault, digest(recovery))
+            prior = history[entry["seq"] - 2]["record"]
+            _closeout(trust, prior, recovery)
+            same(record, {**prior, "recovery": recovery}, "changed receipt")
+            same(
+                [recovery["baseline"], recovery["binding"]],
+                [integrated, digest(prior)],
+                "recovery mismatch",
+            )
+        elif event == "suspended" and record["attempt"] != "revoke":
+            failure = record["failure"]
+            detail = wire(_artifact(trust, record["detail"]))
+            for observed in detail.get("observations", []):
+                wire(_artifact(trust, observed))
+            same(
+                [detail["prior"], detail["failure"], detail["attempt"]],
+                [entry["prior"], failure, record["attempt"]],
+                "suspension mismatch",
+            )
+    same(history, journal.history(), "history changed")
+    return dict(**status, candidate=candidate, integrated=integrated, failure=failure)
+
+
+class Checks(Protocol):
+    def check(self, head: str) -> list[Object]: ...
+
+
+def _check_run(services: Checks, app: int, binding: Object, external: str, identity: int) -> None:
+    require(number(identity), "invalid check ID")
+    same(
+        services.check(binding["head"]),
+        [
+            dict(
+                name=ATTESTED,
+                id=identity,
+                head_sha=binding["head"],
+                app_id=app,
+                external_id=external,
+                status="completed",
+                conclusion="success",
+                repository_id=REPOSITORY_ID,
+            )
+        ],
+        "missing, substituted or duplicated approval check",
+    )
+
+
+@dataclass(frozen=True)
+class Coordinator:
+    trust: Trust
+    git: Git
+    journal: Journal
+    services: Services
+    clock: Callable[[], datetime] = _utc
+
+    def _live(self) -> None:
+        self.trust.config()
+        require(
+            self.trust.pin == self.journal.pin and self.services.current(self.trust.pin) is True,
+            "revoked or untrusted deployment",
+        )
+
+    def _append(self, history: list[Object], event: str, record: Object) -> list[Object]:
+        return self.journal.append(history, event, stamp(self.clock()), record)
+
+    @contextmanager
+    def _attempt(
+        self, name: str, allowed: set[str], observations: list[str] | None = None
+    ) -> Iterator[list[Object]]:
+        history = self.journal.history()
+        try:
+            self._live()
+            state = history[-1]["event"] if history else "stage-one"
+            require(state in allowed, "out-of-sequence request")
+            if history:
+                recover(self.trust, self.journal)
+                same(self.journal.history(), history, "changed admission history")
+            yield history
+        except Exception as exc:
+            current = self.journal.history()
+            failure, line = _cause(exc)
+            notice = dict(
+                attempt=name,
+                observed=current[-1]["event"] if current else "stage-one",
+                failure=failure,
+            )
+            # A damaged vault must not prevent suspension. An absent detail
+            # object will deny evidence recovery even with an intact journal.
+            detail = dict(
+                **notice,
+                prior=current[-1]["digest"] if current else self.trust.pin,
+                controller_line=line,
+                observations=observations or [],
+            )
+            try:
+                _retain(self.trust, detail)
+            finally:
+                self._append(current, "suspended", dict(**notice, detail=digest(detail)))
+            raise
+
+    def _read(self, history: list[Object], kind: str, main: str, observation: str) -> str:
+        self._live()
+        request = dict(
+            kind=kind,
+            requested=stamp(self.clock()),
+            nonce=secrets.token_hex(32),
+            prior=history[-1]["digest"] if history else self.trust.pin,
+            main=main,
+            observation=observation,
+        )
+        signature = self.services.attest_admin(dict(request))
+        ids = readback(self.trust, request, signature, self.clock())
+        if history:
+            same(list(ids), history[0]["record"]["rules"], "changed ruleset identities")
+        result = hashlib.sha256(signature).hexdigest()
+        rehash(self.trust.vault, result)
+        return result
+
+    def _stored(self, receipts: dict[str, bytes]) -> Object:
+        inventory = _receipt_hashes(receipts)
+        for key in inventory.values():
+            rehash(self.trust.vault, key)
+        return inventory
+
+    def arm(self, source: Object, receipts: dict[str, bytes]) -> None:
+        with self._attempt("commission", {"stage-one"}) as history:
+            record = commissioning(self.trust, source, receipts, self.clock())
+            record["receipts"] = self._stored(receipts)
+            record["source"] = source
+            # Distinct from the independent commissioning evidence, this read
+            # establishes the exact rule IDs that must persist for the epoch.
+            request = dict(
+                kind="activation",
+                requested=stamp(self.clock()),
+                nonce=secrets.token_hex(32),
+                prior=self.trust.pin,
+                main=source["main"],
+                observation=digest(source),
+            )
+            proof = self.services.attest_admin(dict(request))
+            record["rules"] = list(readback(self.trust, request, proof, self.clock()))
+            record["admin"] = hashlib.sha256(proof).hexdigest()
+            rehash(self.trust.vault, record["admin"])
+            self._live()
+            self._append(history, "canary-armed", record)
+
+    def challenge(self, pr: int) -> Object:
+        with self._attempt("challenge", {"canary-armed", "verified"}) as history:
+            spec = self.trust.config()
+            require(number(pr) and pr >= spec["first_pr"], "historical PR")
+            observed = self.services.observe(pr)
+            head, base = observed["head"], observed["base"]
+            mode = "canary" if history[-1]["event"] == "canary-armed" else "routine"
+            if mode == "canary":
+                approved = history[0]["record"]["canary"]
+                same(
+                    [pr, head, base],
+                    [approved["number"], approved["head"], approved["base"]],
+                    "unapproved canary",
+                )
+            else:
+                require(base == history[-1]["record"]["integrated"], "baseline drift")
+            used = [h["record"]["challenge"] for h in history if h["event"] == "challenge"]
+            require(all(x["head"] != head and x["number"] != pr for x in used), "candidate replay")
+            challenge = dict(
+                nonce=secrets.token_hex(32),
+                issued=stamp(self.clock()),
+                mode=mode,
+                number=pr,
+                head=head,
+                base=base,
+                epoch=spec["epoch"],
+            )
+            binding = subject(self.trust, self.git, observed, challenge)
+            scope = verify.inspect_change(self.git, base, head, pin=spec["policy"])
+            same(
+                [_retain(self.trust, observed), _retain(self.trust, scope)],
+                [binding["observation"], binding["scope"]],
+                "unretained challenge",
+            )
+            _fresh_hosted(self.trust, history, observed["hosted"])
+            same(self.services.check(head), [], "preexisting evidence check")
+            review = observed["review_id"]
+            _fresh_identity(history, "challenge", "review", review)
+            self._append(
+                history, "challenge", dict(challenge=challenge, binding=binding, review=review)
+            )
+            return binding
+
+    def _current(self, binding: Object) -> None:
+        observed = self.services.observe(binding["pr"])
+        require(digest(observed) == binding["observation"], "change during authorization")
+        self._live()
+
+    def _technical(self, binding: Object, receipts: dict[str, bytes]) -> str:
+        data = self.services.observe(binding["pr"])
+        actual = subject(self.trust, self.git, data, binding["challenge"])
+        same(actual, binding, "stale candidate or base")
+        _checkpoint(self.trust, binding)
+        return verify_packet(self.trust, binding, receipts, self.clock())
+
+    def _issue(
+        self, history: list[Object], kind: str, record: Object
+    ) -> tuple[list[Object], Object]:
+        pending = self._append(history, kind, record)
+        return pending, dict(
+            epoch=self.trust.config()["epoch"],
+            enrollment=self.trust.pin,
+            reservation=pending[-1]["digest"],
+            repository=REPOSITORY,
+            intent=digest(record),
+        )
+
+    def publish(self, receipts: dict[str, bytes]) -> int:
+        with self._attempt("publish", {"challenge"}) as history:
+            binding = history[-1]["record"]["binding"]
+            proof = self._technical(binding, receipts)
+            record = dict(binding=binding, technical=proof, receipts=self._stored(receipts))
+            external = digest(record)
+            record["external"] = external
+            record["admin"] = self._read(
+                history, "publish", binding["base"], binding["observation"]
+            )
+            self._current(binding)
+            same(self.services.check(binding["head"]), [], "preexisting check")
+            pending, permit = self._issue(history, "publishing", record)
+            self._live()
+            identity = self.services.publish(permit)
+            app = self.trust.config()["apps"]["verifier"]
+            _check_run(self.services, app, binding, external, identity)
+            _fresh_identity(pending, "published", "check", identity)
+            self._append(pending, "published", {**record, "check": identity})
+            return identity
+
+    def integrate(self, receipts: dict[str, bytes]) -> str:
+        with self._attempt("merge", {"published"}) as history:
+            previous = history[-1]["record"]
+            binding = previous["binding"]
+            proof = self._technical(binding, receipts)
+            same(self._stored(receipts), previous["receipts"], "receipt substitution")
+            require(proof == previous["technical"], "changed packet")
+            record = {
+                **previous,
+                "admin": self._read(history, "merge", binding["base"], binding["observation"]),
+            }
+            app = self.trust.config()["apps"]["verifier"]
+            _check_run(self.services, app, binding, record["external"], record["check"])
+            self._current(binding)
+            pending, permit = self._issue(history, "merging", record)
+            self._live()
+            integrated = self.services.merge(permit)
+            require(
+                oid(integrated) and integrated not in (binding["base"], binding["head"]),
+                "invalid merge response",
+            )
+            self._append(pending, "post-check", dict(**record, integrated=integrated))
+            return integrated
+
+    def finish(self) -> str:
+        """Call when the post-merge jobs finish. A missing or failed result suspends."""
+        observations: list[str] = []
+        with self._attempt("record", {"post-check"}, observations) as history:
+            record = history[-1]["record"]
+            binding = record["binding"]
+            integrated: str = record["integrated"]
+            after = self.services.integrated(binding["pr"])
+            # Retain the protected reader's public metadata even when a
+            # required field is absent. Never store arbitrary exception text.
+            safe = _safe_post(after)
+            observations.append(_retain(self.trust, safe))
+            require(safe is after, "malformed integrated observation")
+            fields(
+                after,
+                "repository_id",
+                "main",
+                "merged",
+                "pr",
+                "head",
+                "parents",
+                "tree",
+                "merge_commit",
+                "hosted",
+                "receipt",
+                "protected",
+                "method",
+            )
+            same(
+                [
+                    after[k]
+                    for k in (
+                        "repository_id",
+                        "main",
+                        "merged",
+                        "pr",
+                        "head",
+                        "parents",
+                        "tree",
+                        "merge_commit",
+                        "protected",
+                        "method",
+                    )
+                ],
+                [
+                    REPOSITORY_ID,
+                    integrated,
+                    True,
+                    binding["pr"],
+                    binding["head"],
+                    binding["parents"],
+                    binding["integration_tree"],
+                    integrated,
+                    True,
+                    "merge",
+                ],
+                "integrated state mismatch",
+            )
+            hosted(
+                after["hosted"],
+                event="push",
+                head=integrated,
+                tree=after["tree"],
+                base=binding["base"],
+            )
+            _fresh_hosted(self.trust, history, after["hosted"])
+            _checkpoint(self.trust, binding)
+            _witness(self.trust, after)
+            require(
+                self.git.binary.resolve(strict=True) == self.git.binary
+                and hashlib.sha256(self.git.binary.read_bytes()).hexdigest()
+                == self.trust.config()["git"],
+                "untrusted Git executable",
+            )
+            obj = self.git.read("cat-file", "commit", integrated).split(b"\n\n", 1)[0].decode()
+            require(
+                [x[7:] for x in obj.splitlines() if x.startswith("parent ")] == after["parents"]
+                and [x[5:] for x in obj.splitlines() if x.startswith("tree ")] == [after["tree"]],
+                "integrated object mismatch",
+            )
+            receipt = dict(
+                repository=REPOSITORY,
+                pr=binding["pr"],
+                integrated=integrated,
+                tree=after["tree"],
+                parents=after["parents"],
+                candidate=binding["head"],
+                policy=binding["policy"],
+                mode=binding["challenge"]["mode"],
+                evidence=record["technical"],
+                check=record["check"],
+                after=observations[0],
+                witness=after["receipt"],
+                audit=history[-1]["digest"],
+            )
+            receipt["admin"] = self._read(history, "record", integrated, digest(after))
+            _retain(self.trust, receipt)
+            pending = self._append(history, "recording", receipt)
+            self._live()
+            result = self.services.record(dict(receipt))
+            _closeout(self.trust, receipt, result)
+            _retain(self.trust, result)
+            recover(self.trust, self.journal)
+            checked = self.services.integrated(binding["pr"])
+            sanitized = _safe_post(checked)
+            observations.append(_retain(self.trust, sanitized))
+            require(sanitized is checked, "malformed final observation")
+            same(checked, after, "main changed before closeout")
+            _closeout(self.trust, receipt, result)
+            self._live()
+            self._append(pending, "verified", dict(**receipt, recovery=result))
+            return integrated
+
+    def suspend(self) -> None:
+        """A local kill switch is available even with the remote authority offline."""
+        self._append(self.journal.history(), "suspended", {"attempt": "revoke"})
+
+
+def permit_record(
+    trust: Trust, journal: Journal, permit: Object, *, event: str, now: datetime
+) -> Object:
+    """Called inside the corresponding App service, never on the candidate runner."""
+    history = journal.history()
+    require(
+        bool(history)
+        and history[-1]["event"] == event
+        and event in {"publishing", "merging"}
+        and journal.pin == trust.pin,
+        "reservation not current",
+    )
+    tip = history[-1]
+    record: Object = tip["record"]
+    same(
+        permit,
+        dict(
+            epoch=trust.config()["epoch"],
+            enrollment=trust.pin,
+            reservation=tip["digest"],
+            repository=REPOSITORY,
+            intent=digest(record),
+        ),
+        "wrong protected reservation",
+    )
+    require(
+        0 <= (now - instant(tip["utc"])).total_seconds() < POLICY["maximum_live_seconds"],
+        "expired write reservation",
+    )
+    return record

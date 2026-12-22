@@ -1,5 +1,20 @@
 # PACD Simulation
 
+## Owner decisions and engineering progress
+
+| Start here | What to check |
+| --- | --- |
+| **[Owner actions](status/OWNER_ACTIONS.md)** | Decisions needing judgment and the effect of each option |
+| **[Acceptance queue](status/ACCEPTANCE_QUEUE.md)** · [CSV](status/ACCEPTANCE_QUEUE.csv) | Original criteria, formal status, pending integration and verified recommendations |
+| [Requirements progress](status/REQUIREMENTS_PROGRESS.md) | Engineering coverage across 147 implementation and 192 acceptance/control requirements |
+| [Campaign index](status/CAMPAIGN_INDEX.md) | Reviewed revisions, capabilities, validation and limitations |
+| [Integration status](status/INTEGRATION_STATUS.md) · [Control assurance](status/CONTROL_ASSURANCE.md) · [Branch lifecycle](docs/governance/integration/BRANCHES.md) | Open pull requests, technical checks and operational safeguards |
+
+Use the [owner workflow](docs/OWNER_WORKFLOW.md) to verify and refresh the records.
+The standing authorization permits sanitized continuous delivery. Autonomous
+merging requires demonstrated safeguards. All simulator work remains synthetic,
+CPU-only and `NON_REPORTABLE_DIAGNOSTIC`.
+
 ## License
 
 Copyright 2026 Michael Thiessmeier. The simulator software and associated technical
@@ -14,11 +29,13 @@ separate status as described in the licensing scope.
 
 Read the [comparison work order](docs/work_orders/PASSIVE_DELAY.md), the
 [registry procedure](docs/CAMPAIGN_REGISTRY.md) and the
-[handoff](status/SESSION_HANDOFF.md). Main at `0364cb5a` has 46 accepted
-and 293 outstanding requirements. The branch started on the earlier 32/307
-ledger and adds only passive implementation evidence. Keep the #48 decisions
-on main, R-MD-109 partial and R-MD-084 reserved. The earlier pause and counts
-in historical checkpoints describe their dates.
+[handoff](status/SESSION_HANDOFF.md). The reviewed #49 integration base
+`0364cb5a` had 46 accepted and 293 outstanding requirements. An earlier
+passive branch began on the 32/307 ledger. #49 is now integrated. Read the
+[current integration view](status/INTEGRATION_STATUS.md) for the current main.
+Keep the #48 decisions counted once, R-MD-109 partial and R-MD-084 under its
+owner-approved interpretation pending full acceptance. Historical checkpoints
+retain their original dates and counts.
 
 ## Historical mission and process checkpoint
 

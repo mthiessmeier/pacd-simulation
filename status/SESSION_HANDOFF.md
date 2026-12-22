@@ -1,5 +1,45 @@
 # Autonomous implementation handoff
 
+## Standing integration and active engineering · December 22, 2026
+
+The owner lifted the December 1 pause for a bounded local campaign. Its reviewed
+passive-delay candidate is `69adc24d382154b2812d08a0f4afb564bb60ae87`.
+A separate observation-quality and guarded recovery campaign started from that
+commit with an eight-hour ceiling including delivery. The standing GitHub
+instruction took effect during that campaign without extending its deadline.
+The earlier pause, individual budgets and local-only statements below are historical.
+
+Use [the standing rules](../AGENTS.md#6-git-and-github-rules) and the
+[phase schedule](../docs/AUTONOMOUS_PHASES.md#standing-delivery-workflow).
+Recover the private registry before work. Reconcile scope and remaining
+time against the current owner grant. Append after commits, at interruption
+and at delivery. Recheck public hygiene and exact head and base identities
+on every publication. Never publish the private registry, evidence packets,
+session details or machine paths. Keep all simulation synthetic, CPU-only
+and `NON_REPORTABLE_DIAGNOSTIC`. Maintain governor, broker, verifier and
+audit separation. The standing instruction alone grants no new development time.
+
+Main at `9a67f63373a721ffb064ebc3f76b37dc1948a485` includes #49.
+The #48 integration at `0364cb5a715922382f104030daa3042ba108a02f`
+was verified against both parents and its exact tree. The redundant PR was
+closed. Preserve those fourteen decisions once. There are 46 accepted and
+293 outstanding governed requirements.
+The corrected #51 draft targets this main. Complete its local gates and both
+independent reviews. Keep the original failed audit and retry probes.
+Keep #43 separate. Reconcile the controlled compatibility port against the
+next verified main. Later entries describe earlier checkpoints.
+
+The [December 22 decision](DECISIONS.md) approves the two R-MD-084 statuses.
+Keep raw reconstruction independent under R-MD-097. Only a verified attempt
+with all required evidence and a valid receipt may release completed-only
+measurements. Retain failures and invalid or missing receipts. Formal acceptance
+remains open. Keep R-MD-109 deferred and partial and R-EC-061 draft. The second owner
+amendment authorizes a staged bootstrap. [Stage 1](CONTROL_ASSURANCE.md)
+remains active. No canary or autonomous merge is currently eligible.
+The owner retains separate dispositions for historical PRs. Reconcile
+[the seven views](../docs/OWNER_WORKFLOW.md) and private integration
+receipts on each recovery and after every integration.
+
 ## Passive release verification · December 22, 2026
 
 Independent checks on `54d7700` reproduced a stale contrast after an
@@ -288,3 +328,25 @@ Rebuild with `uv sync --offline --frozen --all-groups --python 3.13.15` and run 
 The private packet at `review/pr42` records the merge, commands, test results, plan, attempt and invocation identities, and independent review digests. The diagnostic matrix enrolls benign and adverse fixture pairs with development seeds 424242 and 424243, a repeat with an unlaunched partner and a standalone control. Exact code, seed streams and full configuration digests are recorded in `pinned/plan.json`. The public PR description is the record for exact-head verification and independent dispositions.
 
 This increment covers two endpoints for the matched review conditions. Additional coordination mechanisms and operator classes, safety-tail analysis, calibration, elapsed processing time, the full fairness freeze and the separately governed H6 human study retain their scope. Classification `NON_REPORTABLE_DIAGNOSTIC`. Independent review of the published head and owner disposition precede merge. [Remaining implementation plan](../docs/REMAINING_IMPLEMENTATION_PLAN.md)
+
+## Recovery of acceptance evidence
+
+Use the [requirements integrity procedure](../docs/governance/integration/CRITERIA.md)
+on every target, including stacked branches. Check original text and criteria
+against WP00, verify recorded evidence at its actual revision and retain
+adverse results. Both independent behavior and compatibility reviews must
+explicitly test for semantic scope narrowing in dispositions, limitations and
+evidence. Record separate counterexamples and consequences. Refer substantive
+gaps to the owner without changing the acceptance. Preserve the dated history
+and require an explicit, versioned owner decision for any amendment.
+
+## Main and branch lifecycle
+
+Follow the [December 22 branch procedure](../docs/governance/integration/BRANCHES.md)
+at startup, at each campaign checkpoint and after integration. Keep main
+authoritative. Verify actual ancestry, trees, evidence, worktrees and
+dependencies. Keep the disposition register private. Use the supplemental
+conditional authority for #49 and the routine parts of #51 only when all
+existing requirements pass. Preserve reserved changes for their applicable
+review. Prepare one historical retirement decision. Never infer deletion or
+scientific authority from integration.

@@ -18,12 +18,18 @@ def test_owner_and_checks_are_independent_rulesets() -> None:
         }
     assert owner["rules"] == [{"type": "update"}]
     assert owner["bypass_actors"] == [
-        {"actor_type": "User", "actor_id": 3705277, "bypass_mode": "pull_request"}
+        {
+            "actor_type": "Integration",
+            "actor_id": "$EXECUTOR_APP_ID",
+            "bypass_mode": "pull_request",
+        },
     ]
     assert validation["bypass_actors"] == []
     rules = {rule["type"]: rule.get("parameters", {}) for rule in validation["rules"]}
     assert set(rules) == {"pull_request", "required_status_checks", "deletion", "non_fast_forward"}
-    assert rules["pull_request"]["required_approving_review_count"] == 0
+    assert rules["pull_request"]["required_approving_review_count"] == 1
+    assert rules["pull_request"]["dismiss_stale_reviews_on_push"] is True
+    assert rules["pull_request"]["require_last_push_approval"] is True
     assert rules["pull_request"]["required_review_thread_resolution"] is True
     assert rules["pull_request"]["allowed_merge_methods"] == ["merge"]
     assert rules["required_status_checks"]["strict_required_status_checks_policy"] is True
@@ -33,11 +39,20 @@ def test_owner_and_checks_are_independent_rulesets() -> None:
     )
     assert workflow["on"] == {
         "push": {"branches": ["main"]},
-        "pull_request": {"branches": ["main"]},
+        "pull_request": {
+            "branches": ["**"],
+            "types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"],
+        },
     }
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
-    checks = rules["required_status_checks"]["required_status_checks"]
+    required = rules["required_status_checks"]["required_status_checks"]
+    assert len(required) == 3
+    assert required[-1] == {
+        "context": "PACD evidence and authorization",
+        "integration_id": "$VERIFIER_APP_ID",
+    }
+    checks = required[:2]
     assert (
         {job["name"] for job in jobs.values()}
         == {check["context"] for check in checks}
