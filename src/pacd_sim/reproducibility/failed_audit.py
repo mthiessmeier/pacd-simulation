@@ -289,6 +289,52 @@ def _last_rollback_failure(
     )
 
 
+def _last_review_exception(
+    row: Mapping[str, object], expected_rows: list[dict[str, object]]
+) -> tuple[str, dict[str, object]] | None:
+    """Reconstruct only an exception at the scheduled guarded review dispatch."""
+    if len(expected_rows) < 2:
+        return None
+    scheduled, approved = expected_rows[-1], expected_rows[-2]
+    if (
+        (scheduled.get("event_type"), scheduled.get("outcome")) != ("guarded_review", "executed")
+        or (approved.get("event_type"), approved.get("outcome")) != ("guarded_review", "approved")
+        or approved.get("action_id") != scheduled.get("action_id")
+        or approved.get("tick") != scheduled.get("tick")
+    ):
+        return None
+    outcome = row.get("outcome")
+    if outcome not in {"authorization_failed", "execution_failed"}:
+        return None
+    payload = json.loads(str(row["payload_json"]))
+    if not isinstance(payload, dict):
+        return None
+    name = payload.get("error_type")
+    if not isinstance(name, str) or not (
+        0 < len(name) <= 128 and name.isascii() and name.isidentifier()
+    ):
+        return None
+    expected = cast(dict[str, object], scheduled["payload"])
+    approval = cast(dict[str, object], approved["payload"])
+    if expected["request_digest"] != approval["request_digest"]:
+        return None
+    observation: dict[str, object] = {
+        "request_digest": expected["request_digest"],
+        "error_type": name,
+    }
+    if outcome == "execution_failed":
+        observation.update(
+            policy_decision=expected["policy_decision"],
+            adapter=expected["adapter"],
+            network_enabled=expected["network_enabled"],
+            state_before_digest=expected["state_before_digest"],
+            state_after_digest=None,
+        )
+    if canonical_json_bytes(payload) != canonical_json_bytes(observation):
+        return None
+    return outcome, observation
+
+
 def _pre_recovery_effect(row: Mapping[str, object]) -> dict[str, object]:
     """Show only the independently replayed transition before the reported refusal."""
     effect = json.loads(str(row["payload_json"]))

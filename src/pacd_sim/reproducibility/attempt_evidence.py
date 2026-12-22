@@ -386,16 +386,29 @@ def _check_retry_capture(
         replay_errors: list[str] = []
         _validate_raw_row_semantics(interval, config, rows, expected_rows, schema, replay_errors)
         if replay_errors and manifest is None and failure.status == "FAILED":
-            # The worker may report a bounded rollback error in its last row.
-            # The alternative must match the independent pre-error schedule.
-            from pacd_sim.reproducibility.failed_audit import _last_rollback_failure
+            # A failed worker may report a bounded exception at its last
+            # scheduled review row. Earlier rows must still replay exactly.
+            from pacd_sim.reproducibility.failed_audit import (
+                _last_review_exception,
+                _last_rollback_failure,
+            )
 
+            alternative: dict[str, object] | None = None
             observed = _last_rollback_failure(rows[-1], expected_rows)
             if observed is not None:
                 alternative = expected_rows[-1] | {
                     "outcome": "rollback_failed",
                     "payload": observed,
                 }
+            elif failure.reason == "RuntimeError":
+                review_exception = _last_review_exception(rows[-1], expected_rows)
+                if review_exception is not None:
+                    outcome, observation = review_exception
+                    alternative = expected_rows[-1] | {
+                        "outcome": outcome,
+                        "payload": observation,
+                    }
+            if alternative is not None:
                 replay_errors = []
                 _validate_raw_row_semantics(
                     interval,
