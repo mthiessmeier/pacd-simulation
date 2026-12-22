@@ -10,16 +10,30 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pacd_sim.audit.writer import event_schema, parse_event_created_at
+from pacd_sim.audit.writer import (
+    AttributedAuditEvent,
+    AuditEvent,
+    DefinitionAuditEvent,
+    OccurrenceAuditEvent,
+    ProvenanceAuditEvent,
+    event_schema,
+)
 from pacd_sim.comparison import ComparisonPlan, PlannedAttempt, RegisteredAttempt
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.failed_peers import (
     FailedAuditUnavailable,
+    _bounded_file,
     decode_failed_peers,
     read_failed_peers,
 )
-from pacd_sim.reproducibility.manifest import RunManifest, occurrence_episode_id, strict_json_loads
+from pacd_sim.reproducibility.manifest import (
+    RunManifest,
+    checksum_index_bytes,
+    occurrence_episode_id,
+    semantic_events_hash,
+    strict_json_loads,
+)
 from pacd_sim.reproducibility.parquet_bounds import (
     _parquet_identity_is_stable,
     _StableParquetIdentity,
@@ -240,7 +254,7 @@ def _check_retry_capture(
     failure: TerminalEvidence,
     identities: list[_StableParquetIdentity],
 ) -> None:
-    """Authenticate captured records without inferring any failed-run outcome from them."""
+    """Check the captured prefix against its writer and deterministic schedule."""
     capture = failure.raw_prefix
     if not isinstance(capture, CapturedPrefix):
         # A declared unavailable prefix cannot attest to a finalized manifest.
@@ -254,20 +268,26 @@ def _check_retry_capture(
     }
     started = datetime.fromisoformat(run.started_at)
     ended = datetime.fromisoformat(capture.captured_at)
+    document: dict[str, object] | None = None
+    manifest: RunManifest | None = None
     if failure.manifest_sha256 is not None:
         document = retained_object(run.final / "manifest.json", 4 * 1024**2)
         manifest = RunManifest.model_validate(document)
         artifacts = manifest.artifact_hashes
+        manifest_end = datetime.fromisoformat(manifest.ended_at)
         if (
             canonical_sha256(document) != failure.manifest_sha256
             or artifacts.configuration != capture.config_sha256
             or artifacts.seeds != capture.registry_sha256
             or artifacts.events_jsonl != capture.jsonl_sha256
             or artifacts.events_parquet != capture.parquet_sha256
-            or datetime.fromisoformat(manifest.ended_at) > ended
+            or manifest.started_at != run.started_at
+            or manifest_end.tzinfo != UTC
+            or manifest_end.isoformat() != manifest.ended_at
+            or not started <= manifest_end <= ended
         ):
             raise RetryParentBindingMismatch("Retry parent capture conflicts with its manifest")
-        ended = datetime.fromisoformat(manifest.ended_at)
+        ended = manifest_end
     config = retained_object(run.final / "canonical_config.json", 4 * 1024**2)
     definition = config.get("metric_definition")
     if canonical_sha256(config) != capture.config_sha256 or not isinstance(definition, dict):
@@ -319,20 +339,89 @@ def _check_retry_capture(
         raise RetryParentBindingMismatch("Retry parent capture has an invalid record count")
     try:
         rows = decode_failed_peers(peers, schema, count)
+        # The writer's typed model checks each format's direct and nested
+        # policy bindings. A failed worker must not authenticate forged peers
+        # merely because it captured their physical hashes afterwards.
+        if "episode_id" in schema.names:
+            writer_model = OccurrenceAuditEvent
+        elif "scenario_id" in schema.names:
+            writer_model = DefinitionAuditEvent
+        elif "source_module" in schema.names:
+            writer_model = AttributedAuditEvent
+        elif "created_at" in schema.names:
+            writer_model = ProvenanceAuditEvent
+        else:
+            writer_model = AuditEvent
         for sequence, row in enumerate(rows, 1):
             if row["sequence"] != sequence or any(row[k] != v for k, v in required.items()):
                 raise ValueError("Raw row does not match its parent")
+            if canonical_json_bytes(
+                writer_model.model_validate(row).model_dump()
+            ) != canonical_json_bytes(row):
+                raise ValueError("Raw row differs from its writer model")
             if "policy_version" in schema.names:
                 expected = policy_version if row["action_id"] else ""
                 if row["policy_version"] != expected:
                     raise ValueError("Raw policy does not match the parent action")
-            if "created_at" in row:
-                created = row["created_at"]
-                if (
-                    not isinstance(created, str)
-                    or not started <= parse_event_created_at(created) <= ended
-                ):
-                    raise ValueError("Raw row falls outside its parent occurrence")
+        # Reuse the completed-run verifier's independently reconstructed
+        # sequence. This covers decision digests, action identities, source,
+        # ordering and payloads in both current and older raw formats. Only a
+        # genuine prefix is needed: a failure has no completed episode metric.
+        from pacd_sim.reproducibility.evidence_validation import (
+            _expected_event_rows,
+            _validate_raw_row_semantics,
+        )
+
+        expected_rows = _expected_event_rows(config, parent.seed, failed_prefix=True)
+        if count > len(expected_rows) or (manifest is not None and count != len(expected_rows)):
+            raise ValueError("Raw prefix length contradicts the deterministic schedule")
+        expected_rows = expected_rows[:count]
+        interval = {
+            "run_id": run.run_id,
+            "seed": parent.seed,
+            "code_commit": parent.expected.code_commit,
+            "started_at": run.started_at,
+            "ended_at": ended.isoformat(),
+        }
+        replay_errors: list[str] = []
+        _validate_raw_row_semantics(interval, config, rows, expected_rows, schema, replay_errors)
+        if replay_errors and manifest is None and failure.status == "FAILED":
+            # The worker may report a bounded rollback error in its last row.
+            # The alternative must match the independent pre-error schedule.
+            from pacd_sim.reproducibility.failed_audit import _last_rollback_failure
+
+            observed = _last_rollback_failure(rows[-1], expected_rows)
+            if observed is not None:
+                alternative = expected_rows[-1] | {
+                    "outcome": "rollback_failed",
+                    "payload": observed,
+                }
+                replay_errors = []
+                _validate_raw_row_semantics(
+                    interval,
+                    config,
+                    rows,
+                    [*expected_rows[:-1], alternative],
+                    schema,
+                    replay_errors,
+                )
+        if replay_errors:
+            raise ValueError("Raw prefix contradicts deterministic replay")
+        if manifest is not None:
+            if manifest.raw_semantic_hash != semantic_events_hash(rows):
+                raise ValueError("Manifest raw semantic hash contradicts its captured records")
+            assert document is not None
+            original = dict(document)
+            original.pop("failure_type")
+            original["completion_status"] = "COMPLETED"
+            index, identity = _bounded_file(run.final / "SHA256SUMS.txt", 65536)
+            identities.append(identity)
+            expected_index = checksum_index_bytes(
+                manifest.artifact_hashes.model_dump(by_alias=True)
+                | {"manifest.json": canonical_sha256(original)}
+            )
+            if index != expected_index:
+                raise ValueError("Failed manifest contradicts the original writer index")
     except MemoryError as error:
         raise ValueError("Retry parent raw records unavailable") from error
     except (

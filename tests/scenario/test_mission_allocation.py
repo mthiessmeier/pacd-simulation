@@ -5,6 +5,7 @@ import json
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ from pacd_sim.harness import run as harness
 from pacd_sim.reproducibility import attempt_evidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.failed_peers import decode_failed_peers
-from pacd_sim.reproducibility.manifest import write_manifest
+from pacd_sim.reproducibility.manifest import checksum_index_bytes, write_manifest
 from pacd_sim.reproducibility.reportable import git_commit
 
 from .test_approval_burden import Command
@@ -451,3 +452,119 @@ def test_explicitly_unavailable_parent_capture_preserves_debugging_retry(
     assert retry["status"] == "COMPLETED"
     assert retry["retry_parent_evidence"]["status_sha256"] == hashlib.sha256(status).hexdigest()
     assert report["completion_fraction"]["value"] == 0.5
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "decision",
+        "erased",
+        "policy_digest",
+        "action_digest",
+        "decision_id",
+        "removed_decision",
+        "missing_action",
+        "semantic",
+        "index",
+        "retimed",
+        "intact",
+    ],
+)
+def test_retry_requires_consistent_writer_evidence(
+    isolated_workspace: IsolatedWorkspace, command: Command, fault: str
+) -> None:
+    ws = isolated_workspace
+    plan, pin = _plan(ws, [("original", STATIC, None), ("retry", STATIC, "original")])
+    parent, child = plan.attempts
+
+    def conflict(raw: Path, derived: Path, *, workspace_root: Path) -> None:
+        table = pq.read_table(raw)
+        rows = table.to_pylist()
+        decision = next(r for r in rows if r["event_type"] == "safety_decision")
+        payload = json.loads(decision["payload_json"])
+        if fault == "decision":
+            payload["policy_version"] = "unrelated-policy"
+        elif fault == "erased":
+            decision["action_id"] = decision["policy_version"] = ""
+        elif fault == "policy_digest":
+            payload["policy_digest"] = "e" * 64
+        elif fault == "action_digest":
+            payload["action_digest"] = "a" * 64
+        elif fault == "decision_id":
+            payload["policy_decision_id"] = "foreign-decision"
+        elif fault == "removed_decision":
+            payload = {"policy_version": payload["policy_version"]}
+        elif fault == "missing_action":
+            decision["action_id"] = decision["policy_version"] = payload["policy_version"] = ""
+        decision["payload_json"] = canonical_json_bytes(payload).decode()
+        raw.with_suffix(".jsonl").write_bytes(
+            b"".join(canonical_json_bytes(row) + b"\n" for row in rows)
+        )
+        pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), raw)
+        raise RuntimeError("interrupted before summary")
+
+    def stop(
+        run_dir: Path | str, manifest: Mapping[str, object], *, workspace_root: Path | str
+    ) -> Path:
+        # Even a consistent physical index cannot establish an incorrect semantic digest.
+        if fault == "semantic":
+            manifest = dict(manifest, raw_semantic_hash="a" * 64)
+        write_manifest(run_dir, manifest, workspace_root=workspace_root)
+        raise RuntimeError("interrupted after writing")
+
+    intercept = (
+        patch.object(harness, "summarize_raw_events", conflict)
+        if fault
+        in {
+            "decision",
+            "erased",
+            "policy_digest",
+            "action_digest",
+            "decision_id",
+            "removed_decision",
+            "missing_action",
+        }
+        else patch.object(harness, "write_manifest", stop)
+    )
+    with intercept:
+        command(*_launch(ws, STATIC, parent.invocation_id, *pin), code=1)
+    root = _captured(ws, parent.invocation_id)
+    if fault == "index":
+        index = root / "SHA256SUMS.txt"
+        index.rename(ws.root / "retained-index.txt")
+        index.write_bytes(b"contradictory index\n")
+    elif fault == "semantic":
+        assert json.loads((root / "manifest.json").read_bytes())["raw_semantic_hash"] == "a" * 64
+    elif fault == "retimed":
+        path = root / "manifest.json"
+        manifest = json.loads(path.read_bytes())
+        manifest["started_at"] = (
+            datetime.fromisoformat(manifest["started_at"]) - timedelta(seconds=1)
+        ).isoformat()
+        path.rename(ws.root / "retained-manifest.json")
+        path.write_bytes(canonical_json_bytes(manifest))
+        original = dict(manifest)
+        original.pop("failure_type")
+        original["completion_status"] = "COMPLETED"
+        index = root / "SHA256SUMS.txt"
+        index.rename(ws.root / "retained-index.txt")
+        index.write_bytes(
+            checksum_index_bytes(
+                manifest["artifact_hashes"] | {"manifest.json": canonical_sha256(original)}
+            )
+        )
+    before = _inventory(root)
+    intact = fault == "intact"
+    invocation = child.invocation_id
+    command(*_launch(ws, STATIC, invocation, *pin), code=0 if intact else 2)
+    assert (ws.root / "var/invocations" / invocation).exists() == intact
+    assert (ws.root / "var/receipts" / (invocation + ".json")).exists() == intact
+    report = command("metrics", *pin, "--attempt-safety")
+    failed, descendant = report["attempts"]
+    assert failed["status"] == "FAILED" and failed["metrics"] is None
+    assert descendant["status"] == ("COMPLETED" if intact else "INCOMPLETE")
+    assert (descendant["metrics"] is not None) == intact
+    assert report["completion_fraction"]["numerator"] == int(intact)
+    assert report["completion_fraction"]["denominator"] == 2
+    assert _inventory(root) == before
