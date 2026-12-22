@@ -175,6 +175,11 @@ def main(package: Path) -> None:
     print("Unit categories", dict(Counter(r["unit_category"] for r in rows)))
     print("Unit states", dict(Counter(r["requirement_status"] for r in rows)))
     check_phase_routes((root / "docs/AUTONOMOUS_PHASES.md").read_text(encoding="utf-8"), rows)
+    subprocess.run(
+        [sys.executable, "-B", str(root / "tools/owner_queue.py"), "--check"],
+        cwd=root,
+        check=True,
+    )
 
 
 if __name__ == "__main__":

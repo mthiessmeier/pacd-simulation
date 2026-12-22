@@ -1,5 +1,36 @@
 # Autonomous implementation handoff
 
+## Standing integration and active engineering · December 22, 2026
+
+The owner lifted the December 1 pause for a bounded local campaign. Its reviewed
+passive-delay candidate is `69adc24d382154b2812d08a0f4afb564bb60ae87`.
+A separate observation-quality and guarded recovery campaign started from that
+commit with an eight-hour ceiling including delivery. The standing GitHub
+instruction took effect during that campaign without extending its deadline.
+The earlier pause, individual budgets and local-only statements below are historical.
+
+Use [the standing rules](../AGENTS.md#6-git-and-github-rules) and the
+[phase schedule](../docs/AUTONOMOUS_PHASES.md#standing-delivery-workflow).
+Recover the private registry before work. Reconcile scope and remaining
+time against the current owner grant. Append after commits, at interruption
+and at delivery. Recheck public hygiene and exact head and base identities
+on every publication. Never publish the private registry, evidence packets,
+session details or machine paths. Keep all simulation synthetic, CPU-only
+and `NON_REPORTABLE_DIAGNOSTIC`. Maintain governor, broker, verifier and
+audit separation. The standing instruction alone grants no new development time.
+
+Main at `0364cb5a715922382f104030daa3042ba108a02f` includes the
+reviewed #48 tree, bringing the total to 46 accepted and 293 outstanding.
+The PR endpoint still reported open. Keep the tree and PR observations
+separate. Do not count those decisions twice or request them again.
+Keep draft PR #43 independent.
+Keep R-MD-109 partial, R-MD-084 reserved and R-EC-061 draft. The second owner
+amendment authorizes a staged bootstrap. [Stage 1](CONTROL_ASSURANCE.md)
+remains active. No canary or autonomous merge is currently eligible.
+The owner retains separate dispositions for historical PRs. Reconcile
+[the seven views](../docs/OWNER_WORKFLOW.md) and private integration
+receipts on each recovery and after every integration.
+
 ## Owner-requested pause after integration · December 1, 2026
 
 **State: paused.** The owner authorized integration of reviewed work and updates to

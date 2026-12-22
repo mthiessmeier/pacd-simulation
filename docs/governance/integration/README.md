@@ -1,4 +1,13 @@
-# Owner decision on protecting main
+# Main protection and staged integration
+
+**Stage 1 is active.** The owner authorized a one-time bootstrap under
+[the staged rules](../../../AGENTS.md#staged-integration-bootstrap). The
+prior zero-review drafts are historical inputs. Do not activate them.
+No current control is proven by the historical evidence below.
+
+See the [December 22 integration proposal](../../INTEGRATION_CONTROLS.md)
+for current observations, review provenance and the proposed approval-bound
+executor. The following configuration remains historical and inactive.
 
 ## Closeout state · December 1, 2026
 

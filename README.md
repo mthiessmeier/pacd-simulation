@@ -1,5 +1,20 @@
 # PACD Simulation
 
+## Owner decisions and engineering progress
+
+| Start here | What to check |
+| --- | --- |
+| **[Owner actions](status/OWNER_ACTIONS.md)** | Decisions needing judgment and the effect of each option |
+| **[Acceptance queue](status/ACCEPTANCE_QUEUE.md)** · [CSV](status/ACCEPTANCE_QUEUE.csv) | Original criteria, formal status, pending integration and verified recommendations |
+| [Requirements progress](status/REQUIREMENTS_PROGRESS.md) | Engineering coverage across 147 implementation and 192 acceptance/control requirements |
+| [Campaign index](status/CAMPAIGN_INDEX.md) | Reviewed revisions, capabilities, validation and limitations |
+| [Integration status](status/INTEGRATION_STATUS.md) · [Control assurance](status/CONTROL_ASSURANCE.md) | Open pull requests, technical checks and operational safeguards |
+
+Use the [owner workflow](docs/OWNER_WORKFLOW.md) to verify and refresh the records.
+The standing authorization permits sanitized continuous delivery. Autonomous
+merging requires demonstrated safeguards. All simulator work remains synthetic,
+CPU-only and `NON_REPORTABLE_DIAGNOSTIC`.
+
 ## License
 
 Copyright 2026 Michael Thiessmeier. The simulator software and associated technical
