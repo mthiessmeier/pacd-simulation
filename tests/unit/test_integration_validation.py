@@ -825,7 +825,7 @@ def test_fingerprint_dispositions(f: Fixture, case: str) -> None:
     result = row["result"]
     base = read(f, result["baseline"])
     native = json.loads(row["transcript"]["stdout"])
-    findings = native["results"]["status/WORKLOG.md"]
+    findings = native["results"]["README.md"]
     decisions = result["dispositions"]
     review = next(iter(decisions.values()))
     match case:
@@ -941,3 +941,45 @@ def test_success_exit_cannot_contradict_the_observation(
     row["transcript"][stream] = text + "\n" + row["transcript"][stream]
     replace(f, p, name, row)
     reject(f)
+
+
+@pytest.mark.parametrize("gate", ["frozen-reconstruction", "locked-dependencies"])
+@pytest.mark.parametrize(
+    "header,accepted",
+    [
+        ("Using CPython 3.13.15", True),
+        ("Using CPython 3.13.15 interpreter at: /runtime/python", True),
+        ("Using CPython 3.12.0 interpreter at: /runtime/python", False),
+        ("Using CPython 3.13.15\nUsing CPython 3.13.15", False),
+    ],
+)
+def test_native_uv_header_requires_the_exact_interpreter(
+    f: Fixture, gate: str, header: str, accepted: bool
+) -> None:
+    proof = f.bodies["validation"]
+    row = entry(f, proof, gate)
+    row["transcript"]["stderr"] = header + "\n" + row["transcript"]["stderr"]
+    replace(f, proof, gate, row)
+    f.attachments(f.binding, f.bodies)
+    if accepted:
+        f.receipts = f.issue()
+        assert len(f.verify()) == 64
+    else:
+        reject(f)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("claim", ["missing", "true"])
+def test_denial_keeps_the_historical_identity_limit(f: Fixture, claim: str) -> None:
+    proof = f.bodies["validation"]
+    gate = "reportability-denial"
+    row = entry(f, proof, gate)
+    native = json.loads(row["transcript"]["stderr"])
+    key = "historical_control_file_inode_continuity_assured"
+    assert native.pop(key) is False
+    if claim == "true":
+        native[key] = True
+    row["transcript"]["stderr"] = json.dumps(native)
+    replace(f, proof, gate, row)
+    f.attachments(f.binding, f.bodies)
+    reject(f, "wrong refusal output")

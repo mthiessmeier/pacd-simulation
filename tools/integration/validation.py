@@ -124,10 +124,20 @@ _DURATION = r"\d+(?:\.\d+)?(?:ms|s|m \d+(?:\.\d+)?s)"
 _PYTIME = r"\d+\.\d+s(?: \(\d+:\d{2}:\d{2}\))?"
 
 
-def _uv(name: str, out: str, err: str, packages: Object) -> None:
+def _uv(name: str, out: str, err: str, packages: Object, python: str) -> None:
     count = len(packages)
     require(out == "" and count > 0, "unexpected uv output")
     lines = err.splitlines()
+    paths = r"[A-Za-z0-9_./:\\\- %()+]+"
+    if lines and lines[0].startswith("Using CPython "):
+        require(
+            re.fullmatch(
+                rf"Using CPython {re.escape(python)}(?: interpreter at: {paths})?", lines[0]
+            )
+            is not None,
+            "wrong uv interpreter",
+        )
+        lines.pop(0)
     if name == "locked-dependencies":
         require(
             len(lines) == 1
@@ -137,9 +147,7 @@ def _uv(name: str, out: str, err: str, packages: Object) -> None:
         return
     require(len(lines) > count, "missing installation transcript")
     header, rows = lines[:-count], lines[-count:]
-    paths = r"[A-Za-z0-9_./:\\\- %()+]+"
     progress = (
-        rf"(?:Using CPython \d+\.\d+\.\d+ interpreter at: {paths}\n)?"
         rf"Creating virtual environment at: {paths}\n"
         rf"(?:   Building pacd-simulation @ file:///{paths}\n      Built pacd-simulation @ file:///{paths}\n)?"
         rf"(?:Prepared [1-9]\d* packages? in {_DURATION}\n)?"
@@ -162,13 +170,14 @@ def _uv(name: str, out: str, err: str, packages: Object) -> None:
     require(len(set(names)) == count, "duplicate installed package")
 
 
-def _pytest_progress(name: str, lines: list[str], count: int) -> None:
+def _pytest_progress(name: str, lines: list[str], count: int, python: str) -> None:
     if name == "branch-coverage":
         require(
             len(lines) >= 5
             and re.fullmatch(r"=+ tests coverage =+", lines[-4]) is not None
             and re.fullmatch(
-                r"_+ coverage: platform [a-z0-9]+, python \d+\.\d+\.\d+-final-\d+ _+", lines[-3]
+                rf"_+ coverage: platform [a-z0-9]+, python {re.escape(python)}-final-0 _+",
+                lines[-3],
             )
             is not None
             and lines[-2:] == ["", "Coverage JSON written to file ../../var/coverage.json"],
@@ -185,7 +194,7 @@ def _pytest_progress(name: str, lines: list[str], count: int) -> None:
     require(seen == count, "incomplete pytest execution")
 
 
-def _transcript(name: str, record: Object) -> None:
+def _transcript(name: str, record: Object, python: str) -> None:
     streams = fields(record["transcript"], "stdout", "stderr")
     out, err = streams["stdout"], streams["stderr"]
     require(type(out) is str and type(err) is str, "missing command streams")
@@ -204,6 +213,7 @@ def _transcript(name: str, record: Object) -> None:
                 valid=False,
                 semantic_content_valid=False,
                 execution_identity_assured=False,
+                historical_control_file_inode_continuity_assured=False,
                 identity_assurance_scope="LOCAL_COOPERATIVE_CONTENT_PATH_AND_RUN_BINDING",
             ),
             "wrong refusal output",
@@ -233,7 +243,7 @@ def _transcript(name: str, record: Object) -> None:
             and int(match[1]) == len(record["result"]["passed"]),
             "inconsistent pytest transcript",
         )
-        _pytest_progress(name, lines[:-1], len(record["result"]["passed"]))
+        _pytest_progress(name, lines[:-1], len(record["result"]["passed"]), python)
 
 
 def session_id(run: Object) -> str:
@@ -241,7 +251,7 @@ def session_id(run: Object) -> str:
     return digest({k: v for k, v in run.items() if k != "finished"})
 
 
-def _gates(trust: Trust, proof: Object, session: str) -> Object:
+def _gates(trust: Trust, proof: Object, session: str, python: str) -> Object:
     """Each private transcript names its exact command or protected read-only operation."""
     gates = fields(proof["gates"], *POLICY["mandatory_gates"])
     # One canonical vault file per run. Rehash each named object separately.
@@ -272,7 +282,7 @@ def _gates(trust: Trust, proof: Object, session: str) -> Object:
             [name, session, invocation, 3 if name == "reportability-denial" else 0],
             "wrong gate, invocation, execution or exit",
         )
-        _transcript(name, record)
+        _transcript(name, record, python)
         records[name] = record
     return records
 
@@ -547,7 +557,9 @@ def _bandit(trust: Trust, record: Object, binding: Object, run: Object) -> None:
 _DETECTOR_DEFAULTS = "f1e02df720bbd8ff4bd5a2d18e8689e0f351d43b794cbf3e7eed2e5818dfba78"
 
 
-def _fingerprints(streams: Object, run: Object) -> tuple[datetime, dict[str, int]]:
+def _fingerprints(
+    streams: Object, run: Object, counts: dict[str, int], excluded: set[str], tracked: bool
+) -> tuple[datetime, dict[str, int]]:
     native = fields(
         _json_output(streams), "version", "generated_at", "plugins_used", "filters_used", "results"
     )
@@ -570,6 +582,8 @@ def _fingerprints(streams: Object, run: Object) -> tuple[datetime, dict[str, int
             and ":" not in path
             and path.isprintable()
             and path not in paths
+            and path not in excluded
+            and (not tracked or path in counts)
             and type(items) is list
             and bool(items),
             "invalid finding location",
@@ -583,6 +597,7 @@ def _fingerprints(streams: Object, run: Object) -> tuple[datetime, dict[str, int
                 item["filename"] == name
                 and oid(item["hashed_secret"])
                 and number(item["line_number"])
+                and (path not in counts or item["line_number"] <= counts[path])
                 and item["is_verified"] is False
                 and fingerprint not in found,
                 "invalid, verified or duplicate finding",
@@ -612,8 +627,21 @@ def _scan(trust: Trust, record: Object, binding: Object, run: Object) -> list[di
         [record["session"], binding["base"], binding["base_tree"], record["invocation"], 0],
         "unbound fingerprint baseline",
     )
-    base_time, known = _fingerprints(fields(baseline["transcript"], "stdout", "stderr"), run)
-    scan_time, found = _fingerprints(record["transcript"], run)
+    inventory = binding["inventory"]
+    manifest = wire(_read(trust, inventory["inputs"]))
+    counts = inventory["line_counts"]
+    added = {v["path"] for v in wire(_read(trust, binding["scope"]))["changes"]}
+    require(
+        counts.keys() == manifest.keys()
+        and added <= manifest.keys()
+        and all(type(n) is int and n >= 0 for n in counts.values()),
+        "inconsistent scan inventory",
+    )
+    tracked = record["name"] == "secret-scan"
+    base_time, known = _fingerprints(
+        fields(baseline["transcript"], "stdout", "stderr"), run, counts, added, tracked
+    )
+    scan_time, found = _fingerprints(record["transcript"], run, counts, set(), tracked)
     # Every eligible lane is additive. Losing a base finding requires investigation.
     require(base_time <= scan_time and known.items() <= found.items(), "lost baseline finding")
     reviews = fields(result["dispositions"], *found)
@@ -1025,13 +1053,14 @@ def _repeat(
         "dispositions",
         "utc_offset_minutes",
     )
-    records = _gates(trust, proof, session_id(run))
+    python = binding["inventory"]["python"]
+    records = _gates(trust, proof, session_id(run), python)
     results = {name: record["result"] for name, record in records.items()}
     _reconstruction(binding, run, results)
     scans = _assurance(trust, records, binding, run)
     for step in ("locked-dependencies", "frozen-reconstruction"):
         streams = records[step]["transcript"]
-        _uv(step, streams["stdout"], streams["stderr"], run["packages"])
+        _uv(step, streams["stdout"], streams["stderr"], run["packages"], python)
     _denial(results["reportability-denial"])
     inventory = binding["inventory"]
     nodes = _tests(proof, results, inventory["tests"])

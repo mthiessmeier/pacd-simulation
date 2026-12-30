@@ -128,6 +128,8 @@ For `packet` provide the canonical role-to-receipt-digest object on standard
 input through a byte-preserving stream. This checks a pending witnessed
 challenge at the current clock without fetching live state. `recover` replays
 the pinned history and refuses a different tip. Both return no authority.
-For uncertain merges use `reconcile` with two independent, matching readbacks.
+Closeout compares retained observation digests, even if a reader reuses
+a response buffer. For uncertain merges use `reconcile` with two independent,
+matching readbacks.
 Keep every result suspended, including an observed merge or an apparently
 unchanged base. Reconciliation cannot publish, merge, advance a stage or retry.

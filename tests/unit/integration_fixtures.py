@@ -301,6 +301,7 @@ class Fixture:
             project=self.digest("project"),
             python="3.13.15",
             inputs=self.store(manifest),
+            line_counts={p: 4 if p.startswith("src/") else 8 for p in manifest},
             packages=packages,
         )
         patch.setattr(self.v, "inspect_change", self.inspect)
@@ -332,7 +333,7 @@ class Fixture:
     def scan(
         self, subject: dict[str, Any], run: dict[str, Any], invocation: dict[str, Any]
     ) -> tuple[dict[str, Any], str]:
-        path = "status/WORKLOG.md"
+        path = "README.md"
         kind = "Hex High Entropy String"
         native = dict(
             version="1.5.0",
@@ -370,7 +371,7 @@ class Fixture:
                     origin="known",
                     line=3,
                     disposition="false-positive",
-                    investigation="Public revision identifier in work log",
+                    investigation="Public revision identifier in readme",
                 )
             },
         )
@@ -687,6 +688,7 @@ class Fixture:
                         valid=False,
                         semantic_content_valid=False,
                         execution_identity_assured=False,
+                        historical_control_file_inode_continuity_assured=False,
                         identity_assurance_scope="LOCAL_COOPERATIVE_CONTENT_PATH_AND_RUN_BINDING",
                     )
                 ).decode()

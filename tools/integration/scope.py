@@ -182,9 +182,10 @@ def inventory(git: Git, tree: dict[str, tuple[bytes, str]]) -> Object:
         "incomplete or unsupported inventory",
     )
     require(criteria.LEDGER in tree and criteria.DECISIONS in tree, "missing governed records")
-    names = [*fixed, criteria.LEDGER, criteria.DECISIONS, *tests, *sources]
-    raw = git.contents(sorted({tree[p][1] for p in names}))
-    files = {p: raw[tree[p][1]] for p in names}
+    # The scan subject includes documentation and governance files too.
+    # Read once under the aggregate cap and count physical lines per exact blob.
+    raw = git.contents(sorted({blob for _, blob in tree.values()}))
+    files = {p: raw[blob] for p, (_, blob) in tree.items()}
     evidence = criteria.observe(
         files[criteria.LEDGER], files[criteria.DECISIONS], POLICY["criterion_integrity"]
     )
@@ -229,6 +230,7 @@ def inventory(git: Git, tree: dict[str, tuple[bytes, str]]) -> Object:
         python=python,
         packages=versions,
         inputs=digest({p: [mode.decode("ascii"), blob] for p, (mode, blob) in tree.items()}),
+        line_counts={p: len(blob.splitlines()) for p, blob in files.items()},
     )
 
 

@@ -175,6 +175,7 @@ def test_inspect_real_git(
     assert inv["python"] == original[".python-version"][1].decode().strip()
     assert inv["sources"]["src/pacd_sim/demo.py"]["lines"] == 2
     assert inv["tests"][path]["functions"] == ["test_b"]
+    assert inv["line_counts"] == {p: len(blob.splitlines()) for p, (_, blob) in second.items()}
     assert inv["tests"][path]["blob"] == result["changes"][1]["after"]
     assert set(inv["tests"]) == {p for p in second if p.startswith("tests/")}
     assert result["parents"] == [base, head]

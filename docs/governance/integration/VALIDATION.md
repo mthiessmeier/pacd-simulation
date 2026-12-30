@@ -186,6 +186,10 @@ the protected observer to enforce isolation and stop if this cannot be ensured.
   A verified, unexplained or lost finding blocks this additive route. The
   all-files scope must include every tracked finding. Compare base and
   candidate fingerprints and lines across all three independent runs.
+  Bind tracked findings to paths in the Git manifest and physical line
+  counts derived from those exact blobs. A path introduced by this PR cannot
+  supply a baseline finding. An additional untracked finding from the
+  all-files scan still requires its own investigation.
 * **Pip-audit** requires the protected runner to set `PIP_AUDIT_FORMAT=json`
   for this command only. Compare the native dependency manifest with every
   installed and locked package by name and version. The current Windows
@@ -224,7 +228,9 @@ still requires isolated deployment, independent reviews, effective enforcement
 and the staged demonstrations.
 
 For the protected validator, preserve stdout and stderr separately. Lock
-resolution must cover the entire distinct locked inventory. A fresh offline
+resolution must cover the entire distinct locked inventory. If uv reports
+an interpreter, require the exact pin. The coverage header must identify
+the same final Python version. A fresh offline
 installation must list every exact package version once, including the
 editable project. Reject extra diagnostics, a missing installation, or an
 inconsistent count even on exit zero. The collection stream must consist of

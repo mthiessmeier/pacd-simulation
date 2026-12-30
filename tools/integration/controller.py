@@ -731,7 +731,7 @@ class Coordinator:
         with self._attempt("challenge", {"canary-armed", "verified"}) as history:
             spec = self.trust.config()
             require(number(pr) and pr >= spec["first_pr"], "historical PR")
-            observed = self.services.observe(pr)
+            observed = wire(canonical(self.services.observe(pr)))
             head, base = observed["head"], observed["base"]
             mode = "canary" if history[-1]["event"] == "canary-armed" else "routine"
             if mode == "canary":
@@ -766,6 +766,7 @@ class Coordinator:
             same(self.services.check(head), [], "preexisting evidence check")
             review = observed["review_id"]
             _fresh_identity(history, "challenge", "review", review)
+            self._current(binding)
             self._append(
                 history, "challenge", dict(challenge=challenge, binding=binding, review=review)
             )
@@ -853,6 +854,9 @@ class Coordinator:
             safe = _safe_post(after)
             observations.append(_retain(self.trust, safe))
             require(safe is after, "malformed integrated observation")
+            # A reader can recycle its response buffer on the next poll.
+            # Validate the bytes we retained, never a borrowed mutable value.
+            after = wire(_artifact(self.trust, observations[-1]))
             _post_state(after, binding, integrated)
             _fresh_hosted(self.trust, history, after["hosted"])
             _checkpoint(self.trust, binding)
@@ -874,7 +878,7 @@ class Coordinator:
             _retain(self.trust, receipt)
             pending = self._append(history, "recording", receipt)
             self._live()
-            result = self.services.record(dict(receipt))
+            result = wire(canonical(self.services.record(wire(canonical(receipt)))))
             _closeout(self.trust, receipt, result)
             _retain(self.trust, result)
             recover(self.trust, self.journal)
@@ -882,7 +886,7 @@ class Coordinator:
             sanitized = _safe_post(checked)
             observations.append(_retain(self.trust, sanitized))
             require(sanitized is checked, "malformed final observation")
-            same(checked, after, "main changed before closeout")
+            same(observations[-1], receipt["after"], "main changed before closeout")
             _closeout(self.trust, receipt, result)
             self._live()
             self._append(pending, "verified", dict(**receipt, recovery=result))

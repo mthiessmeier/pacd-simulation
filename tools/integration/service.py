@@ -108,6 +108,10 @@ class EvidenceService:
         require(self.reader.current(trust.pin) is True, "revoked during verification")
         same(self.journal.status()["tip"], state["tip"], "moved journal")
         same(verify_packet(trust, binding, packets, self.clock()), proof, "changed evidence")
+        same(self.reader.check(binding["head"]), [], "occupied check context")
+        same(
+            digest(self.reader.observe(binding["pr"])), binding["observation"], "changed candidate"
+        )
         require(self.reader.current(trust.pin) is True, "revoked before result")
         same(self.journal.status()["tip"], state["tip"], "moved journal")
         return canonical(dict(subject=digest(binding), packet=proof, authority_granted=False))
@@ -241,7 +245,7 @@ def reconcile(trust: Trust, journal: Journal, tip: str, read: Callable[[int], Ob
         "no unresolved merge",
     )
     binding = pending[0]["record"]["binding"]
-    after = read(binding["pr"])
+    after = wire(canonical(read(binding["pr"])))
     require(isinstance(after, dict), "unavailable readback")
     result = "unresolved"
     if after.get("merged") is True:

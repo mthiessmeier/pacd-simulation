@@ -370,3 +370,119 @@ def test_critical_gap_cannot_be_waived_by_risk_text(sample: Harness) -> None:
     f.receipts = f.issue()
     with pytest.raises(ValueError, match="critical gap"):
         f.verify()
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["failed-check", "moved-main", "lost-witness"])
+def test_closeout_freezes_first_response(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    sample.execute()
+    calls = 0
+
+    def reused(pr: int) -> Document:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            if fault == "failed-check":
+                sample.after["hosted"]["jobs"][0]["conclusion"] = "failure"
+            elif fault == "moved-main":
+                sample.after["main"] = "2" * 40
+            else:
+                del sample.after["receipt"]
+        return sample.after
+
+    monkeypatch.setattr(sample, "integrated", reused)
+    with pytest.raises(ValueError):
+        sample.coordinator.finish()
+    assert calls == 2 and sample.log.status()["event"] == "suspended"
+    failure = read(sample.f, sample.log.history()[-1]["record"]["detail"])
+    first, second = failure["observations"]
+    assert first != second and read(sample.f, second) == sample.after
+
+
+@pytest.mark.negative
+def test_challenge_checks_revocation_after_read(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample.coordinator.arm(sample.source, sample.setup)
+
+    def revoking(head: str) -> list[Document]:
+        sample.revoked = True
+        return []
+
+    monkeypatch.setattr(sample, "check", revoking)
+    with pytest.raises(ValueError, match="revoked"):
+        sample.coordinator.challenge(81)
+    assert sample.log.status()["event"] == "suspended" and not sample.calls
+
+
+@pytest.mark.negative
+def test_dismissal_during_second_verification(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample.prepare()
+    service = importlib.import_module("integration.service")
+    verify = service.verify_packet
+    calls = 0
+
+    def changed(*args: Any) -> str:
+        nonlocal calls
+        result: str = verify(*args)
+        calls += 1
+        if calls == 2:
+            sample.f.observation["review_dismissed"] = True
+        return result
+
+    monkeypatch.setattr(service, "verify_packet", changed)
+    with pytest.raises(ValueError, match="changed candidate"):
+        evaluate(sample)
+    assert calls == 2 and not sample.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["untracked", "future", "impossible-line", "interpreter"])
+def test_matching_reports_cannot_escape_the_git_subject(sample: Harness, fault: str) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    binding = h.log.history()[-1]["record"]["binding"]
+    bodies = f.for_binding(binding)
+    for role in ("validation", "behavior", "compatibility"):
+        proof = bodies[role] if role == "validation" else bodies[role]["rerun"]
+        if fault == "interpreter":
+            gate = "branch-coverage"
+            row = entry(f, proof, gate)
+            text = row["transcript"]["stdout"]
+            row["transcript"]["stdout"] = text.replace("3.13.15-final-0", "3.12.0-final-0")
+            replace(f, proof, gate, row)
+            continue
+        path = {
+            "untracked": "absent.md",
+            "future": f.scope["changes"][0]["path"],
+            "impossible-line": "src/pacd_sim/guard.py",
+        }[fault]
+        for gate in ("secret-scan", "all-files-scan"):
+            row = entry(f, proof, gate)
+            result = row["result"]
+            base = read(f, result["baseline"])
+            report = json.loads(row["transcript"]["stdout"])
+            item = next(iter(report["results"].values()))[0]
+            item["filename"] = path
+            if fault == "impossible-line":
+                item["line_number"] = binding["inventory"]["line_counts"][path] + 1
+            report["results"] = {path: [item]}
+            key = f.digest([path, item["type"], item["hashed_secret"]])
+            decision = next(iter(result["dispositions"].values()))
+            decision["line"] = item["line_number"]
+            result["dispositions"] = {key: decision}
+            row["transcript"]["stdout"] = base["transcript"]["stdout"] = json.dumps(report)
+            result["baseline"] = f.store(base)
+            replace(f, proof, gate, row)
+    f.attachments(binding, bodies)
+    h.proofs = {r: h.archive(f.sign(r, binding, b)) for r, b in bodies.items()}
+    assert all(job["conclusion"] == "success" for job in f.observation["hosted"]["jobs"])
+    with pytest.raises(ValueError):
+        evaluate(h)
+    with pytest.raises(ValueError):
+        h.coordinator.publish(h.proofs)
+    assert not h.calls and h.log.status()["event"] == "suspended"

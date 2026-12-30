@@ -13,6 +13,21 @@ from .integration_fixtures import Fixture
 from .test_integration_controller import Harness
 
 
+def replacement_installation(f: Fixture, epoch: int) -> Harness:
+    # Prepare a valid first-epoch record. A subsequent enrollment must not
+    # fabricate another bootstrap to try to reuse the original canary.
+    h = Harness(f)
+    if epoch != 1:
+        f.spec["epoch"] = epoch
+        f.trust = f.enroll()
+        h.log = replace(h.log, pin=f.trust.pin)
+        h.coordinator = replace(h.coordinator, trust=f.trust, journal=h.log)
+        request = f.t.wire((f.vault / h.source["preparation"]).read_bytes())
+        with pytest.raises(ValueError, match="unapproved bootstrap target"):
+            h.b.preparation(f.trust, request, f.now)
+    return h
+
+
 class Port:
     def __init__(self, h: Harness, role: str):
         self.h = h
@@ -272,9 +287,7 @@ def test_canary_is_not_renewable_by_reenrollment(
     path = first.f.root / "next"
     path.mkdir()
     second = Fixture(path, monkeypatch)
-    second.spec["epoch"] = 2
-    second.trust = second.enroll()
-    h = Harness(second)
+    h = replacement_installation(second, 2)
     assert h.log.pin != first.log.pin and h.log.history() == []
     publish, merge = Port(h, "verifier"), Port(h, "executor")
     publish.service = replace(publish.service, spool=p.folder)
@@ -434,9 +447,7 @@ def test_empty_app_storage_does_not_renew_the_canary(
     path = first.f.root / "replacement"
     path.mkdir()
     f = Fixture(path, monkeypatch)
-    f.spec["epoch"] = epoch
-    f.trust = f.enroll()
-    h = Harness(f)
+    h = replacement_installation(f, epoch)
     if epoch == 1:
         h.canaries = first.canaries
     p, m = Port(h, "verifier"), Port(h, "executor")
