@@ -1,4 +1,25 @@
-# Owner decision on protecting main
+# Main protection and staged integration
+
+For a personal repository, start with the
+[sole-owner checklist and service roles](SOLE_OWNER.md). It keeps the
+two active rules and an independent, counted approval mandatory.
+
+**Stage 1 is active.** The owner authorized a one-time bootstrap under
+[the staged rules](../../../AGENTS.md#staged-integration-bootstrap). The
+prior zero-review drafts are historical inputs. Do not activate them.
+No current control is proven by the historical evidence below.
+
+Use the current [scope rules](ROUTING.md), [validation requirements](VALIDATION.md),
+[requirements integrity procedure](CRITERIA.md), [protected deployment](PACKAGE.md)
+and [service and recovery procedure](SERVICE.md).
+The current templates require one fresh review, three trusted checks and no
+validation bypass. During automation only the controlled executor may update
+main through a PR. The owner controls that service and separate recovery.
+The older setup instructions below are archival and must not be applied.
+
+See the [December 22 integration proposal](../../INTEGRATION_CONTROLS.md)
+for current observations, review provenance and the proposed approval-bound
+executor. The following configuration remains historical and inactive.
 
 ## Closeout state · December 1, 2026
 
