@@ -983,3 +983,48 @@ def test_denial_keeps_the_historical_identity_limit(f: Fixture, claim: str) -> N
     replace(f, proof, gate, row)
     f.attachments(f.binding, f.bodies)
     reject(f, "wrong refusal output")
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("level", ["file", "total"])
+def test_partial_branch_totals_must_follow_the_missing_arcs(f: Fixture, level: str) -> None:
+    proof = f.bodies["validation"]
+    report = read(f, proof["coverage"]["report"])
+    summary = (
+        report["totals"] if level == "total" else next(iter(report["files"].values()))["summary"]
+    )
+    summary["num_partial_branches"] = 983
+    replace_report(f, proof, f.store(report))
+    reject(f, "inconsistent coverage totals")
+
+
+@pytest.mark.parametrize("case", ["equal", "built", "installed", "impossible"])
+def test_frozen_environment_uses_one_editable_source(f: Fixture, case: str) -> None:
+    proof = f.bodies["validation"]
+    gate = "frozen-reconstruction"
+    row = entry(f, proof, gate)
+    streams = row["transcript"]
+    source = "other" if case == "installed" else "checkout"
+    target = "different" if case == "built" else source
+    count = 9999 if case == "impossible" else 1
+    extra = (
+        f"   Building pacd-simulation @ file:///{source}\n"
+        f"      Built pacd-simulation @ file:///{target}\n"
+        f"Prepared {count} packages in 2ms\n"
+    )
+    streams["stderr"] = streams["stderr"].replace("\nInstalled", "\n" + extra + "Installed")
+    replace(f, proof, gate, row)
+    f.attachments(f.binding, f.bodies)
+    if case == "equal":
+        f.receipts = f.issue()
+        assert len(f.verify()) == 64
+    else:
+        reject(f)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("field", ["counterexample", "consequence"])
+def test_every_review_challenge_needs_an_explanation(f: Fixture, field: str) -> None:
+    f.bodies["behavior"]["challenges"]["transaction"][field] = "5"
+    f.attachments(f.binding, f.bodies)
+    reject(f, "missing challenge explanation")

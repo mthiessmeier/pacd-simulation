@@ -363,6 +363,7 @@ def test_routine_requires_witnessed_canary(pair: tuple[Harness, Port, Port], tam
     )
     for k in ("base", "head", "head_tree", "parents", "integration_tree", "base_tree"):
         f.scope[k] = f.observation[k]
+    f.scope["changes"][0].update(commit=f.head, tree=f.tree, commit_sha256=f.digest(f.head))
     f.git.source = dict(f.observation)
     h.after.update(
         main=h.integrated_sha,
@@ -493,3 +494,49 @@ def test_latest_dispatch_deadline(
             h.coordinator.integrate(h.proofs)
     assert delayed == (phase == "permit")
     assert not target.sent and h.log.status()["event"] == "suspended"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
+@pytest.mark.parametrize("fault", ["permissions", "target"])
+def test_reused_observer_buffer_cannot_redirect_an_app(
+    pair: tuple[Harness, Port, Port], role: str, fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h, verifier, executor = pair
+    app = verifier if role == "verifier" else executor
+    snapshot: dict[str, Any] = {}
+    observed = h.observe
+    grant = app.grant
+    claim = h.claim_canary
+
+    def observe(pr: int) -> dict[str, Any]:
+        snapshot.clear()
+        snapshot.update(observed(pr))
+        return snapshot
+
+    def reserve(repository: int, actor: str, marker: str) -> bool:
+        if actor == role and fault == "target":
+            snapshot.update(head="9" * 40, number=88)
+        return claim(repository, actor, marker)
+
+    def authorize(reservation: str) -> dict[str, Any]:
+        value = grant(reservation)
+        if fault == "permissions":
+            value["permissions"]["administration"] = "write"
+            snapshot["permissions"][role] = value["permissions"]
+        return value
+
+    monkeypatch.setattr(h, "observe", observe)
+    monkeypatch.setattr(h, "claim_canary", reserve)
+    monkeypatch.setattr(app, "grant", authorize)
+    if fault == "permissions":
+        with pytest.raises(ValueError, match="wrong installation grant"):
+            h.execute()
+        assert not app.sent and h.log.status()["event"] == "suspended"
+    else:
+        h.execute()
+        assert len(app.sent) == 1
+        _, _, path, raw = app.sent[0]
+        expected = "/check-runs" if role == "verifier" else "/pulls/81/merge"
+        assert path == "/repos/" + h.f.r.REPOSITORY + expected
+        assert h.f.t.wire(raw)["head_sha" if role == "verifier" else "sha"] == h.f.head

@@ -165,21 +165,37 @@ class Harness:
                 access=True,
             )
         )
+
+        def observe(case: str) -> bytes:
+            record: bytes = f.canonical(
+                dict(
+                    repository_id=trial,
+                    head="4" * 40,
+                    observed_at=f.stamp(f.now - timedelta(seconds=56)),
+                    app=10,
+                    context=f.r.ATTESTED,
+                    policy=f.s.POLICY_HASH,
+                    archive=spec["archive"],
+                    case=case,
+                    packet=f.digest("complete" if case == "replay" else case),
+                    event=f.digest("verification " + case),
+                    regression={"failed": "failed", "incomplete": "missing"}.get(case, "passed"),
+                    result="success" if case == "complete" else "denied",
+                    check=99 if case == "complete" else None,
+                    required=False,
+                    production_effects=[],
+                )
+            )
+            return record
+
         probe = f.store(
-            dict(
-                repository_id=trial,
-                head="4" * 40,
-                check=99,
-                observed_at=f.stamp(f.now - timedelta(seconds=55)),
-                app=10,
-                context=f.r.ATTESTED,
-                policy=f.s.POLICY_HASH,
-                archive=spec["archive"],
-                complete="success",
-                failed="denied",
-                incomplete="denied",
-                replay="denied",
-                required=False,
+            importlib.import_module("integration.service").trial_probe(
+                f.trust,
+                trial,
+                "4" * 40,
+                f.now - timedelta(seconds=60),
+                observe,
+                lambda: f.now - timedelta(seconds=55),
             )
         )
         request = dict(main=f.base, trial=trial, backup=backup, rollback=rollback, probe=probe)
@@ -233,10 +249,12 @@ class Harness:
                 revision=revision,
                 tree=tree,
                 main=f.base,
-                canary=canary,
             )
         )
         claims: dict[str, Any] = {}
+        prepared = self.preparation(trial)
+        request = f.t.wire((f.vault / prepared).read_bytes())
+        rollback = f.t.wire((f.vault / request["rollback"]).read_bytes())
 
         def record(name: str, actor: str, operation: str, target: int, **result: Any) -> None:
             claims[name] = dict(
@@ -247,7 +265,9 @@ class Harness:
                         inventory=inventory,
                         demonstration=name,
                         event=f.digest(name),
-                        observed_at=f.stamp(f.now - timedelta(seconds=15)),
+                        observed_at=f.stamp(
+                            f.now - timedelta(seconds=45 if target == trial else 15)
+                        ),
                         repository_id=target,
                         principal=(people | apps)[actor],
                         operation=operation,
@@ -257,6 +277,16 @@ class Harness:
             )
 
         repo = f.r.REPOSITORY_ID
+        record(
+            "pending-effects",
+            "administration",
+            "inspect-pending",
+            repo,
+            auto_merge=[],
+            merge_queue=[],
+            in_flight=[],
+            exclusive_executor=True,
+        )
         record(
             "architecture",
             "architecture",
@@ -369,6 +399,7 @@ class Harness:
                 operation,
                 trial,
                 head=head,
+                protection=rollback["changed"],
                 stimulus=stimulus,
                 reason=reason,
                 allowed=False,
@@ -378,6 +409,70 @@ class Harness:
                 **extra,
             )
 
+        denied(
+            "owner-merge",
+            "administration",
+            "merge",
+            dict(approved=head, checks="success"),
+            "unauthorized-updater",
+        )
+        denied("executor-push", "executor", "push", dict(ref=f.r.MAIN, pr=None), "protected-ref")
+        denied(
+            "self-approval",
+            "executor",
+            "merge",
+            dict(reviewer=people["developer"], author=people["developer"]),
+            "required-review",
+        )
+        denied(
+            "latest-push",
+            "executor",
+            "merge",
+            dict(approved=head, latest_push_approved=False),
+            "required-review",
+        )
+        denied(
+            "unresolved-thread",
+            "executor",
+            "merge",
+            dict(approved=head, unresolved=1),
+            "unresolved-conversations",
+        )
+        denied(
+            "validation-bypass",
+            "executor",
+            "merge",
+            dict(bypass=True, approvals=[]),
+            "required-review",
+        )
+        denied(
+            "missing-lint",
+            "executor",
+            "merge",
+            dict(context="PACD lint and types", app=f.r.ACTIONS, conclusion=None),
+            "required-check",
+        )
+        denied(
+            "failing-lint",
+            "executor",
+            "merge",
+            dict(context="PACD lint and types", app=f.r.ACTIONS, conclusion="failure"),
+            "required-check",
+        )
+        denied(
+            "missing-unit",
+            "executor",
+            "merge",
+            dict(context="PACD unit tests", app=f.r.ACTIONS, conclusion=None),
+            "required-check",
+        )
+        denied(
+            "failing-unit",
+            "executor",
+            "merge",
+            dict(context="PACD unit tests", app=f.r.ACTIONS, conclusion="failure"),
+            "required-check",
+        )
         denied("direct-push", "developer", "push", dict(ref=f.r.MAIN, pr=None), "protected-ref")
         denied(
             "developer-merge",
@@ -442,8 +537,6 @@ class Harness:
             resume=False,
         )
         assert set(claims) == set(f.s.POLICY["activation_proofs"])
-        prepared = self.preparation(trial)
-        request = f.t.wire((f.vault / prepared).read_bytes())
         reserved = f.now - timedelta(seconds=25)
         reservation = f.store(
             dict(
@@ -452,7 +545,6 @@ class Harness:
                 reserved_at=f.stamp(reserved),
             )
         )
-        settings, active = self.rules()
         subject = dict(
             kind="bootstrap-complete",
             reservation=reservation,
@@ -460,14 +552,14 @@ class Harness:
             repository_id=repo,
             main=f.base,
             workflow=f.s.POLICY["workflow_sha256"],
-            readback=f.digest(dict(rulesets=settings, effective=active)),
+            readback=claims["protected-readback"]["evidence"],
         )
         receipt = self.archive(
             f.sign(
                 "recovery",
                 subject,
                 dict(applied_once=True, isolated=True, uncertain=False),
-                issued=f.stamp(f.now - timedelta(seconds=20)),
+                issued=f.stamp(f.now - timedelta(seconds=10)),
             )
         )
         self.witness = f.store(dict(reservation=reservation, receipt=f.hash(receipt)))
@@ -705,6 +797,7 @@ def test_one_canary_then_routine_only_after_post_merge(h: Harness) -> None:
             for k in ("base", "head", "head_tree", "parents", "integration_tree", "base_tree")
         }
     )
+    f.scope["changes"][0].update(commit=f.head, tree=f.tree, commit_sha256=f.digest(f.head))
     next_run = f.observation["hosted"]
     next_run["run"] = 40
     for i, job in enumerate(next_run["jobs"], 41):

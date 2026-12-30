@@ -121,13 +121,15 @@ test and the authenticity and isolation of each observation.
 
 [Commissioning](../../../tools/integration/bootstrap.py) checks the retained
 installation inventory against the repository, main, reviewed revision and
-tree, policy, epoch, enrollment, archive, principals, Apps and proposed canary.
+tree, policy, epoch, enrollment, archive, principals and Apps. The proposed
+canary is separately bound by the complete commissioning subject. Earlier
+trial measurements need no advance knowledge of its PR number.
 Identify the isolated equivalent trial repository, candidate and distinct
 prior revision. Keep trial mutations away from the project repository.
 
 The six commissioning issuers independently bind their role, enrolled
 principal and common subject to the complete map of demonstration digests,
-with no unresolved or skipped work. Each of the 23 digests must resolve to a
+with no unresolved or skipped work. Each of the 34 digests must resolve to a
 canonical observation naming the inventory, demonstration, unique event,
 timestamp, target repository, acting principal, operation and typed result.
 The observation must follow enrollment, fall within the receipt age limit
@@ -140,7 +142,13 @@ their original commissioning time during recovery.
 For denials, compare the attempted inputs and observed refusal with the
 specific obligation. A stale approval must reference a different head.
 An absent check and a failed check require different observed conclusions.
-An unauthorized actor cannot demonstrate enforcement against the executor.
+For each of lint and types, unit tests and evidence, demonstrate both
+absence and failure. Include the owner, developer and executor as applicable.
+Exercise direct updates, self-approval, last-push approval, open conversations
+and attempted validation bypass separately. Bind trial refusals to the
+effective changed snapshot before restoration. Independently check for
+pending auto-merge, queue and other in-flight operations. An unauthorized
+actor cannot demonstrate enforcement against the executor.
 Require unchanged main and no permit. Interrupted trials must also link
 the audit event to recovery without a retry. Compare the administrator's
 full ruleset details and effective rules with the enrolled Apps. The separate
@@ -203,7 +211,8 @@ the protected observer to enforce isolation and stop if this cannot be ensured.
   freshness and retain that evidence. A timestamp alone cannot do so.
 
 The two criterion counterexamples must differ after case folding and
-word splitting. Both counterexamples and consequences need alphabetic text.
+word splitting. Every counterexample, consequence and coverage risk
+assessment needs explanatory text.
 These structural checks leave semantic adequacy, investigation quality and
 the actual provenance of observations to the independent reviewers and
 protected services. See [requirements integrity](CRITERIA.md).
@@ -230,8 +239,10 @@ and the staged demonstrations.
 For the protected validator, preserve stdout and stderr separately. Lock
 resolution must cover the entire distinct locked inventory. If uv reports
 an interpreter, require the exact pin. The coverage header must identify
-the same final Python version. A fresh offline
-installation must list every exact package version once, including the
+the same final Python version. Verify partial branch counts from missing
+arcs that start at executed statements, both per file and in aggregate.
+When uv prints build paths, both must match the editable installation.
+A fresh offline installation must list every exact package version once, including the
 editable project. Reject extra diagnostics, a missing installation, or an
 inconsistent count even on exit zero. The collection stream must consist of
 the observed test identifiers and their matching count. Pytest progress

@@ -146,7 +146,8 @@ class Effect:
         require(self.reader.current(self.trust.pin) is True, "revoked installation")
         _checkpoint(self.trust, binding)
         ids = _epoch(self.trust, history, binding)
-        current = self.reader.observe(binding["pr"])
+        # The adapter may reuse an observation buffer between callbacks.
+        current = wire(canonical(self.reader.observe(binding["pr"])))
         same(
             subject(self.trust, self.git, current, binding["challenge"]),
             binding,
@@ -185,7 +186,8 @@ class Effect:
         self, permit: Object, role: str, current: Object, record: Object, witness: str
     ) -> tuple[datetime, datetime]:
         reservation = permit["reservation"]
-        grant = self.app.grant(reservation)
+        binding = record["binding"]
+        grant = wire(canonical(self.app.grant(reservation)))
         spec = self.trust.config()
         same(
             grant,
@@ -208,7 +210,7 @@ class Effect:
             "invalid grant lifetime",
         )
         if role == "verifier":
-            same(self.reader.check(current["head"]), [], "conflicting check")
+            same(self.reader.check(binding["head"]), [], "conflicting check")
         else:
             _check_run(
                 self.reader,
@@ -217,7 +219,7 @@ class Effect:
                 record["external"],
                 record["check"],
             )
-        same(self.reader.observe(current["number"]), current, "dispatch drift")
+        same(digest(self.reader.observe(binding["pr"])), binding["observation"], "dispatch drift")
         require(self.reader.current(self.trust.pin) is True, "revoked dispatch")
         _checkpoint(self.trust, record["binding"])
         packets = _bundle(self.trust, record["receipts"], TECHNICAL)
@@ -247,7 +249,6 @@ class Effect:
         # Replay may outlast a review or a hosted check. Read both again
         # before the final clock and permit checks. The live repository
         # rules remain responsible for atomic enforcement during the send.
-        binding = record["binding"]
         if role == "verifier":
             same(self.reader.check(binding["head"]), [], "conflicting check")
         else:
@@ -368,19 +369,20 @@ class Effect:
             # An interruption, rejection or timeout after this point burns the slot.
             _new(self.spool / reservation, canonical(dict(attempt=attempt, role=role)))
             witness = self._canary(role, record, reservation)
+            binding = record["binding"]
             prefix = "/repos/" + REPOSITORY
             if role == "verifier":
                 method, path = "POST", prefix + "/check-runs"
                 body = dict(
                     name=ATTESTED,
-                    head_sha=current["head"],
+                    head_sha=binding["head"],
                     external_id=record["external"],
                     status="completed",
                     conclusion="success",
                 )
             else:
-                method, path = "PUT", prefix + f"/pulls/{current['number']}/merge"
-                body = dict(sha=current["head"], merge_method="merge")
+                method, path = "PUT", prefix + f"/pulls/{binding['pr']}/merge"
+                body = dict(sha=binding["head"], merge_method="merge")
             payload = canonical(body)
             earliest, expires = self._authorize(permit, role, current, record, witness)
             require(earliest <= self.clock() < expires, "expired dispatch window")
@@ -400,7 +402,7 @@ class Effect:
             else:
                 same(result, dict(merged=True, sha=result["sha"], status_code=200), "merge failed")
                 require(
-                    oid(result["sha"]) and result["sha"] not in (current["head"], current["base"]),
+                    oid(result["sha"]) and result["sha"] not in binding["parents"],
                     "wrong merge identity",
                 )
             note("returned")

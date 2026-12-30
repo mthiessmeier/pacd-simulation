@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .attest import canonical
-from .bootstrap import preparation, verify_completion
+from .bootstrap import preparation, trial_evidence, verify_completion
 from .controller import (
     _artifact,
     _bundle,
@@ -21,9 +21,9 @@ from .controller import (
     recover,
 )
 from .journal import Journal, _bytes, _direct, _new
-from .rules import REPOSITORY_ID, Object, require
-from .scope import POLICY, Git, digest, oid, sha
-from .trust import APPLICATIONS, TECHNICAL, Trust, fields, same, stamp, wire
+from .rules import ATTESTED, REPOSITORY_ID, Object, number, require
+from .scope import POLICY, POLICY_HASH, Git, digest, oid, sha
+from .trust import APPLICATIONS, TECHNICAL, Trust, fields, instant, same, stamp, wire
 from .validation import _repeat
 from .verify import subject, verify_packet
 
@@ -34,6 +34,53 @@ class Reader(Protocol):
     def current(self, pin: str) -> bool: ...
     def observe(self, pr: int) -> Object: ...
     def check(self, head: str) -> list[Object]: ...
+
+
+def trial_probe(
+    trust: Trust,
+    trial: int,
+    head: str,
+    start: datetime,
+    observe: Callable[[str], bytes],
+    clock: Callable[[], datetime],
+) -> Object:
+    """Collect a pre-commissioning trial without reaching the production coordinator.
+
+    The protected trial operator provides a dedicated reader of four independently
+    produced trial observations. No installation credential or write interface here.
+    """
+    spec = trust.config()
+    require(
+        number(trial)
+        and trial != REPOSITORY_ID
+        and oid(head)
+        and instant(spec["activated_after"]) <= start <= clock(),
+        "invalid isolated trial",
+    )
+    references: Object = {}
+    for case in ("complete", "failed", "incomplete", "replay"):
+        observed = wire(observe(case))
+        references[case] = _retain(trust, observed)
+    check = wire(_artifact(trust, references["complete"]))["check"]
+    require(number(check), "missing successful trial check")
+    probe = dict(
+        repository_id=trial,
+        head=head,
+        observed_at=stamp(clock()),
+        check=check,
+        app=spec["apps"]["verifier"],
+        context=ATTESTED,
+        policy=POLICY_HASH,
+        archive=trust.archive_sha256,
+        complete="success",
+        failed="denied",
+        incomplete="denied",
+        replay="denied",
+        required=False,
+        observations=references,
+    )
+    trial_evidence(trust, probe, trial, start)
+    return probe
 
 
 def capture(

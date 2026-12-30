@@ -486,3 +486,135 @@ def test_matching_reports_cannot_escape_the_git_subject(sample: Harness, fault: 
     with pytest.raises(ValueError):
         h.coordinator.publish(h.proofs)
     assert not h.calls and h.log.status()["event"] == "suspended"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "name,age",
+    [
+        ("direct-push", 51),
+        ("direct-push", 40),
+        ("protected-readback", 27),
+        ("protected-readback", 9),
+    ],
+)
+def test_trial_and_real_observations_have_separate_time_windows(
+    sample: Harness, name: str, age: int
+) -> None:
+    f = sample.f
+    source = copy.deepcopy(sample.source)
+    claim = source["evidence"][name]
+    event = read(f, claim["evidence"])
+    event["observed_at"] = f.stamp(f.now - timedelta(seconds=age))
+    claim["evidence"] = f.store(event)
+    if name == "protected-readback":
+        completion = read(f, source["completion"])
+        approval = read(f, completion["receipt"])["payload"]
+        approval["subject"]["readback"] = claim["evidence"]
+        receipt = f.sign(
+            "recovery", approval["subject"], approval["details"], issued=approval["issued"]
+        )
+        completion["receipt"] = f.hash(sample.archive(receipt))
+        source["completion"] = f.store(completion)
+    with pytest.raises(ValueError):
+        sample.b._demonstrations(f.trust, source, f.now, f.now - timedelta(seconds=5))
+
+
+@pytest.mark.negative
+def test_owner_completion_covers_the_actual_readback_envelope(sample: Harness) -> None:
+    f = sample.f
+    source = copy.deepcopy(sample.source)
+    claim = source["evidence"]["protected-readback"]
+    claim["evidence"] = f.store(dict(read(f, claim["evidence"]), event=f.digest("reissued")))
+    with pytest.raises(ValueError):
+        sample.b.verify_completion(f.trust, source, read(f, source["preparation"]), f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("operation", ["activation", "publish", "merge", "record"])
+def test_late_administrative_reply_never_commits_an_invalid_intent(
+    sample: Harness, operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h, f = sample, sample.f
+    attest = h.attest_admin
+
+    def late(request: Document) -> bytes:
+        if request["kind"] == operation:
+            f.now += timedelta(seconds=f.s.POLICY["maximum_live_seconds"])
+        return attest(request)
+
+    monkeypatch.setattr(h, "attest_admin", late)
+    with pytest.raises(ValueError, match="invalid readback context"):
+        h.execute()
+        h.coordinator.finish()
+    assert (
+        h.calls
+        == {
+            "activation": [],
+            "publish": [],
+            "merge": ["publish"],
+            "record": ["publish", "merge"],
+        }[operation]
+    )
+    assert h.c.recover(f.trust, h.log)["event"] == "suspended"
+
+
+@pytest.mark.negative
+def test_packet_expiry_during_admission_precedes_any_effect(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    check = h.check
+
+    def delayed(head: str) -> list[Document]:
+        result = check(head)
+        f.now += timedelta(seconds=90)
+        return result
+
+    monkeypatch.setattr(h, "check", delayed)
+    with pytest.raises(ValueError):
+        h.coordinator.publish(h.proofs)
+    assert not h.calls and "publishing" not in [row["event"] for row in h.log.history()]
+    assert h.c.recover(f.trust, h.log)["event"] == "suspended"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["production", "replayed", "passed", "mistargeted", "reused"])
+def test_precommission_trial_requires_distinct_protected_observations(
+    sample: Harness, fault: str
+) -> None:
+    f = sample.f
+    request = read(f, sample.source["preparation"])
+    probe = read(f, request["probe"])
+    refs = probe["observations"]
+    service = importlib.import_module("integration.service")
+    touched: list[str] = []
+
+    def observe(case: str) -> bytes:
+        touched.append(case)
+        item = read(f, refs[case])
+        if fault == "replayed" and case == "replay":
+            item["packet"] = f.digest("new packet")
+        elif fault == "passed" and case == "failed":
+            item["result"] = "success"
+        elif fault == "mistargeted" and case == "incomplete":
+            item["repository_id"] = f.r.REPOSITORY_ID
+        elif fault == "reused" and case == "incomplete":
+            item["event"] = read(f, refs["failed"])["event"]
+        raw: bytes = f.canonical(item)
+        return raw
+
+    trial = f.r.REPOSITORY_ID if fault == "production" else request["trial"]
+    with pytest.raises(ValueError):
+        service.trial_probe(
+            f.trust,
+            trial,
+            probe["head"],
+            f.now - timedelta(seconds=60),
+            observe,
+            lambda: f.now - timedelta(seconds=55),
+        )
+    if fault == "production":
+        assert not touched
+    assert not sample.calls

@@ -349,6 +349,10 @@ def reconcile(
 ) -> tuple[list[Row], dict[str, Context]]:
     rows = source(raw)
     verify_view(snapshot, raw)
+    require(
+        snapshot.get("dictionary") == "337b6aef650583fbf85f450a331e83ec8fcb8416",
+        "R-MD-109 failure identity drift",
+    )
     # Authority comes from the dated decision and the integrated ledger, never a campaign count.
     accepted = ordered(snapshot["accepted"], "integrated acceptance")
     require(
@@ -1022,6 +1026,11 @@ def verify_history(root: Path, snapshot: Context, history: list[Context]) -> Non
         require(identity(ref), "invalid revision")
         return git("rev-parse", ref + "^{tree}").decode().strip()
 
+    require(
+        snapshot.get("dictionary") == "337b6aef650583fbf85f450a331e83ec8fcb8416"
+        and resolve(snapshot["dictionary"]) == "e29fabe4ee80cbaefd1ff3882904fbb1c497faf2",
+        "R-MD-109 failure identity drift",
+    )
     for c in history + snapshot["campaigns"]:
         # A private checkpoint can be checked only by a custodian with its objects.
         require(resolve(c["head"]) == c["tree"], "stale evidence tree")

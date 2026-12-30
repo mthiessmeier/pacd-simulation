@@ -10,7 +10,7 @@ import hashlib
 from datetime import datetime
 
 from .rules import ACTIONS, HOSTED, MAIN, REPOSITORY, REPOSITORY_ID, Object, number, require
-from .scope import POLICY, POLICY_HASH, Git, digest, oid, sha
+from .scope import POLICY, POLICY_HASH, Git, digest, oid, route, sha
 from .scope import inspect_change as inspect_change
 from .trust import TECHNICAL, Trust, fields, instant, rehash, same, wire
 from .validation import validation_scope, verify_validation
@@ -106,6 +106,78 @@ def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> O
         "wrong preview object",
     )
     return binding
+
+
+def _archived_scope(scope: Object) -> None:
+    """Reject inconsistent retained metadata. Live verification still reads every Git object."""
+    fields(
+        scope,
+        "base",
+        "head",
+        "base_tree",
+        "head_tree",
+        "integration_tree",
+        "parents",
+        "lane",
+        "policy",
+        "changes",
+        "inventory",
+    )
+    changes = scope["changes"]
+    require(
+        scope["policy"] == POLICY_HASH
+        and scope["lane"] in POLICY["allowed_lanes"]
+        and all(oid(scope[k]) for k in ("base", "head", "base_tree", "head_tree"))
+        and scope["base"] != scope["head"]
+        and scope["head_tree"] != scope["base_tree"]
+        and scope["integration_tree"] == scope["head_tree"]
+        and scope["parents"] == [scope["base"], scope["head"]]
+        and type(changes) is list
+        and 0 < len(changes) <= POLICY["maximum_changed_versions"],
+        "invalid archived scope",
+    )
+    commits: dict[str, tuple[str, str]] = {}
+    blobs: dict[str, str] = {}
+    prior = last_path = ""
+    for item in changes:
+        fields(item, "commit", "commit_sha256", "tree", "path", "mode", "before", "after", "sha256")
+        commit, path = item["commit"], item["path"]
+        require(
+            oid(commit)
+            and commit != scope["base"]
+            and oid(item["tree"])
+            and sha(item["commit_sha256"])
+            and sha(item["sha256"])
+            and type(path) is str
+            and len(path) <= 160
+            and route(path) == scope["lane"]
+            and item["mode"] == "100644"
+            and oid(item["after"])
+            and item["before"] == blobs.get(path)
+            and item["after"] != item["before"],
+            "invalid archived version",
+        )
+        if commit != prior:
+            require(commit not in commits, "noncontiguous commit")
+            commits[commit] = item["tree"], item["commit_sha256"]
+            prior, last_path = commit, ""
+        require(
+            path > last_path and commits[commit] == (item["tree"], item["commit_sha256"]),
+            "inconsistent archived commit",
+        )
+        last_path = path
+        blobs[path] = item["after"]
+    require(
+        len(commits) <= POLICY["maximum_commits"]
+        and prior == scope["head"]
+        and commits[prior][0] == scope["head_tree"],
+        "archived range mismatch",
+    )
+    for path, blob in blobs.items():
+        require(path in scope["inventory"]["line_counts"], "missing change in archived inventory")
+        if scope["lane"] != "diagnostic-guide":
+            group = "tests" if scope["lane"] == "additive-regression" else "sources"
+            same(scope["inventory"][group][path]["blob"], blob, "wrong archived blob")
 
 
 def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: Object) -> Object:
@@ -214,6 +286,7 @@ def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: 
         },
         "excessive access",
     )
+    _archived_scope(scope)
     for key in ("head", "base", "head_tree", "base_tree", "integration_tree", "parents"):
         same(data[key], scope[key], "unreviewed integration tree")
     hosted(

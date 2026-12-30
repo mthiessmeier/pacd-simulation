@@ -30,6 +30,16 @@ def records(q: ModuleType) -> tuple[dict[str, Any], list[dict[str, Any]], bytes,
     )
 
 
+@pytest.mark.negative
+def test_later_success_cannot_replace_the_original_failure(queue: ModuleType) -> None:
+    snapshot, history, raw, schedule = records(queue)
+    snapshot["dictionary"] = "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b"
+    with pytest.raises(ValueError, match="R-MD-109 failure identity drift"):
+        queue.dashboard(snapshot, history, raw, schedule)
+    with pytest.raises(ValueError, match="R-MD-109 failure identity drift"):
+        queue.verify_history(REPO_ROOT, snapshot, history)
+
+
 def test_owner_projection_is_current(queue: ModuleType) -> None:
     queue.generate(REPO_ROOT)
     s, h, raw, plan = records(queue)

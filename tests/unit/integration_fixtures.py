@@ -229,7 +229,23 @@ class Fixture:
             k: self.observation[k]
             for k in ["base", "head", "base_tree", "head_tree", "integration_tree", "parents"]
         }
-        self.scope.update(lane="additive-regression", changes=[{"path": "tests/unit/test_a.py"}])
+        added = "tests/unit/test_a.py"
+        self.scope.update(
+            lane="additive-regression",
+            policy=self.s.POLICY_HASH,
+            changes=[
+                dict(
+                    path=added,
+                    mode="100644",
+                    commit=self.head,
+                    tree=self.tree,
+                    commit_sha256=self.digest(self.head),
+                    before=None,
+                    after=self.digest(added)[:40],
+                    sha256=self.digest(added),
+                )
+            ],
+        )
         tests = [f"tests/{family}/test_a.py" for family in self.s.POLICY["families"]]
         witnesses = {
             "tests/unit/test_metrics_isolation.py": [
@@ -491,6 +507,7 @@ class Fixture:
             missing_branches=1,
             num_statements=4,
             num_branches=2,
+            num_partial_branches=1,
             excluded_lines=0,
         )
         native = dict(

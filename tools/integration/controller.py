@@ -434,6 +434,13 @@ def recover(trust: Trust, journal: Journal) -> Object:
     require(journal.pin == trust.pin, "wrong enrollment")
     history = journal.history()
     status = journal.status()
+    state = _replay(trust, history)
+    same(history, journal.history(), "history changed")
+    return dict(**status, **state)
+
+
+def _replay(trust: Trust, history: list[Object]) -> Object:
+    """Use the same proof verification for pending and durably witnessed decisions."""
     rules: list[int] = []
     runs: set[int] = set()
     jobs: set[int] = set()
@@ -589,8 +596,7 @@ def recover(trust: Trust, journal: Journal) -> Object:
                 [entry["prior"], failure, record["attempt"]],
                 "suspension mismatch",
             )
-    same(history, journal.history(), "history changed")
-    return dict(**status, candidate=candidate, integrated=integrated, failure=failure)
+    return dict(candidate=candidate, integrated=integrated, failure=failure)
 
 
 class Checks(Protocol):
@@ -633,7 +639,19 @@ class Coordinator:
         )
 
     def _append(self, history: list[Object], event: str, record: Object) -> list[Object]:
-        return self.journal.append(history, event, stamp(self.clock()), record)
+        utc = stamp(self.clock())
+        if event in {"canary-armed", "publishing", "merging", "recording"}:
+            snapshot = wire(canonical(record))
+            intent = dict(
+                seq=len(history) + 1,
+                prior=history[-1]["digest"] if history else self.trust.pin,
+                event=event,
+                utc=utc,
+                record=snapshot,
+            )
+            _replay(self.trust, [*history, intent])
+            record = snapshot
+        return self.journal.append(history, event, utc, record)
 
     @contextmanager
     def _attempt(
@@ -878,6 +896,13 @@ class Coordinator:
             _retain(self.trust, receipt)
             pending = self._append(history, "recording", receipt)
             self._live()
+            same(
+                _admin(
+                    self.trust, pending[-1], "record", integrated, receipt["after"], self.clock()
+                ),
+                history[0]["record"]["rules"],
+                "record rules",
+            )
             result = wire(canonical(self.services.record(wire(canonical(receipt)))))
             _closeout(self.trust, receipt, result)
             _retain(self.trust, result)

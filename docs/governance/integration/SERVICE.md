@@ -51,6 +51,16 @@ addition to the normalized records. Never put secrets in a receipt.
    trial head. A complete packet must succeed. Failed, incomplete and replayed
    packets must each be denied. Record the check ID, issuer, context, policy,
    archive and time. Bind the probe to the same trial as the rollback.
+   The isolated trial operator supplies an equivalent harness with separate
+   grants limited to that trial. First verify package and policy equality,
+   the absence of any production target, and the independent harness review.
+   Collect each event through `trial_probe` before enabling rules. Retain
+   separate complete, failed and incomplete packet digests. Resubmit the
+   original complete packet to prove denial of replay. Require distinct
+   events, no production effects, and only one successful check. Keep raw
+   inputs and responses outside Git. These read-only comparisons cannot
+   establish that any trial occurred. Never route trial calls through a
+   production coordinator or substitute a test target in production policy.
 3. Obtain separate administration and recovery signatures over the exact
    preparation, including enrollment, deployment, main, backup, trial, rollback
    and probe. Verify [preparation](../../../tools/integration/bootstrap.py).
@@ -65,7 +75,9 @@ addition to the normalized records. Never put secrets in a receipt.
    self-approval, unresolved threads and unauthorized actors. Keep production
    negative trials nondestructive.
 5. Record independent recovery confirmation of the actual result, tied to the
-   reservation, active workflow, enrollment, main and measured rules. Call
+   reservation, active workflow, enrollment, main and complete timestamped
+   live readback. Observe it after reservation, sign the measured result,
+   then collect all six commissioning signatures. Call
    `complete_bootstrap` only for a confirmed result. The completion digest
    from the independent witness must match at admission and after live
    readback. The journal rechecks the signed records at their historical times.
@@ -127,7 +139,10 @@ Use the launch procedure and variables in [PACKAGE.md](PACKAGE.md).
 For `packet` provide the canonical role-to-receipt-digest object on standard
 input through a byte-preserving stream. This checks a pending witnessed
 challenge at the current clock without fetching live state. `recover` replays
-the pinned history and refuses a different tip. Both return no authority.
+the pinned history and refuses a different tip. It validates archived
+commit groups, path lanes, blob continuity, packet identity and deadlines.
+Only the trusted Git database can establish the actual objects and ancestry.
+Repeat those checks independently at live admission. Neither command grants authority.
 Closeout compares retained observation digests, even if a reader reuses
 a response buffer. For uncertain merges use `reconcile` with two independent,
 matching readbacks.

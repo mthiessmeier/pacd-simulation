@@ -7,6 +7,7 @@ from datetime import datetime
 from .rules import (
     ACTIONS,
     ATTESTED,
+    HOSTED,
     MAIN,
     REPOSITORY,
     REPOSITORY_ID,
@@ -86,6 +87,60 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
         ),
         "wrong authenticated package identity",
     )
+
+
+def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> None:
+    """Verify four retained observations from a separate, non-production trial harness."""
+    spec = trust.config()
+    require(number(trial) and trial != REPOSITORY_ID, "production target in trial")
+    observations = fields(probe["observations"], "complete", "failed", "incomplete", "replay")
+    previous = start
+    ids: set[str] = set()
+    packets: set[str] = set()
+    original = ""
+    for case, state in (
+        ("complete", "passed"),
+        ("failed", "failed"),
+        ("incomplete", "missing"),
+        ("replay", "passed"),
+    ):
+        item = _document(trust, observations[case])
+        packet, event = item["packet"], item["event"]
+        when = instant(item["observed_at"])
+        require(
+            sha(packet)
+            and sha(event)
+            and event not in ids
+            and previous <= when <= instant(probe["observed_at"])
+            and (packet == original if case == "replay" else packet not in packets),
+            "missing, reordered or substituted trial evidence",
+        )
+        if case == "complete":
+            original = packet
+        previous = when
+        ids.add(event)
+        packets.add(packet)
+        same(
+            item,
+            dict(
+                repository_id=trial,
+                head=probe["head"],
+                archive=trust.archive_sha256,
+                policy=POLICY_HASH,
+                app=spec["apps"]["verifier"],
+                context=ATTESTED,
+                case=case,
+                event=event,
+                observed_at=item["observed_at"],
+                packet=packet,
+                regression=state,
+                check=probe["check"] if case == "complete" else None,
+                result="success" if case == "complete" else "denied",
+                required=False,
+                production_effects=[],
+            ),
+            "wrong verifier trial observation",
+        )
 
 
 def preparation(trust: Trust, request: Object, now: datetime) -> str:
@@ -169,9 +224,10 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
     require(
         number(probe["check"])
         and oid(probe["head"])
-        and instant(spec["activated_after"]) <= instant(probe["observed_at"]) < order[1],
+        and order[0] <= instant(probe["observed_at"]) < order[1],
         "missing verifier trial",
     )
+    trial_evidence(trust, probe, trial, order[0])
     same(
         probe,
         dict(
@@ -188,6 +244,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
             incomplete="denied",
             replay="denied",
             required=False,
+            observations=probe["observations"],
         ),
         "unverified evidence service",
     )
@@ -257,7 +314,6 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             revision=source["revision"],
             tree=source["tree"],
             main=source["main"],
-            canary=source["canary"],
         ),
         "wrong commissioning installation",
     )
@@ -268,6 +324,11 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     # also holds for the executor.
     actors = people | apps
     expected: dict[str, tuple[str, str, Object]] = {
+        "pending-effects": (
+            "administration",
+            "inspect-pending",
+            dict(auto_merge=[], merge_queue=[], in_flight=[], exclusive_executor=True),
+        ),
         "architecture": (
             "architecture",
             "inspect-boundaries",
@@ -338,6 +399,61 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     # access, for instance, says nothing about enforcement of a required check.
     check = dict(context=ATTESTED, app=apps["verifier"])
     scenarios = {
+        "owner-merge": (
+            "administration",
+            "merge",
+            dict(approved=head, checks="success"),
+            "unauthorized-updater",
+        ),
+        "executor-push": ("executor", "push", dict(ref=MAIN, pr=None), "protected-ref"),
+        "self-approval": (
+            "executor",
+            "merge",
+            dict(reviewer=people["developer"], author=people["developer"]),
+            "required-review",
+        ),
+        "latest-push": (
+            "executor",
+            "merge",
+            dict(approved=head, latest_push_approved=False),
+            "required-review",
+        ),
+        "unresolved-thread": (
+            "executor",
+            "merge",
+            dict(approved=head, unresolved=1),
+            "unresolved-conversations",
+        ),
+        "validation-bypass": (
+            "executor",
+            "merge",
+            dict(bypass=True, approvals=[]),
+            "required-review",
+        ),
+        "missing-lint": (
+            "executor",
+            "merge",
+            dict(context=HOSTED[0], app=ACTIONS, conclusion=None),
+            "required-check",
+        ),
+        "failing-lint": (
+            "executor",
+            "merge",
+            dict(context=HOSTED[0], app=ACTIONS, conclusion="failure"),
+            "required-check",
+        ),
+        "missing-unit": (
+            "executor",
+            "merge",
+            dict(context=HOSTED[1], app=ACTIONS, conclusion=None),
+            "required-check",
+        ),
+        "failing-unit": (
+            "executor",
+            "merge",
+            dict(context=HOSTED[1], app=ACTIONS, conclusion="failure"),
+            "required-check",
+        ),
         "direct-push": ("developer", "push", dict(ref=MAIN, pr=None), "protected-ref"),
         "developer-merge": (
             "developer",
@@ -384,11 +500,15 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     }
     fields(source["evidence"], *expected, *scenarios, "protected-readback")
     events: set[str] = set()
-    first_observation = signed
+    rollback = _document(trust, request["rollback"])
+    changed_at = instant(_document(trust, rollback["changed"])["observed_at"])
+    restored_at = instant(_document(trust, rollback["restored"])["observed_at"])
+    # Trial denials precede restoration. The live measurement and recovery
+    # receipt follow reservation and precede all commissioning signatures.
+    verify_completion(trust, source, request, signed)
     for name, claim in source["evidence"].items():
         doc = _document(trust, claim["evidence"])
         when = instant(doc.get("observed_at", ""))
-        first_observation = min(first_observation, when)
         event = doc.get("event", "")
         require(
             instant(spec["activated_after"]) <= when <= signed
@@ -413,10 +533,12 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
                 apps["verifier"], apps["executor"], result["rulesets"], result["effective"]
             )
         elif name in scenarios:
+            require(changed_at <= when < restored_at, "denial outside protected trial")
             target = trial
             actor, operation, stimulus, reason = scenarios[name]
             result = dict(
                 head=head,
+                protection=rollback["changed"],
                 stimulus=stimulus,
                 reason=reason,
                 allowed=False,
@@ -443,7 +565,6 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             "wrong commissioning observation",
         )
     same(_document(trust, request["probe"])["head"], head, "different verifier trial")
-    verify_completion(trust, source, request, first_observation)
 
 
 def verify_completion(trust: Trust, source: Object, request: Object, when: datetime) -> None:
@@ -464,6 +585,27 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
     )
     fields(completion, "reservation", "receipt")
     observation = _document(trust, source["evidence"]["protected-readback"]["evidence"])
+    measured = instant(observation["observed_at"])
+    require(
+        reserved_at <= measured <= when
+        and sha(observation["event"])
+        and source["main"] == request["main"],
+        "invalid measured application",
+    )
+    same(
+        observation,
+        dict(
+            inventory=source["inventory"],
+            demonstration="protected-readback",
+            event=observation["event"],
+            observed_at=observation["observed_at"],
+            repository_id=REPOSITORY_ID,
+            principal=spec["people"]["administration"],
+            operation="read-main-rules",
+            result=observation["result"],
+        ),
+        "wrong completion observation",
+    )
     rules = fields(observation["result"], "rulesets", "effective")
     verify_rules(
         spec["apps"]["verifier"], spec["apps"]["executor"], rules["rulesets"], rules["effective"]
@@ -478,11 +620,11 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
             repository_id=REPOSITORY_ID,
             main=request["main"],
             workflow=POLICY["workflow_sha256"],
-            readback=digest(observation["result"]),
+            readback=digest(observation),
         ),
         when,
         maximum_age=POLICY["maximum_receipt_seconds"],
-        earliest=reserved_at,
+        earliest=measured,
     )
     same(details, dict(applied_once=True, isolated=True, uncertain=False), "unconfirmed bootstrap")
 
@@ -597,7 +739,10 @@ def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tupl
     require(
         subject["kind"] in {"activation", "publish", "merge", "record"}
         and sha(subject["nonce"])
-        and sha(subject["prior"]),
+        and sha(subject["prior"])
+        and 0
+        <= (now - instant(subject["requested"])).total_seconds()
+        < POLICY["maximum_live_seconds"],
         "invalid readback context",
     )
     body = trust.receipt(

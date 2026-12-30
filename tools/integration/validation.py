@@ -149,11 +149,15 @@ def _uv(name: str, out: str, err: str, packages: Object, python: str) -> None:
     header, rows = lines[:-count], lines[-count:]
     progress = (
         rf"Creating virtual environment at: {paths}\n"
-        rf"(?:   Building pacd-simulation @ file:///{paths}\n      Built pacd-simulation @ file:///{paths}\n)?"
-        rf"(?:Prepared [1-9]\d* packages? in {_DURATION}\n)?"
+        rf"(?:   Building pacd-simulation @ (?P<source>file:///{paths})\n"
+        r"      Built pacd-simulation @ (?P=source)\n)?"
+        rf"(?:Prepared (?P<prepared>[1-9]\d*) packages? in {_DURATION}\n)?"
         rf"Installed {count} packages? in {_DURATION}"
     )
-    require(re.fullmatch(progress, "\n".join(header)) is not None, "invalid fresh installation")
+    build = re.fullmatch(progress, "\n".join(header))
+    if build is None:
+        raise ValueError("invalid fresh installation")
+    require(int(build["prepared"] or 0) <= count, "impossible preparation count")
     names = []
     for row in rows:
         match = re.fullmatch(
@@ -166,6 +170,8 @@ def _uv(name: str, out: str, err: str, packages: Object, python: str) -> None:
             packages.get(package) == version and bool(source) == (package == "pacd-simulation"),
             "wrong installed distribution",
         )
+        if source and build["source"]:
+            same(source, f" (from {build['source']})", "different editable build source")
         names.append(package)
     require(len(set(names)) == count, "duplicate installed package")
 
@@ -916,6 +922,7 @@ def _file_coverage(data: Object, length: int) -> tuple[Object, list[str], Counte
         "incomplete branch surface",
     )
     executed = set(data["executed_lines"])
+    counts["num_partial_branches"] = sum(start in executed for start, _ in data["missing_branches"])
     require(
         all(
             start in executed and (end < 0 or end in executed)
@@ -991,6 +998,7 @@ def _coverage(
         fields(decision, "safety_critical", "risk", "disposition", "challenge")
         require(type(decision["safety_critical"]) is bool, "unclassified gap")
         _detail(decision["risk"])
+        require(any(c.isalpha() for c in decision["risk"]), "missing risk assessment")
         if decision["disposition"] == "risk-assessed":
             require(not decision["safety_critical"], "critical gap requires a focused challenge")
             require(decision["challenge"] is None, "ambiguous gap assessment")
@@ -1092,11 +1100,10 @@ def verify_validation(
         )
         for example in fields(review["challenges"], *POLICY["review_challenges"]).values():
             fields(example, "counterexample", "consequence")
-            _detail(example["counterexample"])
-            _detail(example["consequence"])
+            for text in (example["counterexample"], example["consequence"]):
+                _detail(text)
+                require(any(c.isalpha() for c in text), "missing challenge explanation")
         scope = review["challenges"]["criterion-scope-and-limitations"]
-        for text in (scope["counterexample"], scope["consequence"]):
-            require(any(c.isalpha() for c in text), "missing criterion explanation")
         counterexample = " ".join(re.findall(r"[^\W_]+", scope["counterexample"].casefold()))
         require(counterexample not in criterion_examples, "reused criterion challenge")
         criterion_examples.add(counterexample)
