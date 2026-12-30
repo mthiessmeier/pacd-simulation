@@ -411,7 +411,11 @@ class Effect:
             with self._authorize(permit, role, current, record, witness) as (earliest, expires):
                 self.journal.require_open()
                 require(earliest <= self.clock() < expires, "expired dispatch window")
-                result = self.app.send_now(reservation, method, path, payload, expires)
+                # The transport may reuse its response buffer on window exit.
+                result = wire(
+                    canonical(self.app.send_now(reservation, method, path, payload, expires))
+                )
+                require(earliest <= self.clock() < expires, "late dispatch confirmation")
             if role == "verifier":
                 same(
                     result,

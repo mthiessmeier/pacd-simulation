@@ -97,6 +97,8 @@ class Port:
         if self.f.now >= expires:
             raise ValueError("expired in transport")
         self.sent.append((reservation, method, path, body))
+        if self.fault == "late-confirmation":
+            self.f.now = expires
         if self.fault == "timeout":
             raise TimeoutError
         if self.fault == "abrupt":
@@ -256,6 +258,7 @@ def test_app_dispatch_and_post_check(pair: tuple[Harness, Port, Port]) -> None:
         "eligibility",
         "regrade",
         "timeout",
+        "late-confirmation",
         "status",
     ],
 )
@@ -266,7 +269,7 @@ def test_effect_refusal(pair: tuple[Harness, Port, Port], operation: str, fault:
     with pytest.raises((ValueError, OSError)):
         h.execute()
     assert h.log.status()["event"] == "suspended"
-    assert len(port.sent) == int(fault in {"status", "timeout"})
+    assert len(port.sent) == int(fault in {"status", "timeout", "late-confirmation"})
     assert len(list(port.folder.glob("*-requested"))) == 1
     assert len(list(port.folder.glob("*-denied-or-uncertain"))) == 1
     if operation == "publish":
@@ -615,3 +618,38 @@ def test_dispatch_does_not_outlive_its_evidence(
     assert not (check if role == "verifier" else merge).sent
     assert h.log.status()["event"] == "suspended"
     assert any(key[1] == role for key in h.dispatches)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
+def test_failed_response_cannot_change_on_window_exit(
+    pair: tuple[Harness, Port, Port], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    h, check, merge = pair
+    port = check if role == "verifier" else merge
+    window, send = port.dispatch_window, port.send_now
+    buffer: dict[str, Any] = {}
+    port.fault = "status"
+
+    @contextmanager
+    def recycled(reservation: str) -> Iterator[None]:
+        with window(reservation):
+            yield
+            if role == "verifier":
+                assert buffer["status_code"] == 403
+                buffer["status_code"] = 201
+            else:
+                assert buffer["merged"] is False
+                buffer["merged"] = True
+
+    def borrowed(*args: Any) -> dict[str, Any]:
+        buffer.update(send(*args))
+        return buffer
+
+    monkeypatch.setattr(port, "dispatch_window", recycled)
+    monkeypatch.setattr(port, "send_now", borrowed)
+    with pytest.raises(ValueError, match="check failed|merge failed"):
+        h.execute()
+    assert len(port.sent) == 1 and h.log.status()["stopped"]
+    assert buffer["status_code"] == 201 if role == "verifier" else buffer["merged"] is True
+    assert (h.f.r.REPOSITORY_ID, role, port.sent[0][0]) in h.dispatches

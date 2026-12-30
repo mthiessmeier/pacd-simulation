@@ -462,6 +462,25 @@ def recover(trust: Trust, journal: Journal) -> Object:
     return dict(**current, **state)
 
 
+def _confirmation_window(trust: Trust, pending: Object) -> tuple[datetime, datetime]:
+    """Intersect the verified intent's deadlines for an immediate acknowledgement."""
+    record = pending["record"]
+    admin = wire(_artifact(trust, record["admin"]))["payload"]
+    start = instant(pending["utc"])
+    limit = timedelta(seconds=POLICY["maximum_live_seconds"])
+    ends = [
+        start + limit,
+        instant(admin["expires"]),
+        instant(admin["subject"]["requested"]) + limit,
+    ]
+    if pending["event"] != "recording":
+        issued = instant(record["binding"]["challenge"]["issued"])
+        ends.append(issued + timedelta(seconds=POLICY["maximum_receipt_seconds"]))
+        for raw in _bundle(trust, record["receipts"], TECHNICAL).values():
+            ends.append(instant(wire(raw)["payload"]["expires"]))
+    return start, min(ends)
+
+
 def _replay(trust: Trust, history: list[Object]) -> Object:
     """Use the same proof verification for pending and durably witnessed decisions."""
     rules: list[int] = []
@@ -481,6 +500,9 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
         when = instant(entry["utc"])
         previous = history[entry["seq"] - 2] if entry["seq"] > 1 else None
         prior = previous["record"] if previous else {}
+        if event in {"published", "post-check", "verified"}:
+            first, last = _confirmation_window(trust, history[entry["seq"] - 2])
+            require(first <= when < last, "late historical confirmation")
         if event == "canary-armed":
             source = record["source"]
             start = commissioning(
@@ -675,7 +697,14 @@ class Coordinator:
         )
 
     def _append(self, history: list[Object], event: str, record: Object) -> list[Object]:
-        utc = stamp(self.clock())
+        if event in {"published", "post-check", "verified"}:
+            first, last = _confirmation_window(self.trust, history[-1])
+            self._live()
+            now = self.clock()
+            require(first <= now < last, "expired confirmation")
+            utc = stamp(now)
+        else:
+            utc = stamp(self.clock())
         if event in {"canary-armed", "publishing", "merging", "recording"}:
             snapshot = wire(canonical(record))
             intent = dict(
@@ -968,8 +997,10 @@ class Coordinator:
                         self.services.record(wire(canonical(receipt)), tip["digest"], expires)
                     )
                 )
+            returned = self.clock()
             _closeout(self.trust, receipt, result)
-            _retain(self.trust, result)
+            observations.append(_retain(self.trust, result))
+            require(instant(tip["utc"]) <= returned < expires, "late recording confirmation")
             recover(self.trust, self.journal)
             checked = self.services.integrated(binding["pr"])
             sanitized = _safe_post(checked)

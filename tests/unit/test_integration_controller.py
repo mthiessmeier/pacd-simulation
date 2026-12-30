@@ -1361,3 +1361,39 @@ def test_recovery_observes_new_stop_without_new_entry(
     state = h.c.recover(h.f.trust, h.log)
     assert state["tip"] == tip and state["stopped"] and state["inspect_before_retry"]
     assert not state["authority_granted"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("step", ["publish", "merge", "record"])
+def test_late_confirmation_preserves_effect_without_advancing(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    h.prepare()
+    if step != "publish":
+        h.coordinator.publish(h.proofs)
+    if step == "record":
+        h.coordinator.integrate(h.proofs)
+    original = getattr(h, step)
+
+    def delayed(*args: Any) -> Any:
+        actual = original(*args)
+        h.f.now += timedelta(seconds=90)
+        return actual
+
+    monkeypatch.setattr(h, step, delayed)
+    with pytest.raises(ValueError, match="confirmation"):
+        if step == "publish":
+            h.coordinator.publish(h.proofs)
+        elif step == "merge":
+            h.coordinator.integrate(h.proofs)
+        else:
+            h.coordinator.finish()
+    rows = h.log.history()
+    event = {"publish": "publishing", "merge": "merging", "record": "recording"}[step]
+    assert rows[-2]["event"] == event and rows[-1]["event"] == "suspended"
+    assert h.calls.count(step) == 1 and h.log.status()["stopped"]
+    if step == "record":
+        details = h.c.wire((h.f.vault / rows[-1]["record"]["detail"]).read_bytes())
+        confirmation = h.c.wire((h.f.vault / details["observations"][-1]).read_bytes())
+        assert confirmation["baseline"] == h.integrated_sha
+    assert h.c.recover(h.f.trust, h.log)["inspect_before_retry"]
