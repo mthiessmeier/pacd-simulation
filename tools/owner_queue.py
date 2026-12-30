@@ -154,11 +154,18 @@ def verify_recommendations(
 ) -> dict[str, Context]:
     """A package needs criterion-level evidence and two dispositions on one revision."""
     result: dict[str, Context] = {}
+    reviewed: dict[str, str] = {}
+    archived: dict[str, list[Context]] = {}
     for revision, expected in RETROSPECTIVE.items():
         require(
             revision in campaigns and record_hash(campaigns[revision]) == expected,
             "missing or changed retrospective evidence",
         )
+        for requirement in campaigns[revision]["judgments"]:
+            require(requirement not in reviewed, "ambiguous historical judgment")
+            reviewed[requirement] = revision
+        for receipt in campaigns[revision]["verified_scope"]:
+            archived.setdefault(receipt["digest"], []).append(receipt)
     for item in snapshot["recommendations"]:
         key = item["id"]
         require(
@@ -166,6 +173,7 @@ def verify_recommendations(
             "duplicate or ineligible recommendation",
         )
         head = item["head"]
+        require(reviewed.get(key, head) == head, "reassigned retrospective evidence")
         require(
             head in campaigns and snapshot["technical"].get(key) == head, "no implementation record"
         )
@@ -213,6 +221,8 @@ def verify_recommendations(
                 and proof in campaign.get("verified_scope", []),
                 "missing independent evidence",
             )
+            if proof["digest"] in archived:
+                require(proof in archived[proof["digest"]], "reassigned historical review")
             signers.add(proof["issuer"])
         require(
             len(signers) == len(roles) and not item["outstanding"], "unresolved or shared review"
@@ -382,18 +392,14 @@ def reconcile(
         and all(rows[k]["unit_category"] in ACTIVE for k in pending),
         "overlapping or invalid owner dispositions",
     )
+    decision_roster = set(
+        (
+            "R-FM-023 R-MD-070 R-MD-071 R-MD-075 R-MD-081 R-MD-082 R-MD-087 "
+            "R-MD-088 R-MD-090 R-MD-094 R-MD-095 R-MD-096 R-MD-103 R-MD-107"
+        ).split()
+    )
     if pending:
-        require(
-            follow["pr"] == 48
-            and pending
-            == set(
-                (
-                    "R-FM-023 R-MD-070 R-MD-071 R-MD-075 R-MD-081 R-MD-082 R-MD-087 "
-                    "R-MD-088 R-MD-090 R-MD-094 R-MD-095 R-MD-096 R-MD-103 R-MD-107"
-                ).split()
-            ),
-            "decision roster",
-        )
+        require(follow["pr"] == 48 and pending == decision_roster, "decision roster")
         require(
             follow["main"] == snapshot["main"] and identity(follow["ledger_sha256"], 64),
             "stale decision base",
@@ -477,7 +483,7 @@ def reconcile(
         require(
             len(disposition) == 1
             and len(disposition[0]["advanced"]) == 14
-            and set(disposition[0]["advanced"]) <= accepted,
+            and set(disposition[0]["advanced"]) == decision_roster <= accepted,
             "integrated decisions not accounted for",
         )
     owner = snapshot["owner_blocks"]

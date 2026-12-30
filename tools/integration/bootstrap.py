@@ -710,8 +710,10 @@ def application_expiry(trust: Trust, request: Object) -> str:
 def verify_completion(trust: Trust, source: Object, request: Object, when: datetime) -> None:
     """An approved plan cannot stand in for an observed, completed settings application."""
     spec = trust.config()
-    completion = _document(trust, source["completion"])
-    reservation = _document(trust, completion["reservation"])
+    completion = fields(_document(trust, source["completion"]), "reservation", "receipt")
+    reservation = fields(
+        _document(trust, completion["reservation"]), "subject", "request", "reserved_at", "expires"
+    )
     reserved_at = instant(reservation["reserved_at"])
     require(
         0 <= (when - reserved_at).total_seconds() < POLICY["maximum_receipt_seconds"],
@@ -728,8 +730,22 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
         ),
         "wrong bootstrap reservation",
     )
-    fields(completion, "reservation", "receipt")
-    observation = _document(trust, source["evidence"]["protected-readback"]["evidence"])
+    evidence = source.get("evidence")
+    if type(evidence) is not dict:
+        raise ValueError("missing application evidence")
+    claim = fields(evidence.get("protected-readback"), "outcome", "observed", "evidence")
+    require(claim["outcome"] == "pass" and claim["observed"] is True, "unobserved application")
+    observation = fields(
+        _document(trust, claim["evidence"]),
+        "inventory",
+        "demonstration",
+        "event",
+        "observed_at",
+        "repository_id",
+        "principal",
+        "operation",
+        "result",
+    )
     measured = instant(observation["observed_at"])
     require(
         reserved_at <= measured <= when

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
@@ -565,7 +566,7 @@ _DETECTOR_DEFAULTS = "f1e02df720bbd8ff4bd5a2d18e8689e0f351d43b794cbf3e7eed2e5818
 
 def _fingerprints(
     streams: Object, run: Object, counts: dict[str, int], excluded: set[str], tracked: bool
-) -> tuple[datetime, dict[str, int]]:
+) -> tuple[datetime, dict[str, int], dict[str, int]]:
     native = fields(
         _json_output(streams), "version", "generated_at", "plugins_used", "filters_used", "results"
     )
@@ -580,6 +581,15 @@ def _fingerprints(
         "wrong detector version or settings",
     )
     found: dict[str, int] = {}
+    projection: dict[str, int] = {}
+
+    def identity(path: str) -> str:
+        return "/".join(
+            unicodedata.normalize("NFKC", part).casefold().rstrip(" .") for part in path.split("/")
+        )
+
+    inventory = {identity(p): p for p in counts}
+    require(len(inventory) == len(counts), "ambiguous scan inventory")
     paths: set[str] = set()
     for name, items in native["results"].items():
         path = name.replace("\\", "/")
@@ -587,14 +597,15 @@ def _fingerprints(
             not {".", "..", ""}.intersection(path.split("/"))
             and ":" not in path
             and path.isprintable()
-            and path not in paths
+            and identity(path) not in paths
+            and inventory.get(identity(path), path) == path
             and path not in excluded
             and (not tracked or path in counts)
             and type(items) is list
             and bool(items),
             "invalid finding location",
         )
-        paths.add(path)
+        paths.add(identity(path))
         for item in items:
             fields(item, "filename", "type", "hashed_secret", "line_number", "is_verified")
             _detail(item["type"])
@@ -609,10 +620,14 @@ def _fingerprints(
                 "invalid, verified or duplicate finding",
             )
             found[fingerprint] = item["line_number"]
-    return when, found
+            if path in counts:
+                projection[fingerprint] = item["line_number"]
+    return when, found, projection
 
 
-def _scan(trust: Trust, record: Object, binding: Object, run: Object) -> list[dict[str, int]]:
+def _scan(
+    trust: Trust, record: Object, binding: Object, run: Object
+) -> tuple[list[dict[str, int]], list[dict[str, int]]]:
     result = fields(record["result"], "head", "inputs", "baseline", "dispositions")
     same(
         [result["head"], result["inputs"]],
@@ -644,10 +659,12 @@ def _scan(trust: Trust, record: Object, binding: Object, run: Object) -> list[di
         "inconsistent scan inventory",
     )
     tracked = record["name"] == "secret-scan"
-    base_time, known = _fingerprints(
+    base_time, known, base_projection = _fingerprints(
         fields(baseline["transcript"], "stdout", "stderr"), run, counts, added, tracked
     )
-    scan_time, found = _fingerprints(record["transcript"], run, counts, set(), tracked)
+    scan_time, found, head_projection = _fingerprints(
+        record["transcript"], run, counts, set(), tracked
+    )
     # Every eligible lane is additive. Losing a base finding requires investigation.
     require(base_time <= scan_time and known.items() <= found.items(), "lost baseline finding")
     reviews = fields(result["dispositions"], *found)
@@ -663,17 +680,18 @@ def _scan(trust: Trust, record: Object, binding: Object, run: Object) -> list[di
             any(c.isalpha() for c in decision["investigation"]),
             "missing finding investigation",
         )
-    return [known, found]
+    return [known, found], [base_projection, head_projection]
 
 
 def _assurance(trust: Trust, records: Object, binding: Object, run: Object) -> str:
     _doctor(records["doctor"], binding)
     _audit(records["vulnerability-audit"], binding, run)
     _bandit(trust, records["static-analysis"], binding, run)
-    tracked = _scan(trust, records["secret-scan"], binding, run)
-    all_files = _scan(trust, records["all-files-scan"], binding, run)
-    for subset, complete in zip(tracked, all_files, strict=True):
-        require(subset.items() <= complete.items(), "all-files scan omitted tracked finding")
+    tracked, _ = _scan(trust, records["secret-scan"], binding, run)
+    all_files, projected = _scan(trust, records["all-files-scan"], binding, run)
+    # Reconcile in both directions, separately on the base and the candidate.
+    # Additional untracked results still need their own independent dispositions.
+    same(tracked, projected, "inconsistent tracked findings across scan scopes")
     return digest([tracked, all_files])
 
 

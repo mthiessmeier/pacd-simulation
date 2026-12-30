@@ -455,3 +455,42 @@ def test_retrospective_judgments_cannot_be_dropped_or_reissued(
         del campaign["judgments"]
     with pytest.raises(ValueError, match="retrospective evidence"):
         queue.dashboard(s, h, raw, plan)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("key", ["R-MD-086", "R-EC-099"])
+def test_historical_reviews_cannot_be_reassigned(queue: ModuleType, key: str) -> None:
+    s, h, raw, _ = records(queue)
+    row = queue.source(raw)[key]
+    campaign = next(c for c in h if c["head"].startswith("e8894df0"))
+    if key not in campaign["advanced"]:
+        campaign["advanced"].append(key)
+    item = next(x for x in s["recommendations"] if x["id"] == "R-MD-086")
+    binding = {k: campaign[k] for k in ("head", "tree", "base")}
+    binding.update(id=key, criterion_sha256=queue.evidence_hash(key, row))
+    item.update(
+        binding,
+        qualified=False,
+        package="Routine · unrestricted",
+        evidence_sha256=campaign["digest"],
+    )
+    for proof in item["proofs"].values():
+        proof.update(binding)
+    campaign["verified_scope"] = copy.deepcopy(list(item["proofs"].values()))
+    s["technical"][key] = campaign["head"]
+    s["recommendations"] = [item]
+    with pytest.raises(ValueError, match="reassigned"):
+        queue.verify_recommendations(s, {key: row}, {c["head"]: c for c in h}, set())
+
+
+@pytest.mark.negative
+def test_integrated_decision_must_keep_its_exact_roster(queue: ModuleType) -> None:
+    s, h, raw, plan = records(queue)
+    campaign = next(c for c in s["campaigns"] if c["pr"] == 48)
+    approved = campaign["advanced"]
+    assert "R-MD-007" in s["accepted"] and "R-MD-007" not in approved
+    approved[approved.index("R-MD-082")] = "R-MD-007"
+    approved.sort()
+    assert len(approved) == 14 and set(approved) <= set(s["accepted"])
+    with pytest.raises(ValueError, match="integrated decisions"):
+        queue.dashboard(s, h, raw, plan)

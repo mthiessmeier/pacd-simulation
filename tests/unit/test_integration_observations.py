@@ -366,3 +366,28 @@ def test_signed_but_unrelated_review_material(
     f.receipts = f.issue()
     with pytest.raises(ValueError, match="mismatched evidence attachment"):
         f.verify()
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "observed_at",
+        "event",
+        "inventory",
+        "demonstration",
+        "repository_id",
+        "principal",
+        "operation",
+        "result",
+    ],
+)
+def test_incomplete_readback_stops_before_application_is_confirmed(
+    f: Fixture, missing: str
+) -> None:
+    h = Harness(f)
+    claim = h.source["evidence"]["protected-readback"]
+    actual = read(f, claim["evidence"])
+    del actual[missing]
+    claim["evidence"] = f.store(actual)
+    _commission(h)

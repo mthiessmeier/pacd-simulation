@@ -268,7 +268,7 @@ class Reservations:
         """Publish the independent completion record once. A partial write stops commissioning."""
         _direct(self.root)
         request = wire(_artifact(trust, source["preparation"]))
-        completion = wire(_artifact(trust, source["completion"]))
+        completion = fields(wire(_artifact(trust, source["completion"])), "reservation", "receipt")
         marker = self.root / f"{REPOSITORY_ID}-bootstrap"
         require(
             _bytes(marker) == _artifact(trust, completion["reservation"]), "missing reservation"
@@ -284,7 +284,9 @@ class Reservations:
     def bootstrap_witness(self, repository_id: int) -> str:
         _direct(self.root)
         require(repository_id == REPOSITORY_ID, "wrong repository")
-        completion = wire(_bytes(self.root / f"{repository_id}-completed"))
+        completion = fields(
+            wire(_bytes(self.root / f"{repository_id}-completed")), "reservation", "receipt"
+        )
         marker = wire(_bytes(self.root / f"{repository_id}-bootstrap"))
         same(digest(marker), completion["reservation"], "bootstrap witness drift")
         require(

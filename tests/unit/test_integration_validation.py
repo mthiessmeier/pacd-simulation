@@ -876,10 +876,22 @@ def test_fingerprint_dispositions(f: Fixture, case: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "case", ["investigated", "unreviewed", "relabeled", "all-files-omission", "reviewer-drift"]
+    "case",
+    [
+        "investigated",
+        "unreviewed",
+        "relabeled",
+        "all-files-omission",
+        "reviewer-drift",
+        "tracked-omission",
+        "untracked",
+        "alias",
+    ],
 )
 def test_new_fingerprint_requires_investigation_in_each_run(f: Fixture, case: str) -> None:
-    path = "tests/unit/test_a.py"
+    path = {"alias": "tests/unit/TEST_A.py", "untracked": "local/example.txt"}.get(
+        case, "tests/unit/test_a.py"
+    )
     kind = "Secret Keyword"
     key = f.digest([path, kind, "3" * 40])
     for role in ("validation", "behavior", "compatibility"):
@@ -887,6 +899,8 @@ def test_new_fingerprint_requires_investigation_in_each_run(f: Fixture, case: st
             continue
         proof = f.bodies[role] if role == "validation" else f.bodies[role]["rerun"]
         for name in ("secret-scan", "all-files-scan"):
+            if name == "secret-scan" and case in {"tracked-omission", "alias", "untracked"}:
+                continue
             if name == "all-files-scan" and case == "all-files-omission":
                 continue
             row = entry(f, proof, name)
@@ -909,7 +923,7 @@ def test_new_fingerprint_requires_investigation_in_each_run(f: Fixture, case: st
                     investigation="Fixed test field name only",
                 )
             replace(f, proof, name, row)
-    if case == "investigated":
+    if case in {"investigated", "untracked"}:
         f.attachments(f.binding, f.bodies)
         f.receipts = f.issue()
         assert len(f.verify()) == 64
@@ -1085,3 +1099,30 @@ def test_independent_inventory_reads_source_without_import(
     (tmp_path / ".python-version").write_bytes(b"3.0.0")
     with pytest.raises(ValueError, match="unreviewed analyzer"):
         tool.measure(tmp_path.resolve())
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("scope", ["secret-scan", "all-files-scan"])
+@pytest.mark.parametrize("keep_candidate", [False, True])
+def test_scope_omissions_do_not_pass_with_three_matching_reports(
+    f: Fixture, scope: str, keep_candidate: bool
+) -> None:
+    for role in ("validation", "behavior", "compatibility"):
+        proof = f.bodies[role] if role == "validation" else f.bodies[role]["rerun"]
+        row = entry(f, proof, scope)
+        result = row["result"]
+        baseline = read(f, result["baseline"])
+        data = json.loads(baseline["transcript"]["stdout"])
+        data["results"].clear()
+        baseline["transcript"]["stdout"] = json.dumps(data)
+        result["baseline"] = f.store(baseline)
+        if keep_candidate:
+            next(iter(result["dispositions"].values()))["origin"] = "added"
+        else:
+            candidate = json.loads(row["transcript"]["stdout"])
+            candidate["results"].clear()
+            row["transcript"]["stdout"] = json.dumps(candidate)
+            result["dispositions"].clear()
+        replace(f, proof, scope, row)
+    f.attachments(f.binding, f.bodies)
+    reject(f, "inconsistent tracked findings across scan scopes")

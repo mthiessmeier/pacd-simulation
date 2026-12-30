@@ -1072,7 +1072,7 @@
       "base": "9a67f63373a721ffb064ebc3f76b37dc1948a485",
       "draft": true,
       "title": "Dedicated owner queue and integration bootstrap",
-      "checks": "On preview 216f4a1b, run 52712610463 passed lint and types but failed a canary substitution case with 1,488 unit tests passing. At 09:32 UTC, run 52720063610 on preview 719ecc3c had passed lint and types. The unit result was pending. Independent review found gaps in historical comparison, coverage inventory and dispatch confirmation. Keep the draft on hold. No GitHub approval or evidence check. Governance and workflow adoption require owner disposition. Check the PR for subsequent results."
+      "checks": "Run 52712610463 failed the canary substitution case on 216f4a1b with 1,488 unit passes. Run 52720063610 on 719ecc3c passed lint and types and had 1,558 unit passes. A malformed observation and an unexpected refusal reason failed two cases. Independent review identified gaps in historical comparison, coverage inventory, scan agreement and dispatch confirmation. Keep the draft on hold. No GitHub approval or evidence check. Governance and workflow adoption require owner disposition. See the draft for successor results."
     },
     {
       "number": 43,
@@ -1119,7 +1119,7 @@
     {
       "name": "Hosted checks",
       "state": "Implemented",
-      "evidence": "Both jobs passed on the recorded #51 preview. On #50, the earlier unit run failed. Lint and types passed on the successor. Main still uses the earlier workflow. The proposed digest is reserved for owner adoption.",
+      "evidence": "Both jobs passed on the recorded #51 preview. On the recorded #50 preview, lint and types passed and two unit cases failed. Main still uses the earlier workflow. The proposed digest is reserved for owner adoption.",
       "limit": "Pin the trusted producer and independently reject all non-success results."
     },
     {

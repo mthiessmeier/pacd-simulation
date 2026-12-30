@@ -197,7 +197,8 @@ the protected observer to enforce isolation and stop if this cannot be ensured.
   origin, `false-positive` determination and concrete investigation. Review
   every addition independently without recording raw candidate values.
   A verified, unexplained or lost finding blocks this additive route. The
-  all-files scope must include every tracked finding. Compare base and
+  tracked scan and the all-files results for Git paths must agree in both
+  directions, including the exact path spelling. Compare base and
   candidate fingerprints and lines across all three independent runs.
   Bind tracked findings to paths in the Git manifest and physical line
   counts derived from those exact blobs. A path introduced by this PR cannot
