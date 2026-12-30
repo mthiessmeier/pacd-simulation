@@ -33,7 +33,10 @@ captured digests and agree row for row. The declared schema determines which
 identity fields are present. Checks cover the run, seed, effective configuration,
 one-based sequence and, where recorded, capture interval, producer revision,
 scenario and condition. A retained failure manifest must agree with the capture.
-The reader checks file identities again after observing the ancestry.
+The reader checks each ancestor immediately. After reading later parents
+it rechecks earlier ownership, receipt absence, directory identity, terminal
+status and bound inputs before the final raw file checks. These checks
+detect changed evidence during cooperative reads. They cannot lock the store.
 
 A missing captured peer results in `retry_parent_unavailable`. Contradictory
 digests or incompatible records result in `retry_parent_binding_mismatch`.
@@ -85,3 +88,7 @@ project environment using the repository's isolated diagnostic fixtures.
   peers, disagreement under freshly captured digests and a second retry whose
   earliest ancestor failed after writing a manifest. Restoring the original
   files reproduces the previous report.
+* R-MD-112/113/117 also cover a three-slot chain. Withhold the first
+  attempt's marker, status or configuration while decoding the second.
+  The third must remain unallocated. Restore the exact original file
+  and verify the third independently for one completion in three slots.

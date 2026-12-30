@@ -377,6 +377,53 @@ def test_identical_bytes_substituted_after_decoding_still_change_the_file_identi
     assert command(*launch)["run_dir"]
 
 
+@pytest.mark.negative
+@pytest.mark.parametrize("missing", ["status.json", "canonical_config.json", "ownership.json"])
+def test_retry_rechecks_earlier_ancestor_custody_after_reading_later_peers(
+    isolated_workspace: IsolatedWorkspace, command: Command, missing: str
+) -> None:
+    ws = isolated_workspace
+    plan, pin = _plan(
+        ws, [("original", STATIC, None), ("retry", STATIC, "original"), ("next", STATIC, "retry")]
+    )
+    first, second, third = plan.attempts
+    original = _fail(ws, command, first.invocation_id, pin)
+    middle = _fail(ws, command, second.invocation_id, pin)
+    before = _inventory(original), _inventory(middle)
+    target = (
+        ws.root / "var/invocations" / first.invocation_id / missing
+        if missing == "ownership.json"
+        else original / missing
+    )
+    launch = _launch(ws, STATIC, third.invocation_id, *pin)
+    seen = []
+    with ExitStack() as held:
+
+        def withdraw(
+            peers: Mapping[str, bytes], schema: pa.Schema, count: int
+        ) -> tuple[dict[str, object], ...]:
+            rows = decode_failed_peers(peers, schema, count)
+            seen.append(rows[0]["run_id"])
+            if seen[-1] == middle.name:
+                held.enter_context(_withheld(ws, target))
+            return rows
+
+        with patch.object(attempt_evidence, "decode_failed_peers", withdraw):
+            denial = command(*launch, code=2)
+        assert seen == [original.name, middle.name] and not target.exists()
+        assert "Retry parent evidence unavailable" in denial["reason"]
+        assert not (ws.root / "var/invocations" / third.invocation_id).exists()
+    assert target.is_file()
+    run = command(*launch)["run_dir"]
+    assert command("verify", run)["valid"]
+    report = command("metrics", *pin)
+    assert [row["status"] for row in report["attempts"]] == ["FAILED", "FAILED", "COMPLETED"]
+    assert all(row["metrics"] is None for row in report["attempts"][:2])
+    assert report["completion_fraction"]["denominator"] == 3
+    assert report["completion_fraction"]["numerator"] == 1
+    assert (_inventory(original), _inventory(middle)) == before
+
+
 @pytest.mark.reproducibility
 def test_late_manifest_and_all_ancestors_are_checked_again_for_each_retry(
     isolated_workspace: IsolatedWorkspace, command: Command

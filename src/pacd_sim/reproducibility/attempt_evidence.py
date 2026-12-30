@@ -452,6 +452,29 @@ def _check_retry_capture(
         ) from error
 
 
+@dataclass(frozen=True)
+class _RetryObservation:
+    parent: PlannedAttempt
+    marker_hash: str
+    run: OwnedRun
+    failure: TerminalEvidence
+    prefix_binding: tuple[str, str] | None
+
+    def recheck(self, workspace: Path, plan_sha256: str) -> None:
+        key = self.parent.invocation_id
+        if (
+            read_ownership_marker(workspace, key)[1] != self.marker_hash
+            or direct_stat(receipt_path_for(workspace, key)) is not None
+            or directory_present(self.run.staging, self.run.identity)
+            or not directory_present(self.run.final, self.run.identity)
+            or unreceipted_terminal(
+                self.run, self.parent, plan_sha256=plan_sha256, prefix_binding=self.prefix_binding
+            )
+            != self.failure
+        ):
+            raise ValueError("Retry parent evidence changed during observation")
+
+
 def retry_parent_evidence(
     workspace: Path, plan: ComparisonPlan, attempt: PlannedAttempt, plan_sha256: str
 ) -> dict[str, object] | None:
@@ -465,6 +488,7 @@ def retry_parent_evidence(
         ancestors.append(current)
     proof: dict[str, object] | None = None
     identities: list[_StableParquetIdentity] = []
+    earlier: list[_RetryObservation] = []
     for parent in reversed(ancestors):
         marker, marker_hash = read_ownership_marker(workspace, parent.invocation_id)
         previous_hash = canonical_sha256(proof) if proof is not None else None
@@ -490,17 +514,10 @@ def retry_parent_evidence(
         if failure.status not in {"FAILED", "TIMED_OUT"}:
             raise ValueError("Retry requires a retained failed or timed-out parent")
         _check_retry_capture(run, parent, failure, identities)
-        if (
-            read_ownership_marker(workspace, parent.invocation_id)[1] != marker_hash
-            or direct_stat(receipt) is not None
-            or directory_present(run.staging, run.identity)
-            or not directory_present(run.final, run.identity)
-            or unreceipted_terminal(
-                run, parent, plan_sha256=plan_sha256, prefix_binding=prefix_binding
-            )
-            != failure
-        ):
-            raise ValueError("Retry parent evidence changed during observation")
+        observation = _RetryObservation(parent, marker_hash, run, failure, prefix_binding)
+        observation.recheck(workspace, plan_sha256)
+        if parent.attempt_id != attempt.retry_of:
+            earlier.append(observation)
         proof = {
             "attempt_id": parent.attempt_id,
             "invocation_id": parent.invocation_id,
@@ -511,6 +528,10 @@ def retry_parent_evidence(
             "status_sha256": failure.status_sha256,
             "failure_manifest_sha256": failure.manifest_sha256,
         }
+    # Decoding a later parent can outlive the first read of an earlier one's
+    # status, inputs or ownership. Keep the immediate check above as well.
+    for observation in reversed(earlier):
+        observation.recheck(workspace, plan_sha256)
     if any(not _parquet_identity_is_stable(identity) for identity in identities):
         raise ValueError("Retry parent raw evidence changed during observation")
     return proof
