@@ -2,6 +2,8 @@
 
 import copy
 import importlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -76,11 +78,22 @@ class Port:
             grant[self.fault] = None if self.fault != "expires" else f.stamp(f.now)
         return grant
 
-    def send(
+    @contextmanager
+    def dispatch_window(self, reservation: str) -> Iterator[None]:
+        assert (self.f.r.REPOSITORY_ID, self.role, reservation) in self.h.dispatches
+        if self.fault == "queued":
+            self.f.now += timedelta(seconds=100)
+        if self.fault == "queued-revocation":
+            self.h.revoked = True
+        if self.fault == "queued-suspension":
+            self.h.coordinator.suspend()
+        if self.fault == "queued-delete":
+            self.f.observation["custody"]["delete_branch_on_merge"] = True
+        yield
+
+    def send_now(
         self, reservation: str, method: str, path: str, body: bytes, expires: datetime
     ) -> dict[str, Any]:
-        if self.fault == "queued":
-            self.f.now = expires
         if self.f.now >= expires:
             raise ValueError("expired in transport")
         self.sent.append((reservation, method, path, body))
@@ -226,6 +239,9 @@ def test_app_dispatch_and_post_check(pair: tuple[Harness, Port, Port]) -> None:
         "drift",
         "scope",
         "suspend",
+        "queued-revocation",
+        "queued-suspension",
+        "queued-delete",
         "check",
         "long",
         "active",
@@ -257,6 +273,21 @@ def test_effect_refusal(pair: tuple[Harness, Port, Port], operation: str, fault:
         assert m.sent == []
 
 
+def interrupted_snapshot(h: Harness) -> Any:
+    """Model a replica that has the last witnessed intent but has not seen STOP yet."""
+    assert h.log.status()["stopped"]
+    ledger, witness = h.f.root / "replica-events", h.f.root / "replica-witness"
+    ledger.mkdir()
+    witness.mkdir()
+    replica = type(h.log)(ledger, witness, h.log.pin)
+    history: list[dict[str, Any]] = []
+    for entry in h.log.history():
+        history = replica.append(history, entry["event"], entry["utc"], entry["record"])
+    assert replica.history() == h.log.history()
+    assert replica.status()["inspect_before_retry"] and not replica.stopped()
+    return replica
+
+
 @pytest.mark.negative
 @pytest.mark.parametrize("op", ["publish", "merge"])
 def test_no_retry_even_in_uncertain_state(pair: tuple[Harness, Port, Port], op: str) -> None:
@@ -266,8 +297,11 @@ def test_no_retry_even_in_uncertain_state(pair: tuple[Harness, Port, Port], op: 
     with pytest.raises(KeyboardInterrupt):
         h.execute()
     assert h.log.status()["inspect_before_retry"]
-    with pytest.raises(FileExistsError):
+    with pytest.raises(ValueError, match="suspended installation"):
         (port.service.publish if port is p else port.service.merge)(port.raw)
+    replica = replace(port.service, journal=interrupted_snapshot(h))
+    with pytest.raises(FileExistsError):
+        (replica.publish if port is p else replica.merge)(port.raw)
     assert len(port.sent) == 1
 
 
@@ -371,6 +405,7 @@ def test_routine_requires_witnessed_canary(pair: tuple[Harness, Port, Port], tam
         main=h.integrated_sha,
         pr=82,
         head=f.head,
+        head_ref_tip=f.head,
         parents=[old, f.head],
         tree=f.tree,
         merge_commit=h.integrated_sha,
@@ -422,6 +457,9 @@ def test_routine_requires_witnessed_canary(pair: tuple[Harness, Port, Port], tam
             deliver()
         assert h.log.status()["inspect_before_retry"]
         port.fault = ""
+        with pytest.raises(ValueError, match="suspended installation"):
+            (port.service.publish if port is p else port.service.merge)(port.raw)
+        restored = replace(restored, journal=interrupted_snapshot(h))
         retry = restored.publish if port is p else restored.merge
         with pytest.raises(ValueError, match="previously used dispatch"):
             retry(port.raw)

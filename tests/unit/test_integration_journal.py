@@ -38,6 +38,7 @@ def test_durable_history(j: tuple[ModuleType, Any]) -> None:
     package, store = j
     assert store.status() == dict(
         event="stage-one",
+        stopped=False,
         tip="1" * 64,
         sequence=0,
         authority_granted=False,

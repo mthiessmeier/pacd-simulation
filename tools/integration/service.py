@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .attest import canonical
-from .bootstrap import preparation, trial_evidence, verify_completion
+from .bootstrap import application_expiry, preparation, trial_evidence, verify_completion
 from .controller import (
     _artifact,
     _bundle,
@@ -135,6 +136,7 @@ class EvidenceService:
             request["enrollment"] == trust.pin and self.reader.current(trust.pin) is True,
             "revoked or foreign enrollment",
         )
+        self.journal.require_open()
         state = recover(trust, self.journal)
         require(
             state["event"] == "challenge" and state["tip"] == request["challenge_tip"],
@@ -161,6 +163,7 @@ class EvidenceService:
         )
         require(self.reader.current(trust.pin) is True, "revoked before result")
         same(self.journal.status()["tip"], state["tip"], "moved journal")
+        self.journal.require_open()
         # The remote observations may consume what remained of the signed window.
         now = self.clock()
         require(
@@ -203,19 +206,35 @@ class Reservations:
             and trust.vault not in self.root.parents,
             "shared reservation storage",
         )
-        now = clock()
-        subject_digest = preparation(trust, request, now)
+        request = wire(canonical(request))
+        started = clock()
+        subject_digest = preparation(trust, request, started)
+        # Consume before the first external read. Even a timeout on that read
+        # leaves a durable incident, without a usable application permit.
+        intent = self.root / f"{REPOSITORY_ID}-attempted"
+        command = canonical(dict(request=digest(request), started=stamp(started)))
+        _new(intent, command)
         same(digest(current_settings()), request["backup"], "settings changed after backup")
+        same(digest(current_settings()), request["backup"], "settings changed at reservation")
+        now = clock()
+        require(started <= now, "bootstrap clock regressed")
+        same(preparation(trust, request, now), subject_digest, "preparation changed")
         marker = self.root / f"{REPOSITORY_ID}-bootstrap"
+        expires = application_expiry(trust, request)
         payload = canonical(
-            dict(subject=subject_digest, request=digest(request), reserved_at=stamp(now))
+            dict(
+                subject=subject_digest,
+                request=digest(request),
+                reserved_at=stamp(now),
+                expires=expires,
+            )
         )
         _new(marker, payload)
-        same(digest(current_settings()), request["backup"], "settings changed at reservation")
-        same(preparation(trust, request, clock()), subject_digest, "preparation changed")
+        require(_bytes(intent) == command, "lost bootstrap attempt")
         require(_bytes(marker) == payload, "lost bootstrap witness")
         key = _retain(trust, wire(payload))
         _new(self.root / f"{REPOSITORY_ID}-ready", key.encode("ascii"))
+        require(now <= clock() < instant(expires), "expired bootstrap permit")
         return key
 
     def complete_bootstrap(self, trust: Trust, source: Object, now: datetime) -> None:
@@ -286,7 +305,13 @@ class Reservations:
         return self._read(repository_id, role, reservation)
 
 
-def reconcile(trust: Trust, journal: Journal, tip: str, read: Callable[[int], Object]) -> Object:
+def reconcile(
+    trust: Trust,
+    journal: Journal,
+    tip: str,
+    readers: dict[str, Callable[[Object], bytes]],
+    clock: Callable[[], datetime],
+) -> Object:
     """Read-only reconciliation after a possibly effective merge. No retry or stage change."""
     state = recover(trust, journal)
     require(
@@ -306,8 +331,39 @@ def reconcile(trust: Trust, journal: Journal, tip: str, read: Callable[[int], Ob
         "no unresolved merge",
     )
     binding = pending[0]["record"]["binding"]
-    after = wire(canonical(read(binding["pr"])))
-    require(isinstance(after, dict), "unavailable readback")
+    fields(readers, "administration", "recovery")
+    started = clock()
+    request = dict(
+        kind="reconcile",
+        repository_id=REPOSITORY_ID,
+        enrollment=trust.pin,
+        tip=tip,
+        pr=binding["pr"],
+        base=binding["base"],
+        head=binding["head"],
+        requested=stamp(started),
+        nonce=secrets.token_hex(32),
+    )
+    snapshots: list[Object] = []
+    proofs: Object = {}
+    deadlines = []
+    for role in ("administration", "recovery"):
+        raw = readers[role](wire(canonical(request)))
+        answer = trust.receipt(
+            raw,
+            role,
+            request,
+            clock(),
+            maximum_age=POLICY["maximum_live_seconds"],
+            earliest=instant(request["requested"]),
+        )
+        result = fields(answer, "observation")["observation"]
+        require(type(result) is dict, "unavailable readback")
+        snapshots.append(result)
+        proofs[role] = digest(wire(raw))
+        deadlines.append(instant(wire(raw)["payload"]["expires"]))
+    after = snapshots[0]
+    same(after, snapshots[1], "inconsistent merge observations")
     result = "unresolved"
     if after.get("merged") is True:
         integrated = after["merge_commit"]
@@ -337,6 +393,18 @@ def reconcile(trust: Trust, journal: Journal, tip: str, read: Callable[[int], Ob
         require(not any(e["event"] == "post-check" for e in pending), "contradictory merge")
         result = "observed-unmerged"
     snapshot = digest(after)
-    same(snapshot, digest(read(binding["pr"])), "inconsistent merge observations")
     same(recover(trust, journal), state, "recovery changed")
-    return dict(tip=tip, observation=snapshot, outcome=result, retry=False, authority_granted=False)
+    now = clock()
+    require(
+        started <= now < min(deadlines)
+        and (now - started).total_seconds() < POLICY["maximum_live_seconds"],
+        "expired recovery readback",
+    )
+    return dict(
+        tip=tip,
+        observation=snapshot,
+        attestations=proofs,
+        outcome=result,
+        retry=False,
+        authority_granted=False,
+    )

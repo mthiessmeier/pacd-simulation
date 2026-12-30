@@ -105,12 +105,14 @@ def _audit(
     result = dict(
         mode="offline",
         event=state["event"],
+        stopped=state["stopped"],
         sequence=state["sequence"],
         tip=tip,
         authority_granted=False,
         retry=False,
     )
     if action == "packet":
+        journal.require_open()
         require(state["event"] == "challenge", "no pending challenge")
         row = journal.history()[-1]
         same(row["digest"], tip, "moved challenge")

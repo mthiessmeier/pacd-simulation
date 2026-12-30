@@ -3,6 +3,7 @@
 import copy
 import importlib
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -206,6 +207,20 @@ def test_reject_unproved_preparation(sample: Harness, fault: str) -> None:
         sample.b.preparation(f.trust, request, f.now)
 
 
+def observers(
+    h: Harness, read_pr: Callable[[int], Document]
+) -> dict[str, Callable[[Document], bytes]]:
+    def reader(role: str) -> Callable[[Document], bytes]:
+        def read_subject(subject: Document) -> bytes:
+            return h.f.sign(
+                role, subject, dict(observation=read_pr(subject["pr"])), issued=h.f.stamp(h.f.now)
+            )
+
+        return read_subject
+
+    return {r: reader(r) for r in ("administration", "recovery")}
+
+
 @pytest.mark.negative
 @pytest.mark.parametrize("state", ["merged", "unmerged", "drift", "unknown", "stale-tip"])
 def test_interrupted_merge_reconciles_without_retry(sample: Harness, state: str) -> None:
@@ -236,10 +251,13 @@ def test_interrupted_merge_reconciles_without_retry(sample: Harness, state: str)
                 f.trust,
                 h.log,
                 tip if state == "drift" else f.digest("stale"),
-                lambda pr: next(answers),
+                observers(h, lambda pr: next(answers)),
+                lambda: f.now,
             )
     else:
-        outcome = service.reconcile(f.trust, h.log, tip, lambda pr: observation)
+        outcome = service.reconcile(
+            f.trust, h.log, tip, observers(h, lambda pr: observation), lambda: f.now
+        )
         assert outcome["outcome"] == ("unresolved" if state == "unknown" else "observed-" + state)
         assert not outcome["retry"] and not outcome["authority_granted"]
     assert h.log.status() == before and h.calls == ["publish", "merge"]
@@ -314,7 +332,7 @@ def test_ambiguous_outcome_requires_distinct_hosted_results(sample: Harness) -> 
     h.after["hosted"]["jobs"][0]["id"] = f.observation["hosted"]["jobs"][0]["id"]
     with pytest.raises(ValueError, match="reused hosted"):
         importlib.import_module("integration.service").reconcile(
-            f.trust, h.log, h.log.status()["tip"], h.integrated
+            f.trust, h.log, h.log.status()["tip"], observers(h, h.integrated), lambda: f.now
         )
     assert h.calls == ["publish", "merge"]
 
@@ -582,7 +600,9 @@ def test_packet_expiry_during_admission_precedes_any_effect(
 
 
 @pytest.mark.negative
-@pytest.mark.parametrize("fault", ["production", "replayed", "passed", "mistargeted", "reused"])
+@pytest.mark.parametrize(
+    "fault", ["production", "replayed", "passed", "mistargeted", "reused", "reason", "prior"]
+)
 def test_precommission_trial_requires_distinct_protected_observations(
     sample: Harness, fault: str
 ) -> None:
@@ -598,6 +618,10 @@ def test_precommission_trial_requires_distinct_protected_observations(
         item = read(f, refs[case])
         if fault == "replayed" and case == "replay":
             item["packet"] = f.digest("new packet")
+        elif fault == "reason" and case == "replay":
+            item["reason"] = "unavailable"
+        elif fault == "prior" and case == "replay":
+            item["prior_event"] = f.digest("unrelated")
         elif fault == "passed" and case == "failed":
             item["result"] = "success"
         elif fault == "mistargeted" and case == "incomplete":
@@ -688,7 +712,9 @@ def test_expiry_during_last_observation(sample: Harness, monkeypatch: pytest.Mon
 
 
 @pytest.mark.negative
-@pytest.mark.parametrize("case", ["actor", "settings", "recovery", "duplicate", "rules"])
+@pytest.mark.parametrize(
+    "case", ["actor", "settings", "recovery", "duplicate", "rules", "delete", "elevated"]
+)
 def test_first_install_needs_recoverable_baseline(sample: Harness, case: str) -> None:
     f = sample.f
     request = read(f, sample.source["preparation"])
@@ -702,6 +728,10 @@ def test_first_install_needs_recoverable_baseline(sample: Harness, case: str) ->
             snapshot["actors"][1]["permission"] = "pull"
         case "duplicate":
             snapshot["actors"].append(snapshot["actors"][0])
+        case "delete":
+            snapshot["settings"]["delete_branch_on_merge"] = True
+        case "elevated":
+            snapshot["actors"].append(dict(id=f.spec["people"]["behavior"], permission="admin"))
         case "rules":
             snapshot["effective"].append({"type": "update"})
     with pytest.raises(ValueError):
@@ -727,3 +757,146 @@ def test_wrong_workflow_on_trusted_publisher_is_a_separate_trial(
     claim["evidence"] = f.store(item)
     with pytest.raises(ValueError):
         sample.b._demonstrations(f.trust, source, f.now, f.now - timedelta(seconds=5))
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["timeout", "mismatch", "clock"])
+def test_first_bootstrap_read_failure_spends_attempt(sample: Harness, fault: str) -> None:
+    f = sample.f
+    folder = f.root / "independent-owner"
+    folder.mkdir()
+    store = importlib.import_module("integration.service").Reservations(folder)
+    request = read(f, sample.source["preparation"])
+    baseline = read(f, request["backup"])
+    now = f.now
+
+    def read_settings() -> Document:
+        if fault == "timeout":
+            raise TimeoutError
+        if fault == "mismatch":
+            return dict(baseline, main=f.head)
+        f.now += timedelta(seconds=100)
+        return baseline
+
+    with pytest.raises((ValueError, TimeoutError)):
+        store.reserve_bootstrap(f.trust, request, read_settings, lambda: f.now)
+    assert not list(folder.glob("*-ready"))
+    with pytest.raises(FileExistsError):
+        store.reserve_bootstrap(f.trust, request, lambda: baseline, lambda: now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["administration", "recovery"])
+def test_approval_must_cover_actual_application(sample: Harness, role: str) -> None:
+    h, f = sample, sample.f
+    source = copy.deepcopy(h.source)
+    request = read(f, source["preparation"])
+    original = read(f, request["approvals"][role])["payload"]
+    expires = f.stamp(f.now - timedelta(seconds=15))
+    raw = f.sign(
+        role, original["subject"], original["details"], issued=original["issued"], expires=expires
+    )
+    request["approvals"][role] = f.hash(h.archive(raw))
+    source["preparation"] = f.store(request)
+    completion = read(f, source["completion"])
+    reserved = read(f, completion["reservation"])
+    reserved.update(request=source["preparation"], expires=expires)
+    assert (
+        h.b.preparation(f.trust, request, f.t.instant(reserved["reserved_at"]))
+        == reserved["subject"]
+    )
+    completion["reservation"] = f.store(reserved)
+    prior = read(f, completion["receipt"])["payload"]
+    subject = dict(prior["subject"], reservation=completion["reservation"])
+    fresh = f.sign("recovery", subject, prior["details"], issued=prior["issued"])
+    completion["receipt"] = f.hash(h.archive(fresh))
+    source["completion"] = f.store(completion)
+    with pytest.raises(ValueError, match="stale attestation"):
+        h.b.verify_completion(f.trust, source, request, f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["duplicate", "earlier", "late"])
+def test_read_only_reconciliation_needs_two_fresh_observers(sample: Harness, fault: str) -> None:
+    h, f = sample, sample.f
+    h.issue()
+    h.fail = "network"
+    with pytest.raises(ConnectionError):
+        h.coordinator.integrate(h.proofs)
+    status = h.log.status()
+    readers = observers(h, h.integrated)
+    recovery = readers["recovery"]
+
+    def stale(subject: Document) -> bytes:
+        if fault == "duplicate":
+            return readers["administration"](subject)
+        if fault == "earlier":
+            subject["nonce"] = f.digest("prior")
+        if fault == "late":
+            f.now += timedelta(seconds=91)
+        return recovery(subject)
+
+    readers["recovery"] = stale
+    with pytest.raises(ValueError):
+        importlib.import_module("integration.service").reconcile(
+            f.trust, h.log, status["tip"], readers, lambda: f.now
+        )
+    assert h.log.status() == status and h.calls == ["publish", "merge"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["clock", "journal", "manual"])
+def test_independent_stop_survives_outage(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    h, f = sample, sample.f
+    h.issue()
+    now = f.now
+    with monkeypatch.context() as patch:
+        if fault == "journal":
+
+            def outage(log: Any) -> None:
+                raise OSError("witness unavailable")
+
+            patch.setattr(type(h.log), "history", outage)
+        else:
+            f.now -= timedelta(minutes=4)
+        with pytest.raises((ValueError, OSError)):
+            if fault == "manual":
+                h.coordinator.suspend()
+            else:
+                h.coordinator.integrate(h.proofs)
+    f.now = now
+    reopened = type(h.log)(h.log.ledger, h.log.witness, h.log.pin)
+    status = reopened.status()
+    assert status["stopped"] and status["inspect_before_retry"]
+    with pytest.raises(ValueError, match="suspended installation"):
+        h.coordinator.integrate(h.proofs)
+    assert h.calls == ["publish"]
+
+
+@pytest.mark.negative
+def test_vault_outage_does_not_strand_incident(
+    sample: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h, f = sample, sample.f
+    h.issue()
+    h.fail = "network"
+
+    def unavailable(trust: Any, detail: Document) -> None:
+        assert detail["attempt"] == "merge"
+        raise OSError("not safe to include")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(h.c, "_retain", unavailable)
+        with pytest.raises(ConnectionError):
+            h.coordinator.integrate(h.proofs)
+    incident = h.log.history()[-1]["record"]
+    assert "inline" in incident and b"not safe" not in f.canonical(incident)
+    status = h.log.status()
+    result = importlib.import_module("integration.service").reconcile(
+        f.trust, h.log, status["tip"], observers(h, h.integrated), lambda: f.now
+    )
+    assert result["outcome"] == "observed-merged"
+    assert not result["retry"] and not result["authority_granted"]
+    assert h.log.status() == status and h.calls == ["publish", "merge"]

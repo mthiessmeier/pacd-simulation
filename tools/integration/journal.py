@@ -82,6 +82,33 @@ class Journal:
     witness: Path
     pin: str
 
+    def stop(self) -> None:
+        """A separate create-only veto needs neither a working clock nor a readable ledger."""
+        written = False
+        for folder in (self.witness, self.ledger):
+            try:
+                _direct(folder)
+                _new(folder / "STOP", canonical(dict(enrollment=self.pin, suspended=True)))
+            except FileExistsError:
+                pass  # Even an incomplete marker denies authority.
+            except (OSError, ValueError):
+                continue
+            written = True
+        require(written, "cannot witness stop")
+
+    def stopped(self) -> bool:
+        for folder in (self.witness, self.ledger):
+            _direct(folder)
+            try:
+                (folder / "STOP").lstat()
+            except FileNotFoundError:
+                continue
+            return True
+        return False
+
+    def require_open(self) -> None:
+        require(not self.stopped(), "suspended installation")
+
     def history(self) -> list[Object]:
         _direct(self.ledger)
         _direct(self.witness)
@@ -94,7 +121,7 @@ class Journal:
         )
 
         def names(d: Path) -> list[str]:
-            return sorted(p.name for p in d.iterdir())
+            return sorted(p.name for p in d.iterdir() if p.name != "STOP")
 
         first = names(self.ledger)
         require(first == names(self.witness), "unwitnessed or truncated operation")
@@ -130,6 +157,8 @@ class Journal:
     def append(self, history: list[Object], event: str, utc: str, record: Object) -> list[Object]:
         require(canonical(history) == canonical(self.history()), "stale operation")
         _check(history[-1]["event"] if history else "stage-one", event)
+        if event != "suspended":
+            self.require_open()
         when = instant(utc)
         require(not history or when >= instant(history[-1]["utc"]), "clock regressed")
         seq = len(history) + 1
@@ -157,11 +186,14 @@ class Journal:
         """Read-only recovery. Ambiguous effects always require investigation."""
         history = self.history()
         state = history[-1]["event"] if history else "stage-one"
+        stopped = self.stopped()
         return dict(
+            stopped=stopped,
             event=state,
             tip=history[-1]["digest"] if history else self.pin,
             sequence=len(history),
             authority_granted=False,
-            inspect_before_retry=state in {"publishing", "merging", "recording", "suspended"},
+            inspect_before_retry=stopped
+            or state in {"publishing", "merging", "recording", "suspended"},
             pending_post_merge=state == "post-check",
         )

@@ -329,6 +329,9 @@ class Fixture:
             in_flight=[],
             exclusive_executor=True,
             executor=11,
+            delete_branch_on_merge=False,
+            administrators=sorted([self.r.OWNER, self.spec["people"]["recovery"]]),
+            maintainers=[],
         )
         self.collect_base()
         self.binding = self.subject()

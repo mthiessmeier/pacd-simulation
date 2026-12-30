@@ -19,7 +19,7 @@ from .rules import (
     verify_rules,
 )
 from .scope import POLICY, POLICY_HASH, digest, oid, sha
-from .trust import MAX_BYTES, Trust, fields, instant, rehash, same, wire
+from .trust import MAX_BYTES, Trust, fields, instant, rehash, same, stamp, wire
 
 ACTIVATION = ("architecture", "behavior", "compatibility", "failure", "authority", "administration")
 
@@ -99,6 +99,7 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
     ids: set[str] = set()
     packets: set[str] = set()
     original = ""
+    original_event = ""
     for case, state in (
         ("complete", "passed"),
         ("failed", "failed"),
@@ -118,6 +119,7 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
         )
         if case == "complete":
             original = packet
+            original_event = event
         previous = when
         ids.add(event)
         packets.add(packet)
@@ -137,6 +139,13 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
                 regression=state,
                 check=probe["check"] if case == "complete" else None,
                 result="success" if case == "complete" else "denied",
+                reason={
+                    "complete": "all-gates-passed",
+                    "failed": "regression-failed",
+                    "incomplete": "regression-missing",
+                    "replay": "packet-already-used",
+                }[case],
+                prior_event=original_event if case == "replay" else None,
                 required=False,
                 production_effects=[],
             ),
@@ -152,6 +161,9 @@ def custody(spec: Object) -> Object:
         in_flight=[],
         exclusive_executor=True,
         executor=spec["apps"]["executor"],
+        delete_branch_on_merge=False,
+        administrators=sorted(spec["people"][r] for r in ("administration", "recovery")),
+        maintainers=[],
     )
 
 
@@ -173,6 +185,7 @@ def _baseline(backup: Object, spec: Object) -> None:
         settings["default_branch"] == MAIN.removeprefix("refs/heads/")
         and settings["branch_protection"] is None
         and settings["allow_merge_commit"] is True
+        and settings["delete_branch_on_merge"] is False
         and all(
             type(v) is bool for k, v in settings.items() if k.startswith(("allow_", "delete_"))
         ),
@@ -195,9 +208,10 @@ def _baseline(backup: Object, spec: Object) -> None:
         require(
             found.get(spec["people"][role]) == "admin", "missing administrative recovery access"
         )
-    require(
-        found.get(spec["people"]["developer"]) not in ("admin", "maintain"),
-        "privileged developer",
+    same(
+        sorted(k for k, v in found.items() if v in ("admin", "maintain")),
+        custody(spec)["administrators"],
+        "unexpected privileged actor",
     )
 
 
@@ -600,11 +614,12 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         target = REPOSITORY_ID
         if name == "protected-readback":
             actor, operation = "administration", "read-main-rules"
-            result = fields(doc.get("result"), "rulesets", "effective")
+            result = fields(doc.get("result"), "rulesets", "effective", "custody")
+            same(result["custody"], custody(spec), "unverified update custody")
             require(
                 all(
-                    type(items) is list and all(type(row) is dict for row in items)
-                    for items in result.values()
+                    type(result[key]) is list and all(type(row) is dict for row in result[key])
+                    for key in ("rulesets", "effective")
                 ),
                 "malformed commissioning readback",
             )
@@ -665,6 +680,15 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     same(_document(trust, request["probe"])["head"], head, "different verifier trial")
 
 
+def application_expiry(trust: Trust, request: Object) -> str:
+    """Only use alongside verified preparation receipts."""
+    deadlines = [
+        instant(wire(_receipt(trust, key))["payload"]["expires"])
+        for key in fields(request["approvals"], "administration", "recovery").values()
+    ]
+    return stamp(min(deadlines))
+
+
 def verify_completion(trust: Trust, source: Object, request: Object, when: datetime) -> None:
     """An approved plan cannot stand in for an observed, completed settings application."""
     spec = trust.config()
@@ -678,7 +702,12 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
     pin = preparation(trust, request, reserved_at)
     same(
         reservation,
-        dict(subject=pin, request=digest(request), reserved_at=reservation["reserved_at"]),
+        dict(
+            subject=pin,
+            request=digest(request),
+            reserved_at=reservation["reserved_at"],
+            expires=application_expiry(trust, request),
+        ),
         "wrong bootstrap reservation",
     )
     fields(completion, "reservation", "receipt")
@@ -704,7 +733,9 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
         ),
         "wrong completion observation",
     )
-    rules = fields(observation["result"], "rulesets", "effective")
+    same(preparation(trust, request, measured), pin, "expired application approval")
+    rules = fields(observation["result"], "rulesets", "effective", "custody")
+    same(rules["custody"], custody(spec), "unverified update custody")
     verify_rules(
         spec["apps"]["verifier"], spec["apps"]["executor"], rules["rulesets"], rules["effective"]
     )

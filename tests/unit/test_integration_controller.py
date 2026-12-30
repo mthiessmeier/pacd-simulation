@@ -53,6 +53,7 @@ class Harness:
             merged=True,
             pr=81,
             head=f.head,
+            head_ref_tip=f.head,
             parents=[f.base, f.head],
             tree=f.tree,
             merge_commit=self.integrated_sha,
@@ -183,6 +184,13 @@ class Harness:
                     event=f.digest("verification " + case),
                     regression={"failed": "failed", "incomplete": "missing"}.get(case, "passed"),
                     result="success" if case == "complete" else "denied",
+                    reason={
+                        "complete": "all-gates-passed",
+                        "failed": "regression-failed",
+                        "incomplete": "regression-missing",
+                        "replay": "packet-already-used",
+                    }[case],
+                    prior_event=f.digest("verification complete") if case == "replay" else None,
                     check=99 if case == "complete" else None,
                     required=False,
                     production_effects=[],
@@ -300,11 +308,7 @@ class Harness:
             "administration",
             "inspect-pending",
             repo,
-            auto_merge=[],
-            merge_queue=[],
-            in_flight=[],
-            exclusive_executor=True,
-            executor=f.spec["apps"]["executor"],
+            **f.observation["custody"],
         )
         record(
             "architecture",
@@ -402,6 +406,7 @@ class Harness:
             repo,
             rulesets=details,
             effective=effective,
+            custody=f.observation["custody"],
         )
 
         def denied(
@@ -576,6 +581,7 @@ class Harness:
                 subject=self.b.preparation(f.trust, request, reserved),
                 request=prepared,
                 reserved_at=f.stamp(reserved),
+                expires=f.stamp(f.now + timedelta(seconds=90)),
             )
         )
         subject = dict(
@@ -646,11 +652,9 @@ class Harness:
             "rulesets": details,
             "effective": effective,
             "custody": dict(
-                auto_merge=[],
-                merge_queue=[],
+                f.observation["custody"],
                 in_flight=[99] if self.fail == "competing" else [],
-                exclusive_executor=True,
-                executor=f.spec["apps"]["executor"],
+                delete_branch_on_merge=self.fail == "auto-delete",
             ),
             "live": True,
             "revoked": self.fail == "admin-revoke",
@@ -921,6 +925,7 @@ def test_bootstrap_does_not_self_authorize(h: Harness, case: str) -> None:
         "revoke",
         "admin-revoke",
         "competing",
+        "auto-delete",
         "wrong-app",
         "failed",
         "forged",
@@ -1057,6 +1062,7 @@ def test_executor_rechecks_without_a_second_write(h: Harness, case: str) -> None
         "head",
         "revoked",
         "unprotected",
+        "deleted",
         "squash",
         "pr",
         "recovery",
@@ -1086,6 +1092,8 @@ def test_post_merge_failure_suspends_without_history_rewrite(h: Harness, case: s
             h.revoked = True
         case "unprotected":
             h.after["protected"] = False
+        case "deleted":
+            h.after["head_ref_tip"] = None
         case "squash":
             h.after["method"] = "squash"
         case "pr":

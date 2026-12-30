@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -63,12 +64,16 @@ class Installation(Protocol):
 
     Bind the grant to this dispatch, suppress redirects and retries. Enforce
     the exact API origin, method and path again in the isolated transport.
-    Enforce the absolute expiry at actual dispatch, including after any queueing.
+    Finish all queueing before entering dispatch_window. Serialize that
+    window with revocation, repository changes and local suspension. The
+    immediate send must enforce expiry, keep the window until disposition
+    and never enqueue, forward or retry. If serialization fails, do not send.
     Do not reveal credentials, response text or arbitrary headers.
     """
 
     def grant(self, reservation: str) -> Object: ...
-    def send(
+    def dispatch_window(self, reservation: str) -> AbstractContextManager[None]: ...
+    def send_now(
         self, reservation: str, method: str, path: str, body: bytes, expires: datetime
     ) -> Object: ...
 
@@ -182,9 +187,10 @@ class Effect:
         same(actual, ids, "rule identity changed")
         return record, current
 
+    @contextmanager
     def _authorize(
         self, permit: Object, role: str, current: Object, record: Object, witness: str
-    ) -> tuple[datetime, datetime]:
+    ) -> Iterator[tuple[datetime, datetime]]:
         reservation = permit["reservation"]
         binding = record["binding"]
         grant = wire(canonical(self.app.grant(reservation)))
@@ -243,66 +249,76 @@ class Effect:
             self.reader.claim_dispatch(REPOSITORY_ID, role, reservation, ticket) is True,
             "unwitnessed or previously used dispatch",
         )
-        same(
-            self.reader.dispatch(REPOSITORY_ID, role, reservation), ticket, "dispatch witness drift"
-        )
-        # Even the independent ticket service may have blocked while evidence
-        # became unavailable. Fail closed with the ticket spent in that case.
-        recover(self.trust, self.journal)
-        same(
-            self.reader.canary(REPOSITORY_ID, role),
-            witness,
-            "canary witness changed during reservation",
-        )
-        # Replay may outlast a review or a hosted check. Read both again
-        # before the final clock and permit checks. The live repository
-        # rules remain responsible for atomic enforcement during the send.
-        if role == "verifier":
-            same(self.reader.check(binding["head"]), [], "conflicting check")
-        else:
-            _check_run(
-                self.reader, spec["apps"]["verifier"], binding, record["external"], record["check"]
+        with self.app.dispatch_window(reservation):
+            same(
+                self.reader.dispatch(REPOSITORY_ID, role, reservation),
+                ticket,
+                "dispatch witness drift",
             )
-        fresh = self.reader.observe(binding["pr"])
-        same(digest(fresh), binding["observation"], "dispatch changed during replay")
-        require(self.reader.current(self.trust.pin) is True, "revoked dispatch")
-        admin = wire(_artifact(self.trust, record["admin"]))["payload"]
-        tip = self.journal.history()[-1]
-        same(tip["digest"], reservation, "reservation drift")
-        live = timedelta(seconds=POLICY["maximum_live_seconds"])
-        windows = [(first, last)]
-        for start, duration in (
-            (tip["utc"], live),
-            (admin["subject"]["requested"], live),
-            (binding["challenge"]["issued"], timedelta(seconds=POLICY["maximum_receipt_seconds"])),
-        ):
-            issued = instant(start)
-            windows.append((issued, issued + duration))
-        now = self.clock()
-        require(first <= now < last, "expired grant")
-        for payload in [admin, *(wire(raw)["payload"] for raw in packets.values())]:
-            windows.append((instant(payload["issued"]), instant(payload["expires"])))
+            # Even the independent ticket service may have blocked while evidence
+            # became unavailable. Fail closed with the ticket spent in that case.
+            recover(self.trust, self.journal)
+            same(
+                self.reader.canary(REPOSITORY_ID, role),
+                witness,
+                "canary witness changed during reservation",
+            )
+            # Replay may outlast a review or a hosted check. Read both again
+            # before the final clock and permit checks. The live repository
+            # rules remain responsible for atomic enforcement during the send.
+            if role == "verifier":
+                same(self.reader.check(binding["head"]), [], "conflicting check")
+            else:
+                _check_run(
+                    self.reader,
+                    spec["apps"]["verifier"],
+                    binding,
+                    record["external"],
+                    record["check"],
+                )
+            fresh = self.reader.observe(binding["pr"])
+            same(digest(fresh), binding["observation"], "dispatch changed during replay")
+            require(self.reader.current(self.trust.pin) is True, "revoked dispatch")
+            admin = wire(_artifact(self.trust, record["admin"]))["payload"]
+            tip = self.journal.history()[-1]
+            same(tip["digest"], reservation, "reservation drift")
+            live = timedelta(seconds=POLICY["maximum_live_seconds"])
+            windows = [(first, last)]
+            for start, duration in (
+                (tip["utc"], live),
+                (admin["subject"]["requested"], live),
+                (
+                    binding["challenge"]["issued"],
+                    timedelta(seconds=POLICY["maximum_receipt_seconds"]),
+                ),
+            ):
+                issued = instant(start)
+                windows.append((issued, issued + duration))
+            now = self.clock()
+            require(first <= now < last, "expired grant")
+            for payload in [admin, *(wire(raw)["payload"] for raw in packets.values())]:
+                windows.append((instant(payload["issued"]), instant(payload["expires"])))
+                require(
+                    instant(payload["issued"]) <= now < instant(payload["expires"]),
+                    "expired dispatch proof",
+                )
             require(
-                instant(payload["issued"]) <= now < instant(payload["expires"]),
-                "expired dispatch proof",
+                0
+                <= (now - instant(admin["subject"]["requested"])).total_seconds()
+                < POLICY["maximum_live_seconds"]
+                and 0
+                <= (now - instant(record["binding"]["challenge"]["issued"])).total_seconds()
+                < POLICY["maximum_receipt_seconds"],
+                "expired authorization",
             )
-        require(
-            0
-            <= (now - instant(admin["subject"]["requested"])).total_seconds()
-            < POLICY["maximum_live_seconds"]
-            and 0
-            <= (now - instant(record["binding"]["challenge"]["issued"])).total_seconds()
-            < POLICY["maximum_receipt_seconds"],
-            "expired authorization",
-        )
-        permit_record(
-            self.trust,
-            self.journal,
-            permit,
-            event="publishing" if role == "verifier" else "merging",
-            now=now,
-        )
-        return max(a for a, _ in windows), min(b for _, b in windows)
+            permit_record(
+                self.trust,
+                self.journal,
+                permit,
+                event="publishing" if role == "verifier" else "merging",
+                now=now,
+            )
+            yield max(a for a, _ in windows), min(b for _, b in windows)
 
     def _canary(self, role: str, record: Object, reservation: str) -> str:
         """Use one immutable slot per service across every enrollment and restart."""
@@ -392,9 +408,10 @@ class Effect:
                 method, path = "PUT", prefix + f"/pulls/{binding['pr']}/merge"
                 body = dict(sha=binding["head"], merge_method="merge")
             payload = canonical(body)
-            earliest, expires = self._authorize(permit, role, current, record, witness)
-            require(earliest <= self.clock() < expires, "expired dispatch window")
-            result = self.app.send(reservation, method, path, payload, expires)
+            with self._authorize(permit, role, current, record, witness) as (earliest, expires):
+                self.journal.require_open()
+                require(earliest <= self.clock() < expires, "expired dispatch window")
+                result = self.app.send_now(reservation, method, path, payload, expires)
             if role == "verifier":
                 same(
                     result,

@@ -293,6 +293,7 @@ def _safe_post(value: Object) -> Object:
         merged=flag,
         pr=count,
         head=identifiers,
+        head_ref_tip=identifiers,
         parents=lambda v: type(v) is list and len(v) <= 2 and all(identifiers(p) for p in v),
         tree=identifiers,
         merge_commit=identifiers,
@@ -351,6 +352,7 @@ def _post_state(after: Object, binding: Object, integrated: str) -> None:
         "merged",
         "pr",
         "head",
+        "head_ref_tip",
         "parents",
         "tree",
         "merge_commit",
@@ -368,6 +370,7 @@ def _post_state(after: Object, binding: Object, integrated: str) -> None:
                 "merged",
                 "pr",
                 "head",
+                "head_ref_tip",
                 "parents",
                 "tree",
                 "merge_commit",
@@ -380,6 +383,7 @@ def _post_state(after: Object, binding: Object, integrated: str) -> None:
             integrated,
             True,
             binding["pr"],
+            binding["head"],
             binding["head"],
             binding["parents"],
             binding["integration_tree"],
@@ -601,7 +605,19 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
             )
         elif event == "suspended" and record["attempt"] != "revoke":
             failure = record["failure"]
-            detail = wire(_artifact(trust, record["detail"]))
+            if "inline" in record:
+                detail = fields(
+                    record["inline"],
+                    "attempt",
+                    "observed",
+                    "failure",
+                    "prior",
+                    "controller_line",
+                    "observations",
+                )
+                same(digest(detail), record["detail"], "changed fallback incident")
+            else:
+                detail = wire(_artifact(trust, record["detail"]))
             for observed in detail.get("observations", []):
                 wire(_artifact(trust, observed))
             same(
@@ -645,6 +661,7 @@ class Coordinator:
     clock: Callable[[], datetime] = _utc
 
     def _live(self) -> None:
+        self.journal.require_open()
         self.trust.config()
         require(
             self.trust.pin == self.journal.pin and self.services.current(self.trust.pin) is True,
@@ -670,8 +687,8 @@ class Coordinator:
     def _attempt(
         self, name: str, allowed: set[str], observations: list[str] | None = None
     ) -> Iterator[list[Object]]:
-        history = self.journal.history()
         try:
+            history = self.journal.history()
             self._live()
             state = history[-1]["event"] if history else "stage-one"
             require(state in allowed, "out-of-sequence request")
@@ -679,7 +696,11 @@ class Coordinator:
                 recover(self.trust, self.journal)
                 same(self.journal.history(), history, "changed admission history")
             yield history
-        except Exception as exc:
+        except BaseException as exc:
+            self.journal.stop()
+            if not isinstance(exc, Exception):
+                # Keep the interrupted transition for read-only reconciliation.
+                raise
             current = self.journal.history()
             failure, line = _cause(exc)
             notice = dict(
@@ -687,18 +708,20 @@ class Coordinator:
                 observed=current[-1]["event"] if current else "stage-one",
                 failure=failure,
             )
-            # A damaged vault must not prevent suspension. An absent detail
-            # object will deny evidence recovery even with an intact journal.
+            # Keep a bounded incident in the witnessed slot if the independent
+            # vault is temporarily unavailable. Never include exception text.
             detail = dict(
                 **notice,
                 prior=current[-1]["digest"] if current else self.trust.pin,
                 controller_line=line,
                 observations=observations or [],
             )
+            incident = dict(**notice, detail=digest(detail))
             try:
                 _retain(self.trust, detail)
-            finally:
-                self._append(current, "suspended", dict(**notice, detail=digest(detail)))
+            except (OSError, ValueError):
+                incident["inline"] = detail
+            self._append(current, "suspended", incident)
             raise
 
     def _read(self, history: list[Object], kind: str, main: str, observation: str) -> str:
@@ -932,6 +955,7 @@ class Coordinator:
 
     def suspend(self) -> None:
         """A local kill switch is available even with the remote authority offline."""
+        self.journal.stop()
         self._append(self.journal.history(), "suspended", {"attempt": "revoke"})
 
 
@@ -939,6 +963,7 @@ def permit_record(
     trust: Trust, journal: Journal, permit: Object, *, event: str, now: datetime
 ) -> Object:
     """Called inside the corresponding App service, never on the candidate runner."""
+    journal.require_open()
     history = journal.history()
     require(
         bool(history)
