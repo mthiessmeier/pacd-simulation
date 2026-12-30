@@ -1,5 +1,20 @@
 # PACD Environment Bootstrap — Work Log
 
+## Retry evidence and diagnostic recovery · December 30, 2026
+
+Continued #51 from its published faulting revision and preserved the local
+repair as its direct descendant. Tested both defenders and all three fault
+sites, including the successful retry and refusal of contradictory captures.
+Rechecked earlier retained ancestors after observing a later failure.
+Kept worker exception identity separate from the controlled outage and
+from every completed measurement.
+
+Bound the paired raw observation to the owned episode interval and matching
+configuration. Rechecked the completion snapshot after verification report
+assembly. Withheld a loss point when a completed repeat used an incompatible
+profile. These are diagnostic evidence checks. The original scope, accepted
+rows, disputed definitions and owner reservations remain unchanged.
+
 ## Observation quality and guarded recovery · December 22
 
 Reconstructed the reviewed passive delivery, isolated the successor and

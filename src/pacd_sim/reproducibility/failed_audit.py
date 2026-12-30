@@ -11,7 +11,7 @@ from pacd_sim.audit.writer import event_schema
 from pacd_sim.comparison import ComparisonInputs, PlannedAttempt
 from pacd_sim.constants import FAILED_REVIEW_CONTROLS, POLICY_UNAVAILABLE, REFUSED_ROLLBACK
 from pacd_sim.metrics.attempt_safety import reconstructed_safety, unresolved_safety
-from pacd_sim.metrics.execution_outcomes import execution_outcomes
+from pacd_sim.metrics.execution_outcomes import execution_outcomes, unresolved_execution_outcomes
 from pacd_sim.reproducibility.attempt_evidence import OwnedRun, TerminalEvidence
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.evidence_validation import (
@@ -175,6 +175,7 @@ def _reconstruct_raw(
     *,
     prefix: bool,
     terminal_error: dict[str, object] | None = None,
+    terminal_reason: str | None = None,
 ) -> tuple[tuple[dict[str, object], ...], str]:
     errors: list[str] = []
     peers = read_failed_peers(run.final, encoded_hashes, identities)
@@ -189,16 +190,17 @@ def _reconstruct_raw(
     rows = decode_failed_peers(peers, schema, len(expected))
     _validate_raw_row_semantics(identity_fields, config, rows, expected, schema, errors)
     if errors:
-        # A worker may report a refusal or exception at the scheduled recovery call. Preserve
-        # the original full-replay failure. Only the earlier rows can supply replayed outcomes.
+        # A worker can report an error at the scheduled review or recovery call.
+        # Preserve the original replay failure. Never treat the last row as replayed.
         if terminal_error is None or not prefix:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
-        observed = _last_rollback_failure(rows[-1], expected)
-        if observed is None:
+        failure = _last_worker_failure(rows[-1], expected, terminal_reason)
+        if failure is None:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
         # Check the final row envelope (including identities, source, tick and capture time)
         # and its narrow error payload. The failure itself remains a worker observation.
-        observed_shape = expected[-1] | {"outcome": "rollback_failed", "payload": observed}
+        outcome, observed = failure
+        observed_shape = expected[-1] | {"outcome": outcome, "payload": observed}
         envelope_errors: list[str] = []
         _validate_raw_row_semantics(
             identity_fields, config, rows, [*expected[:-1], observed_shape], schema, envelope_errors
@@ -206,28 +208,51 @@ def _reconstruct_raw(
         if envelope_errors:
             raise FailedAuditUnavailable("failed_raw_replay_mismatch")
         terminal_error.update(
-            kind=(
-                "worker_reported_rollback_refusal"
-                if "rollback" in observed
-                else "worker_reported_rollback_exception"
-            ),
             sequence=rows[-1]["sequence"],
             tick=rows[-1]["tick"],
             audit_action_id=rows[-1]["action_id"],
             entity_id=rows[-1]["entity_id"],
             raw_row_sha256=canonical_sha256(rows[-1]),
-            **observed,
         )
-        if "rollback" in observed:
+        if outcome != "rollback_failed":
+            request = observed["request_digest"]
+            terminal_error.update(
+                kind="worker_reported_review_exception",
+                outcome=outcome,
+                incident_id=canonical_sha256((run.run_id, rows[-1]["sequence"], request)),
+                request_digest=request,
+                error_type=observed["error_type"],
+                governor_available=None,
+                attempted_evaluations=None,
+            )
+        elif "rollback" in observed:
             reported = cast(dict[str, object], observed["rollback"])
             terminal_error.update(
+                kind="worker_reported_rollback_refusal",
                 execution_id=reported["execution_id"],
                 reported_residual_state_sha256=reported["restored_state_digest"],
+                **observed,
             )
+        else:
+            terminal_error.update(kind="worker_reported_rollback_exception", **observed)
     raw_hash = semantic_events_hash(rows)
     if any(not _parquet_identity_is_stable(identity) for identity in identities):
         raise FailedAuditUnavailable("terminal_evidence_changed")
     return rows, raw_hash
+
+
+def _last_worker_failure(
+    row: Mapping[str, object],
+    expected_rows: list[dict[str, object]],
+    reason: str | None,
+) -> tuple[str, dict[str, object]] | None:
+    """Use the same narrow terminal alternatives for a retry and its failure audit."""
+    rollback = _last_rollback_failure(row, expected_rows)
+    if rollback is not None:
+        return "rollback_failed", rollback
+    if reason == "RuntimeError":
+        return _last_review_exception(row, expected_rows)
+    return None
 
 
 def _last_rollback_failure(
@@ -479,6 +504,7 @@ def _reconstruct_prefix(
         terminal_error=terminal_error
         if include_execution_outcomes and terminal.status == "FAILED"
         else None,
+        terminal_reason=terminal.reason,
     )
     evidence: dict[str, object] = {
         "scope": "parent_retained_reconstructed_raw_prefix",
@@ -498,6 +524,14 @@ def _reconstruct_prefix(
             replayed_row_count=len(rows) - 1,
             replayed_prefix_semantic_sha256=semantic_events_hash(rows[:-1]),
         )
+        if terminal_error["kind"] == "worker_reported_review_exception":
+            # An exception name cannot distinguish a snapshot fault from a
+            # policy outage, prove dispatch or establish post-dispatch state.
+            reason = "failed_raw_replay_mismatch"
+            return unresolved_safety(reason) | {
+                "execution_outcomes": unresolved_execution_outcomes(reason)
+                | {"worker_error": terminal_error | {"evidence": evidence}}
+            }
         verified = execution_outcomes(rows[:-1], evidence, prefix=True, rollback_enabled=True)
         # A worker report cannot establish the resulting simulated state. Preserve all
         # whole-episode and safety exclusions and expose its distinct source explicitly.

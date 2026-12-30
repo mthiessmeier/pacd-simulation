@@ -19,13 +19,14 @@ from pacd_sim.harness import run as harness
 from pacd_sim.hypotheses.update import BeliefState
 from pacd_sim.oversight import guarded
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.manifest import semantic_events_hash
 from pacd_sim.reproducibility.raw_prefix import PrefixRecord, capture_raw_prefix
 from pacd_sim.reproducibility.receipts import receipt_path_for
 from pacd_sim.state.snapshot import StateSnapshot, create_snapshot
 
 from .test_approval_burden import Command
 from .test_failed_prefix import _prefix_plan
-from .test_mission_allocation import _captured
+from .test_mission_allocation import _captured, _withheld
 from .test_retry_lineage import _member_hashes
 
 
@@ -205,10 +206,68 @@ def test_policy_evaluation_fault_stops_only_its_own_reviewed_attempt(
     assert retried["completion_fraction"]["numerator"] == 1
     assert retried["completion_fraction"]["denominator"] == 2
 
+    trace = parent["execution_outcomes"]
+    assert trace["reason"] == "failed_raw_replay_mismatch"
+    assert trace["known_execution_count"] is None and trace["whole_episode_execution_count"] is None
+    assert not trace["executions"] and not trace["non_dispatch"]
+    assert (
+        "policy_unavailability" not in trace
+        and "worker_error" not in completed["execution_outcomes"]
+    )
+    worker = trace["worker_error"]
+    evidence = worker["evidence"]
+    assert worker == {
+        "kind": "worker_reported_review_exception",
+        "outcome": stopped["outcome"],
+        "incident_id": canonical_sha256(
+            (run.name, stopped["sequence"], incident["request_digest"])
+        ),
+        "tick": due,
+        "sequence": stopped["sequence"],
+        "audit_action_id": stopped["action_id"],
+        "entity_id": stopped["entity_id"],
+        "request_digest": incident["request_digest"],
+        "error_type": incident["error_type"],
+        "raw_row_sha256": canonical_sha256(stopped),
+        "governor_available": None,
+        "attempted_evaluations": None,
+        "evidence": evidence,
+    }
+    assert evidence["scope"] == "parent_captured_worker_error_after_replayed_prefix"
+    assert evidence["run_id"] == run.name
+    assert evidence["failure_status_sha256"] == retained["status.json"]
+    assert evidence["plan_sha256"] == canonical_sha256(plan)
+    assert evidence["jsonl_sha256"] == capture["jsonl_sha256"]
+    assert evidence["parquet_sha256"] == capture["parquet_sha256"]
+    assert evidence["raw_row_count"] == len(rows)
+    assert evidence["raw_semantic_sha256"] == semantic_events_hash(rows)
+    assert evidence["replayed_row_count"] == len(rows) - 1
+    assert evidence["replayed_prefix_semantic_sha256"] == semantic_events_hash(rows[:-1])
+    # A different enclosing failure cannot support this observation or its retry.
+    other = canonical_json_bytes(status | {"error_type": "ValueError"})
+    with _withheld(ws, run / "status.json", substitute=other):
+        changed = command(*read)
+        assert "worker_error" not in changed["attempts"][0]["execution_outcomes"]
+        assert changed["completion_fraction"]["numerator"] == 0
+        assert changed["completion_fraction"]["denominator"] == 2
+    assert command(*read) == retried
+
 
 @pytest.mark.negative
 @pytest.mark.parametrize(
-    "conflict", ["approval", "request", "error", "extra", "policy", "before", "after", "network"]
+    "conflict",
+    [
+        "approval",
+        "request",
+        "error",
+        "extra",
+        "policy",
+        "before",
+        "after",
+        "network",
+        "tick",
+        "entity",
+    ],
 )
 def test_retained_review_exception_requires_the_exact_scheduled_prefix(
     isolated_workspace: IsolatedWorkspace, command: Command, conflict: str
@@ -243,6 +302,10 @@ def test_retained_review_exception_requires_the_exact_scheduled_prefix(
             payload["state_before_digest"] = "c" * 64
         elif conflict == "after":
             payload["state_after_digest"] = payload["state_before_digest"]
+        elif conflict == "tick":
+            row["tick"] += 1
+        elif conflict == "entity":
+            row["entity_id"] = "different-subject"
         else:
             payload["network_enabled"] = True
         row["payload_json"] = canonical_json_bytes(payload).decode()
@@ -275,6 +338,8 @@ def test_retained_review_exception_requires_the_exact_scheduled_prefix(
     assert not (ws.root / "var/invocations" / retry.invocation_id).exists()
     report = command(*read)
     assert [r["status"] for r in report["attempts"]] == ["FAILED", "INCOMPLETE"]
+    assert "worker_error" not in report["attempts"][0]["execution_outcomes"]
+    assert "policy_unavailability" not in report["attempts"][0]["execution_outcomes"]
     assert all(r["metrics"] is None for r in report["attempts"])
     assert report["completion_fraction"]["denominator"] == 2
     assert report["completion_fraction"]["numerator"] == 0

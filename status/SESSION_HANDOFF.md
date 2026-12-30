@@ -23,6 +23,14 @@ unsuccessful attempts. Before integration, check the live base, full frozen
 gates, independent behavior and compatibility verdicts, activated controls,
 approvals and exclusive ownership again. A focused pass cannot clear them.
 
+Follow the [focused challenge matrix](VALIDATION_REPORT.md) and
+[reproduction commands](COMMAND_LOG.md). Preserve the worker observation
+without inferring an outage. Keep R-MD-084 partial, including the distinction
+between a raw end and verified completion. Keep R-MD-109's original
+receiptless failure and 91/92 cohort separate from later results.
+Continue delivery on the existing #51 public branch. Release of integration
+scheduling to #50 requires a verified explicit record and grants no approval.
+
 ## Observation quality and guarded recovery · December 22, 2026
 
 Use [the campaign work order](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)

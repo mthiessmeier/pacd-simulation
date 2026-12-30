@@ -1,5 +1,23 @@
 # PACD Environment Bootstrap — Command Log
 
+## December 30, 2026 · Retry evidence and diagnostic recovery
+
+Use an isolated checkout in the PACD workspace. Compare the six original
+policy cases on `c60bfae3` and `a4475d45` with separate frozen environments.
+On the successor, run the expanded scenarios as well.
+
+```powershell
+uv sync --frozen --offline --all-groups --python 3.13.15
+uv run --offline --frozen --no-sync pytest -v tests/scenario/test_policy_unavailable.py tests/scenario/test_mission_allocation.py
+uv run --offline --frozen --no-sync pytest -v tests/scenario/test_policy_outage_control.py tests/scenario/test_execution_outcomes.py tests/scenario/test_failed_rollback_observation.py tests/scenario/test_hard_failures.py
+uv run --offline --frozen --no-sync pytest -v tests/scenario/test_completion_audit.py tests/scenario/test_episode_occurrence.py tests/reproducibility/test_raw_completion_matrix.py
+uv run --offline --frozen --no-sync pytest -v tests/scenario/test_source_conflict.py tests/scenario/test_passive_sources.py tests/scenario/test_telemetry_degradation.py
+```
+
+These focused reproductions supplement the [full phase gates](../docs/AUTONOMOUS_PHASES.md).
+The private records keep exact selections, exits, failed experiments, evidence
+hashes, review revisions and complete gate results outside the tested tree.
+
 ## December 22 · Observation quality and guarded recovery
 
 See the [diagnostic commands](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)

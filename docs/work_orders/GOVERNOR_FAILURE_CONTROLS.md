@@ -47,6 +47,27 @@ absence of a completion receipt and a separately verified retry. The failed
 attempt remains visible. Its unreconstructed episode measurements stay
 unknown.
 
+## What the failed attempt can establish
+
+For a pinned plan with raw prefix capture, read the failed attempt through
+`metrics --plan PLAN --plan-sha256 DIGEST --attempt-safety --execution-outcomes`.
+When both peers match, the reader replays through the preceding approval and
+checks the exact scheduled dispatch envelope and exception fields. It uses
+the same [retry checks](RETRY_EVIDENCE.md) for both defenders. A changed
+request, tick, entity, error shape, decision, adapter setting, state binding
+or enclosing failure prevents attribution. The raw observation alone cannot
+prove which call inside an authorization step raised.
+
+The optional `execution_outcomes.worker_error` identifies the run, sequence,
+tick, request, reported exception and terminal row digest. Its incident ID
+binds the ordered run ID, sequence and request digest. Its evidence separates
+the captured raw pair from the shorter, independently replayed prefix.
+The execution scope remains `unresolved`. The reader preserves the original
+replay mismatch and leaves availability, attempted evaluations, execution
+counts, safety counts and poststate unknown. Only the
+[controlled outage](POLICY_UNAVAILABILITY.md) can establish a scheduled
+unavailable response. Verify a successful retry against its own receipt.
+
 ```powershell
 .\.venv\Scripts\python.exe -B -m pytest -q tests/scenario/test_nonreversible_control.py tests/scenario/test_policy_unavailable.py
 ```
