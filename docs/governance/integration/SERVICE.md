@@ -157,6 +157,9 @@ checks. A failed read spends the ticket and requires reconciliation.
 The isolated transport must finish queueing before `dispatch_window` opens.
 Serialize revocation, suspension and competing writes with this window
 through `send_now`. The transport must reject an expired or deferred send.
+Window cleanup must propagate exceptions. The handler requires positive
+confirmation inside the window and checks expiry again after cleanup.
+A suppressed failure or delay consumes the ticket and suspends execution.
 If the installation cannot provide that guarantee, keep execution disabled.
 
 On an outage the coordinator also places a permanent stop marker in the

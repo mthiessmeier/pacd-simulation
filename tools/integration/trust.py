@@ -124,6 +124,7 @@ class Trust:
             "apps",
             "activated_after",
             "first_pr",
+            "coverage_surfaces",
             "git",
         )
         require(
@@ -135,6 +136,13 @@ class Trust:
             and number(spec["first_pr"])
             and spec["first_pr"] >= POLICY["minimum_pr"],
             "invalid trust scope",
+        )
+        surfaces = spec["coverage_surfaces"]
+        require(
+            type(surfaces) is dict
+            and bool(surfaces)
+            and all(sha(key) and sha(pin) for key, pin in surfaces.items()),
+            "missing independent coverage inventory",
         )
         deploy = fields(spec["deployment"], "revision", "tree", "manifest", "identity")
         require(

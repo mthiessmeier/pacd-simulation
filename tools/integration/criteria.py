@@ -22,6 +22,25 @@ DECISIONS = "status/DECISIONS.md"
 EVIDENCE = "implementation_and_acceptance_evidence"
 Row = dict[str, str]
 
+# Complete decision logs observed on the earlier approval lines, including
+# the separately reviewed main and engineering projections. Section checks
+# still run. No added prose can borrow the authority of an existing heading.
+_HISTORICAL_LOGS = {
+    1: {
+        "5126e13bb9fd2e5e645be8dcf95f808e060b3b20b73fcf60619ef570991c311f",
+        "43905e2d2d4bda59879e8c182a77605b58588f90457122e82537a40b24a25fdd",
+        "13c3553f81fa2370ab11f3ff95912a5cc7261a8bd97efd0a724dee5333003003",
+        "8eccfb4b53dc2ff44cc18112f5bce23dc3a47672e840e34a734e4add459d82f7",
+        "e013e9ef8cbfeafefb485aa2c7b5ff89d41f997cad439ae10a9ffe6018e41e34",
+        "8a7c24b9cf6f45c32e9570220609ae1b8a0754b9d36d55ce32e3e8b2019c91b5",
+    },
+    2: {
+        "a626a5e11311bc54795d7ae414ec2dcb5b55c27dba2b30d3583214b2def03548",
+        "32bc675ab967fe1f93893f1c9b5cc9e443cc0e42a0376e2f1f2a9e7400739d04",
+        "589372ec6be67c990eabbaaad46345072251a8f6b835fea46dc95a152f204ab6",
+    },
+}
+
 
 def _hash(value: object) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
@@ -141,6 +160,7 @@ def _decisions(
     current: int,
     interpretations: list[tuple[Object, bool]],
     history: bool,
+    ledger_sha256: str,
 ) -> None:
     normalized = text.removeprefix("\ufeff").replace("\r\n", "\n")
     segments = normalized.split("\n## ")
@@ -158,14 +178,27 @@ def _decisions(
         "Diagnostic Git query observations",
         "December 1 owner closeout instruction and integration",
     }
-    # Approval version 3 introduced the current background snapshot. Older
-    # decision logs may contain this section, but a version-3 candidate may not.
-    current_background = not history or current >= 3
+    # The version 3 clarification originally lived on a separate branch.
+    # Only this exact pair predates the consolidation and interpretation.
+    decision_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    original = (
+        history
+        and current == 3
+        and versions[2]["revision"] == "2ad1d09dff161b7ea095c986a9c49623986b3611"
+        and ledger_sha256 == "add60ac793b1840aca7b180e6d6a68b58c93e4004b300f89cd6f6032b03d1226"
+        and decision_hash == "1377da978c173cc166bb5ab38355f329c8dedd7b52a2eb78f1bf3050c09c22d2"
+    )
+    if history and current in _HISTORICAL_LOGS:
+        require(
+            decision_hash in _HISTORICAL_LOGS[current] and len(headings) == len(set(headings)),
+            "unreviewed historical decision log",
+        )
+    current_background = not history or (current >= 3 and not original)
     if not current_background:
         background.add("Engineering review")
         # The historical #51 v2 projection has an additional engineering note.
         # Match the entire reviewed decision file. Keep every decision check below.
-        if current == 2 and hashlib.sha256(text.encode("utf-8")).hexdigest() == (
+        if current == 2 and decision_hash == (
             "589372ec6be67c990eabbaaad46345072251a8f6b835fea46dc95a152f204ab6"
         ):
             background.add("December 22 · Bounded observation quality and guarded recovery")
@@ -241,7 +274,7 @@ def _decisions(
         "later decision paired with an earlier ledger",
     )
     for interpretation, required in interpretations:
-        if required or _heading(interpretation["heading"]) in headings:
+        if current_background or required or _heading(interpretation["heading"]) in headings:
             section(interpretation)
     position = -1
     for version in versions[:current]:
@@ -441,5 +474,6 @@ def observe(raw: bytes, decisions: bytes, authority: Object, *, history: bool = 
         bound["version"],
         interpretations,
         history,
+        hashlib.sha256(raw).hexdigest(),
     )
     return bound

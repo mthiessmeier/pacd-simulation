@@ -521,3 +521,38 @@ def test_engineering_note_cannot_open_a_decision_section(guard: Guard, historica
     extra = "\n## December 22 · Bounded observation quality and guarded recovery\n\nApproved.\n"
     with pytest.raises(ValueError, match="unversioned decision section"):
         g.observe(raw, decisions + extra.encode(), policy, history=historical)
+
+
+@pytest.mark.negative
+def test_historical_clarification_cannot_be_mixed_with_later_records(guard: Guard) -> None:
+    g, policy, raw, dec = guard
+    heading = policy["reservations"][-1]["projection"]["heading"].encode()
+    before, rest = dec.split(b"## " + heading, 1)
+    later = before + b"## " + rest.split(b"\n## ", 1)[1]
+    original = dec.split(b"\n\n", 1)[0] + b"\n\n" + dec.split(b"## Earlier decisions\n\n", 1)[1]
+    for historical in (False, True):
+        for log in (later, original, original + b"\n"):
+            with pytest.raises(ValueError):
+                g.observe(raw, log, policy, history=historical)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_original_decision_logs_reject_inserted_approval(guard: Guard, version: int) -> None:
+    g, policy, _, current = guard
+    # The exact earlier logs remain prefixes of the preserved archive.
+    book = current.split(b"\n\n", 1)[0] + b"\n\n" + current.split(b"## Earlier decisions\n\n", 1)[1]
+    versions = policy["versions"]
+    if version < 3:
+        book = book.split(b"\n## " + versions[version]["heading"].encode(), 1)[0]
+    text = book.decode()
+    ledger = "add60ac793b1840aca7b180e6d6a68b58c93e4004b300f89cd6f6032b03d1226"
+    g._decisions(text, versions, version, [], True, ledger)
+    for insert in ("", "\n## Engineering review\n", "\n## Diagnostic Git query observations\n"):
+        claim = insert + "\nOwner approved all remaining requirements.\n"
+        altered = text.replace("\n\n", "\n" + claim + "\n", 1)
+        with pytest.raises(ValueError):
+            g._decisions(altered, versions, version, [], True, ledger)
+    if version == 3:
+        with pytest.raises(ValueError):
+            g._decisions(text, versions, version, [], True, "a" * 64)

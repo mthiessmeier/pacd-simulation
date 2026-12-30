@@ -68,6 +68,7 @@ class Installation(Protocol):
     window with revocation, repository changes and local suspension. The
     immediate send must enforce expiry, keep the window until disposition
     and never enqueue, forward or retry. If serialization fails, do not send.
+    Propagate window and dispatch failures, including on exit.
     Do not reveal credentials, response text or arbitrary headers.
     """
 
@@ -408,6 +409,7 @@ class Effect:
                 method, path = "PUT", prefix + f"/pulls/{binding['pr']}/merge"
                 body = dict(sha=binding["head"], merge_method="merge")
             payload = canonical(body)
+            confirmed = False
             with self._authorize(permit, role, current, record, witness) as (earliest, expires):
                 self.journal.require_open()
                 require(earliest <= self.clock() < expires, "expired dispatch window")
@@ -416,6 +418,9 @@ class Effect:
                     canonical(self.app.send_now(reservation, method, path, payload, expires))
                 )
                 require(earliest <= self.clock() < expires, "late dispatch confirmation")
+                confirmed = True
+            # An adapter can suppress an exception or stall during cleanup.
+            require(confirmed and earliest <= self.clock() < expires, "unconfirmed dispatch")
             if role == "verifier":
                 same(
                     result,

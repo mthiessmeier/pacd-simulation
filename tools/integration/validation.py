@@ -792,7 +792,7 @@ def _operations(
     same(
         [n for n in nodes if n.partition("::")[0] not in added],
         legacy,
-        "legacy test collection drift",
+        "independent collection detected legacy test collection drift",
     )
     require(bool(legacy), "missing compatibility inventory")
 
@@ -982,8 +982,9 @@ def _counts(summary: Object, counts: Counter[str]) -> None:
 
 
 def _coverage(
-    trust: Trust, coverage: Object, sources: Object, nodes: list[str], run: Object
+    trust: Trust, coverage: Object, inventory: Object, nodes: list[str], run: Object
 ) -> str:
+    sources = inventory["sources"]
     same(
         [coverage["branch"], coverage["source_files"], coverage["missing_files"]],
         [True, len(sources), []],
@@ -1031,6 +1032,21 @@ def _coverage(
         missing.update(f"{path}:{gap}" for gap in gaps)
     _counts(document.get("totals"), totals)
     require(totals["num_branches"] > 0, "no measured branches")
+    # Agreement between runners cannot detect an omission common to all
+    # three reports. Require the separately measured, source-bound denominator.
+    key = digest(
+        dict(
+            sources=sources,
+            python=inventory["python"],
+            coverage=inventory["packages"]["coverage"],
+            project=inventory["project"],
+            lock=inventory["lock"],
+        )
+    )
+    require(
+        trust.config()["coverage_surfaces"].get(key) == digest(expected),
+        "independent collection found unrecognized statement, exclusion or branch inventory",
+    )
     # Review all gaps so an omitted or relabeled safety-critical path cannot evade review.
     decisions = fields(coverage["dispositions"], *missing)
     for decision in decisions.values():
@@ -1113,7 +1129,7 @@ def _repeat(
     nodes = _tests(proof, results, inventory["tests"])
     _tooling(trust, records, inventory)
     _operations(trust, records, binding, run, nodes)
-    surface = _coverage(trust, proof["coverage"], inventory["sources"], nodes, run)
+    surface = _coverage(trust, proof["coverage"], inventory, nodes, run)
     report = proof["coverage"]["report"]
     require(report not in used, "shared coverage report")
     used.add(report)

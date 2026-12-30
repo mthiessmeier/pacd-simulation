@@ -1028,3 +1028,60 @@ def test_every_review_challenge_needs_an_explanation(f: Fixture, field: str) -> 
     f.bodies["behavior"]["challenges"]["transaction"][field] = "5"
     f.attachments(f.binding, f.bodies)
     reject(f, "missing challenge explanation")
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("omit_line", [False, True])
+def test_matching_reports_cannot_remove_a_failure_path(f: Fixture, omit_line: bool) -> None:
+    # Replace a real false branch with a fictitious exit in all three
+    # independent reports. Keep the native counts internally consistent.
+    path = "src/pacd_sim/guard.py"
+    for role in ("validation", "behavior", "compatibility"):
+        proof = f.bodies[role] if role == "validation" else f.bodies[role]["rerun"]
+        coverage = proof["coverage"]
+        report = read(f, coverage["report"])
+        data = report["files"][path]
+        assert data["missing_branches"] == [[2, 4]]
+        data["missing_branches"] = []
+        data["executed_branches"] = [[2, 3], [2, -1]]
+        del coverage["dispositions"][path + ":2->4"]
+        if omit_line:
+            data["missing_lines"] = []
+            del coverage["dispositions"][path + ":4"]
+        for counts in (data["summary"], report["totals"]):
+            counts.update(covered_branches=2, missing_branches=0, num_partial_branches=0)
+            if omit_line:
+                counts.update(num_statements=3, missing_lines=0)
+        replace_report(f, proof, f.store(report))
+    reject(f, "unrecognized statement, exclusion or branch inventory")
+
+
+def test_independent_inventory_reads_source_without_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from conftest import REPO_ROOT
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools"))
+    tool = importlib.import_module("coverage_inventory")
+    for name in (".python-version", "pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_bytes((REPO_ROOT / name).read_bytes())
+    module = tmp_path / "src/pacd_sim/guard.py"
+    module.parent.mkdir(parents=True)
+    source = (
+        b"def check(flag):\n    if flag:\n        return True\n    return False\n"
+        b"raise RuntimeError('must never import')\n"
+    )
+    module.write_bytes(source)
+    first = tool.measure(tmp_path.resolve())
+    assert first["inventory"] == {
+        "src/pacd_sim/guard.py": dict(lines=[1, 2, 3, 4, 5], arcs=[[2, 3], [2, 4]], excluded=[])
+    }
+    module.write_bytes(source.replace(b"return False", b"return True"))
+    second = tool.measure(tmp_path.resolve())
+    assert first["inventory"] == second["inventory"]
+    assert first["coverage_surfaces"] != second["coverage_surfaces"]
+    (tmp_path / ".python-version").write_bytes(b"3.0.0")
+    with pytest.raises(ValueError, match="unreviewed analyzer"):
+        tool.measure(tmp_path.resolve())

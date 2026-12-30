@@ -167,7 +167,28 @@ class Fixture:
         self.ssh.write_bytes(b"isolated verifier fixture")
         git = self.root / "git"
         git.write_bytes(b"isolated object store fixture")
+        self.source_text = "def check(flag):\n    if flag:\n        return True\n    return False\n"
+        # Two pre-measured synthetic inputs. No report supplies the denominator.
+        path = "src/pacd_sim/guard.py"
+        surfaces = {}
+        for excluded in ([], [5]):
+            suffix = "import typing  # pragma: no cover\n" if excluded else ""
+            raw = (self.source_text + suffix).encode()
+            source_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+            key = self.digest(
+                dict(
+                    sources={path: dict(blob=source_blob, lines=len(raw.splitlines()))},
+                    python="3.13.15",
+                    coverage="1.0",
+                    project=self.digest("project"),
+                    lock=self.digest("lock"),
+                )
+            )
+            surfaces[key] = self.digest(
+                {path: dict(lines=[1, 2, 3, 4], arcs=[[2, 3], [2, 4]], excluded=excluded)}
+            )
         self.spec: dict[str, Any] = {
+            "coverage_surfaces": surfaces,
             "epoch": 1,
             "repository_id": self.r.REPOSITORY_ID,
             "policy": self.s.POLICY_HASH,
@@ -288,7 +309,6 @@ class Fixture:
                 *witnesses,
             ]
         )
-        self.source_text = "def check(flag):\n    if flag:\n        return True\n    return False\n"
         packages = dict.fromkeys(self.s.POLICY["required_packages"], "1.0")
         packages.update(
             {"pip": "26.0", "pip-audit": "2.10.1", "bandit": "1.9.4", "detect-secrets": "1.5.0"}

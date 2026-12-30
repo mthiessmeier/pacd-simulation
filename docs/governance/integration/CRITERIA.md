@@ -55,7 +55,14 @@ terminal event. The latter retains the unreceipted failure and the original
 91/92 cohort separately from later successes. Both remain partial. Check
 the [owner interpretation](../../../status/DECISIONS.md) against its
 independent dated record. Older historical snapshots can predate this entry.
-A snapshot using the revised limitation must always include it.
+A snapshot using the revised limitation must always include it. Historical
+comparison accepts the pre-consolidation version 3 clarification only for
+the exact decision and ledger bytes from `2ad1d09d`. Version 1 and 2
+comparisons also require a previously inspected full decision log and
+unique headings. Preserve unknown historical versions for separate review. All later version 3
+snapshots require the interpretation even with the original reservation.
+Separate pins protect the PR 44 and 45 retrospective judgments against
+deletion or rewriting during owner view regeneration.
 
 Each `reservations` entry applies from its numbered approval until the next
 entry. Its state digest covers the rows sorted by source unit ID, omitting

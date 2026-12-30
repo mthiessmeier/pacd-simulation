@@ -435,3 +435,23 @@ def test_retained_campaign_evidence_is_not_a_current_disposition(
             del prior["superseded_by"]
     with pytest.raises(ValueError):
         queue.dashboard(s, h, raw, plan)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("key", ["R-MD-076", "R-MD-086"])
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_retrospective_judgments_cannot_be_dropped_or_reissued(
+    queue: ModuleType, key: str, rewrite: bool
+) -> None:
+    s, h, raw, plan = records(queue)
+    item = next(x for x in s["recommendations"] if x["id"] == key)
+    campaign = next(c for c in h if c["head"] == item["head"])
+    item["qualified"] = False
+    item["package"] = "Routine · unrestricted"
+    item["limitations"] = "Changed after review"
+    if rewrite:
+        campaign["judgments"][key] = queue.record_hash(item)
+    else:
+        del campaign["judgments"]
+    with pytest.raises(ValueError, match="retrospective evidence"):
+        queue.dashboard(s, h, raw, plan)

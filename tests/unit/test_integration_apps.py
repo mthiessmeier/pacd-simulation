@@ -653,3 +653,42 @@ def test_failed_response_cannot_change_on_window_exit(
     assert len(port.sent) == 1 and h.log.status()["stopped"]
     assert buffer["status_code"] == 201 if role == "verifier" else buffer["merged"] is True
     assert (h.f.r.REPOSITORY_ID, role, port.sent[0][0]) in h.dispatches
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
+def test_suppressed_late_confirmation_spends_ticket_and_stops(
+    pair: tuple[Harness, Port, Port], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    h, check, merge = pair
+    port = check if role == "verifier" else merge
+    window, grant = port.dispatch_window, port.grant
+    port.fault = "late-confirmation"
+    swallowed: list[str] = []
+
+    def short_grant(reservation: str) -> dict[str, Any]:
+        value = grant(reservation)
+        value["expires"] = h.f.stamp(h.f.now + timedelta(seconds=1))
+        return value
+
+    @contextmanager
+    def faulty_cleanup(reservation: str) -> Iterator[None]:
+        with window(reservation):
+            try:
+                yield
+            except ValueError as exc:
+                swallowed.append(str(exc))
+
+    monkeypatch.setattr(port, "grant", short_grant)
+    monkeypatch.setattr(port, "dispatch_window", faulty_cleanup)
+    with pytest.raises(ValueError, match="unconfirmed dispatch"):
+        h.execute()
+    assert swallowed == ["late dispatch confirmation"]
+    assert len(port.sent) == 1
+    assert (h.f.r.REPOSITORY_ID, role, port.sent[0][0]) in h.dispatches
+    assert h.log.status()["stopped"] and h.log.status()["event"] == "suspended"
+    forbidden = "published" if role == "verifier" else "post-check"
+    assert all(item["event"] != forbidden for item in h.log.history())
+    assert len(list(port.folder.glob("*-denied-or-uncertain"))) == 1
+    if role == "verifier":
+        assert not merge.sent

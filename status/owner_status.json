@@ -1068,11 +1068,11 @@
     },
     {
       "number": 50,
-      "head": "f6340aa01d822afdab046afe1c6aa2a9314e97ee",
+      "head": "e19f941d38654ade10b8a729c1729504fe5bef25",
       "base": "9a67f63373a721ffb064ebc3f76b37dc1948a485",
       "draft": true,
       "title": "Dedicated owner queue and integration bootstrap",
-      "checks": "Both jobs passed on the earlier acc0fed6 preview in run 51032104596. On preview 216f4a1b, run 52712610463 passed lint and types but failed the canary substitution case with 1,488 unit tests passing. The same case failed locally. No GitHub approval or evidence check. Independent publication review completed. Governance and workflow adoption still require owner disposition. Check the draft for later revisions."
+      "checks": "On preview 216f4a1b, run 52712610463 passed lint and types but failed a canary substitution case with 1,488 unit tests passing. At 09:32 UTC, run 52720063610 on preview 719ecc3c had passed lint and types. The unit result was pending. Independent review found gaps in historical comparison, coverage inventory and dispatch confirmation. Keep the draft on hold. No GitHub approval or evidence check. Governance and workflow adoption require owner disposition. Check the PR for subsequent results."
     },
     {
       "number": 43,
@@ -1119,7 +1119,7 @@
     {
       "name": "Hosted checks",
       "state": "Implemented",
-      "evidence": "The recorded #51 preview passed both jobs. The recorded #50 preview passed lint and types and failed unit tests. Main still uses the earlier workflow. The proposed digest is reserved for owner adoption.",
+      "evidence": "Both jobs passed on the recorded #51 preview. On #50, the earlier unit run failed. Lint and types passed on the successor. Main still uses the earlier workflow. The proposed digest is reserved for owner adoption.",
       "limit": "Pin the trusted producer and independently reject all non-success results."
     },
     {
@@ -1137,7 +1137,7 @@
     {
       "name": "Full validation",
       "state": "Implemented",
-      "evidence": "Frozen diagnostics, coverage, reproducibility, boundary, advisory and scan checks run locally. A platform skip and the failed unit case prevent a complete pass on the recorded #50 revision.",
+      "evidence": "The earlier #50 full regression and coverage runs retained one failure and a platform skip. The next revision retained the skip. Three runners can share an omission. Each report now needs a separate source-based statement and branch inventory.",
       "limit": "Bind an authenticated full-scope attestation to each integration candidate."
     },
     {

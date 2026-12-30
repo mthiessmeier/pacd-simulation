@@ -224,6 +224,32 @@ protected services. See [requirements integrity](CRITERIA.md).
 
 ## Coverage and failure handling
 
+Before enrollment, independently measure the set of executable statements,
+excluded lines and possible branch destinations. A common omission in the
+three reports must still block publication. Use a separate unprivileged,
+offline analyst environment with the reviewed
+[static inventory tool](../../../tools/coverage_inventory.py), the exact
+locked interpreter and coverage.py. Supply a read-only export of the
+prospective Git tree with original blob bytes, including `src`, `uv.lock`,
+`.python-version` and `pyproject.toml`. Do not execute a script from that
+export. Run the pinned tool outside it.
+
+```powershell
+& $AnalystPython -I -B $ReviewedTool $Export
+```
+
+Compare the output with the actual Git sources and review the branch
+inventory independently. Retain it in private custody. Provision
+`coverage_surfaces` in the externally pinned enrollment only after review.
+Each key hashes the Git source descriptors, project, lock, interpreter and
+coverage version. Its value hashes exact per-file statement lines, excluded
+lines and ordered arc pairs. The verifier recomputes both from the measured
+Git inputs and each native report. A changed source set, including a new
+reader, needs separate measurement and controlled enrollment before use.
+A candidate report cannot provide this pin. An unknown inventory or an
+unsupported coverage configuration blocks the route. No administration,
+signing or executor access belongs on the analyst runner.
+
 Keep the exact coverage JSON separately by digest. Use repository-relative
 paths and identify gaps as `path:line`, `path:excluded:line` or
 `path:origin->destination`. Negative destinations denote function exits. Record

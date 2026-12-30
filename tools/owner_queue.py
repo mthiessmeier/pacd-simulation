@@ -26,6 +26,16 @@ ACTIVE = ("implementation requirement", "acceptance/control requirement")
 RESERVED = ("draft methodological definition", "source-explicitly deferred item")
 SNAP = "owner_status.json"
 HISTORY = "owner_history.json"
+# Bind the dated PR 44 and 45 assessments independently of a regenerated
+# history digest. Each record covers its judgments and all three review roles.
+RETROSPECTIVE = {
+    "e054898c35d71099d4cd77b1160b711c12371eaf": (
+        "cdaf62d0f573df3602ec0029323e9b29d9790dd9cf1d4ecc388566e2945f4d24"
+    ),
+    "0f3997c4408c100d00dc6de90ea6a595bdb2fa2b": (
+        "027b629a4fdd6b2d4c706df0e17dfe0d78b277ce8c6bf02b78cab9cfec591af6"
+    ),
+}
 HEADING = [
     "OWNER_ACTIONS",
     "ACCEPTANCE_QUEUE",
@@ -144,6 +154,11 @@ def verify_recommendations(
 ) -> dict[str, Context]:
     """A package needs criterion-level evidence and two dispositions on one revision."""
     result: dict[str, Context] = {}
+    for revision, expected in RETROSPECTIVE.items():
+        require(
+            revision in campaigns and record_hash(campaigns[revision]) == expected,
+            "missing or changed retrospective evidence",
+        )
     for item in snapshot["recommendations"]:
         key = item["id"]
         require(
