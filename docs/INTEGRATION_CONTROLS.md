@@ -1,5 +1,8 @@
 # Integration controls for the public simulator
 
+Use the [sole-owner procedure](governance/integration/SOLE_OWNER.md) for
+the personal profile and the separate governance and engineering decisions.
+
 ## Current staged authority
 
 The second December 22 instruction supersedes the individual approval model

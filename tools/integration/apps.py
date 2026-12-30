@@ -62,7 +62,9 @@ class Observations(Protocol):
 class Installation(Protocol):
     """Sealed single-App transport, provisioned outside the development account.
 
-    Bind the grant to this dispatch, suppress redirects and retries. Enforce
+    Bind the grant to this dispatch and its actual installation, suppress
+    redirects and retries. For a personal enrollment the sealed transport
+    must retain the same installation from grant acquisition through send. Enforce
     the exact API origin, method and path again in the isolated transport.
     Finish all queueing before entering dispatch_window. Serialize that
     window with revocation, repository changes and local suspension. The
@@ -201,6 +203,11 @@ class Effect:
             dict(
                 reservation=reservation,
                 app_id=spec["apps"][role],
+                **(
+                    {"installation_id": spec["personal"][role + "_installation"]}
+                    if "personal" in spec
+                    else {}
+                ),
                 repository_ids=[REPOSITORY_ID],
                 permissions=current["permissions"][role],
                 isolated=True,

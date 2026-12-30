@@ -1,0 +1,724 @@
+"""Synthetic vault and in-memory signature oracle only. No credential or GitHub action."""
+
+import copy
+import hashlib
+import importlib
+import json
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .integration_fixtures import Fixture
+from .integration_personal_fixtures import enable_personal, session
+from .test_effective_integration_rules import fixture as rules
+from .test_integration_validation import entry, read, replace
+
+Document = dict[str, Any]
+
+
+class OwnerWorld(Fixture):
+    def __init__(self, tmp_path: Path, patch: pytest.MonkeyPatch, number: int):
+        super().__init__(tmp_path, patch)
+        enable_personal(self)
+        self.owner = importlib.import_module("integration.owner")
+        self.spec["personal"]["rules"] = [100, 101]
+        self.trust = self.enroll()
+        policy = self.s.POLICY
+        self.old = policy["workflow_predecessor"]
+        if number == 50:
+            self.base = self.old["base"]
+        self.challenge.update(mode="owner-preflight", number=number, base=self.base)
+        branch = "stage-one-queue" if number == 50 else "quality-and-recovery"
+        details, effective = rules(self.r)
+        self.observation.update(
+            number=number,
+            continuity=session(self, f"owner-{number}", self.head),
+            author=self.r.OWNER,
+            pusher=self.r.OWNER,
+            head_ref=f"refs/heads/codex/{branch}-20261222",
+            base=self.base,
+            parents=[self.base, self.head],
+            merge_base=self.base,
+            challenge=self.challenge,
+            rulesets=details,
+            effective=effective,
+            custody=importlib.import_module("integration.bootstrap").custody(self.spec),
+            automation=dict(
+                paused=True,
+                revoked=True,
+                drained=True,
+                outstanding=[],
+                prior_checks=[],
+                uncertain_effects=[],
+                reconciled=True,
+            ),
+        )
+        self.observation["review_origin"].update(number=number, base=self.base)
+        self.scope.update(
+            lane="owner-governance" if number == 50 else "owner-engineering",
+            base=self.base,
+            parents=[self.base, self.head],
+            side_images={},
+            early_history=self.owner.EARLY[number],
+        )
+        self.inventories(number)
+        preview = self.preview(self.base, self.head, self.tree)
+        self.observation.update(
+            merge_commit=preview, hosted=self.run("pull_request", self.head, preview)
+        )
+        self.observation["scope"] = self.store(self.scope)
+        self.binding, self.legacy = self.owner._subject(
+            self.trust, self.store(self.observation), self.now
+        )
+
+    def preview(self, first: str, second: str, tree: str) -> str:
+        raw = f"tree {tree}\nparent {first}\nparent {second}\n\nSynthetic preview\n"
+        self.observation["preview"] = self.save(raw)
+        return hashlib.sha1(b"commit %d\0" % len(raw) + raw.encode()).hexdigest()
+
+    def inventories(self, number: int) -> None:
+        inventory = self.scope["inventory"]
+        criteria = self.s.POLICY["criterion_integrity"]
+        row = criteria["versions"][-1]
+        inventory["criteria"] = dict(
+            version=row["version"],
+            state=row["state"],
+            criteria=row["criteria"],
+            source=criteria["source"],
+            accepted=row["accepted"],
+            approval=self.digest(row),
+        )
+        workflow = self.git.workflow_path
+        active = self.save(self.git.workflow.decode())
+        blob = hashlib.sha1(b"blob %d\0" % len(self.git.workflow) + self.git.workflow).hexdigest()
+        paths = read(self, inventory["inputs"])
+        paths[workflow] = ["100644", blob]
+        inventory["line_counts"][workflow] = len(self.git.workflow.splitlines())
+        change = self.scope["changes"][0]
+        test = change["path"]
+        source = "def test_a():\n    assert True\n"
+        if number == 51:
+            source += "def test_new():\n    assert True\n"
+        change["sha256"] = self.save(source)
+        identity = hashlib.sha1(b"blob %d\0" % len(source) + source.encode()).hexdigest()
+        paths[test][1] = inventory["tests"][test]["blob"] = change["after"] = identity
+        inventory["line_counts"][test] = len(source.splitlines())
+        inventory["inputs"] = self.store(paths)
+        self.tree = self.owner._tree_id(paths)
+        for data in (self.scope, self.observation):
+            data.update(head_tree=self.tree, integration_tree=self.tree)
+        base_tests = copy.deepcopy(inventory["tests"])
+        change["tree"] = self.tree
+        if number == 50:
+            # A new test and exactly the pinned workflow transition.
+            self.collect_base()
+            del paths[test], base_tests[test]
+            intermediate = self.owner._tree_id(paths)
+            old = self.git.workflow.replace(
+                b"    branches: ['**']\n"
+                b"    types: [opened, synchronize, reopened, edited, ready_for_review]\n",
+                b"    branches: [main]\n",
+            )
+            assert self.save(old.decode()) == self.old["sha256"]
+            paths[workflow] = ["100644", hashlib.sha1(b"blob %d\0" % len(old) + old).hexdigest()]
+            self.scope["changes"].insert(
+                0,
+                dict(
+                    commit=self.old["merge"],
+                    tree=intermediate,
+                    path=workflow,
+                    commit_sha256=self.digest("transition"),
+                    before=paths[workflow][1],
+                    after=blob,
+                    mode="100644",
+                    sha256=active,
+                ),
+            )
+            workflow_record = dict(
+                base=self.base,
+                head=self.head,
+                change=self.old["merge"],
+                workflow=workflow,
+                predecessor=self.old["sha256"],
+                proposed=active,
+                policy=self.s.POLICY_HASH,
+                owner_disposition_required=True,
+                authority_granted=False,
+            )
+        else:
+            # An existing module gains tests. All old parameterized cases must remain.
+            self.scope["changes"] = []
+            self.collect_base()
+            self.scope["changes"] = [change]
+            paths[test] = ["100644", "7" * 40]
+            base_tests[test]["blob"] = change["before"] = paths[test][1]
+            inventory["tests"][test]["functions"].append("test_new")
+            workflow_record = dict(main=self.base, path=workflow, sha256=active)
+        self.scope.update(
+            base_inputs=self.store(paths),
+            base_tests=base_tests,
+            workflow=self.store(workflow_record),
+        )
+        tree = self.owner._tree_id(paths)
+        self.scope["base_tree"] = self.observation["base_tree"] = tree
+        baseline = read(self, self.observation["base_collection"])
+        self.observation["base_collection"] = self.store(dict(baseline, tree=tree))
+
+    def protected_results(self, subject: Document, nodes: list[str], results: Document) -> Document:
+        gates = super().protected_results(subject, nodes, results)
+        baseline = read(self, self.observation["base_collection"])["result"]
+        gates["legacy-compatibility"].update(passed=baseline, totals=self.totals(len(baseline)))
+        return gates
+
+    def request(self, bodies: Document | None = None) -> Document:
+        if bodies is None:
+            bodies = self.proofs()
+        self.attachments(self.binding, bodies)
+        keys = {r: self.save(self.sign(r, self.binding, b).decode()) for r, b in bodies.items()}
+        if self.binding["pr"] == 50:
+            for role in ("architecture", "failure", "authority"):
+                review = self.store(
+                    dict(
+                        role=role,
+                        principal=self.spec["people"][role],
+                        subject=self.digest(self.binding),
+                        history=self.binding["scope"],
+                        validation=keys["validation"],
+                        independent=True,
+                        unresolved=[],
+                        skipped=[],
+                        disposition="pass",
+                        counterexample=f"changed {role} principal",
+                        consequence="stopped before dispatch",
+                    )
+                )
+                keys[role] = self.save(self.sign(role, self.binding, dict(review=review)).decode())
+        matters = (
+            {"governance": "adopt-governance-and-trust", "workflow": "adopt-pinned-workflow"}
+            if self.binding["pr"] == 50
+            else {"routine": "routine-engineering-only", "retired": "retain-retired-history-only"}
+        )
+        decisions: Document = {}
+        for matter, decision in matters.items():
+            subject = dict(
+                action="owner-preflight",
+                matter=matter,
+                subject=self.digest(self.binding),
+                receipts=keys,
+            )
+            decisions[matter] = {}
+            observed = self.stamp(self.now - timedelta(seconds=4))
+            for role in ("administration", "recovery"):
+                live = self.store(
+                    dict(read(self, self.observation["continuity"]), observed_at=observed)
+                )
+                record = dict(
+                    continuity=live,
+                    **subject,
+                    role=role,
+                    principal=self.spec["people"][role],
+                    observation=self.binding["observation"],
+                    observed_at=observed,
+                )
+                body = dict(
+                    decision=decision,
+                    readback=self.store(record),
+                    observed_at=observed,
+                    continuity=live,
+                )
+                raw = self.sign(role, subject, body, issued=observed)
+                decisions[matter][role] = self.save(raw.decode())
+        return dict(observation=self.binding["observation"], receipts=keys, decisions=decisions)
+
+    def proofs(self) -> Document:
+        bodies = self.for_binding(self.binding)
+        classification = bodies["classification"]
+        classification["versions"] = self.binding["versions"]
+        if self.binding["pr"] == 50:
+            for name in (
+                "trust-or-architecture",
+                "integration-or-validation",
+                "standing-authority",
+            ):
+                classification["effects"][name] = True
+        return bodies
+
+
+@pytest.fixture
+def sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> OwnerWorld:
+    return OwnerWorld(tmp_path, monkeypatch, 50)
+
+
+@pytest.mark.parametrize("number", [50, 51])
+def test_owner_replays_private_evidence_but_never_grants_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, number)
+    request = f.request()
+    before = set(f.vault.iterdir())
+    result = f.owner.preflight(f.trust, request, f.now)
+    assert result == dict(
+        mode="offline",
+        action="owner-preflight",
+        pr=number,
+        subject=f.digest(f.binding),
+        authority_granted=False,
+        retry=False,
+        outstanding=[
+            "live-git-and-github",
+            "independent-review-and-custody",
+            "live-evidence-check",
+            "one-time-owner-reservation",
+            "post-merge-verification",
+        ],
+    )
+    assert before == set(f.vault.iterdir())
+    with pytest.raises(ValueError):
+        f.v.replay_subject(f.trust, f.observation, f.challenge, f.scope)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("number", 52),
+        ("number", 49),
+        ("author", 44),
+        ("pusher", 91),
+        ("repository", "another/repository"),
+        ("head_repository_id", 12),
+        ("base_ref", "main"),
+        ("head_ref", "refs/heads/replacement"),
+        ("draft", True),
+        ("main_protected", False),
+        ("blockers", ["adverse"]),
+        ("unresolved", ["open"]),
+        ("mergeable", False),
+        ("merge_base", "1" * 40),
+        ("merge_commit", "2" * 40),
+        ("head_tree", "8" * 40),
+        ("reviewed", "1" * 40),
+        ("review_state", "COMMENTED"),
+        ("review_dismissed", True),
+        ("last_push_approved", 1),
+        ("reviewer", 3705277),
+        ("review_id", False),
+    ],
+)
+def test_owner_snapshot_ineligible(sample: OwnerWorld, field: str, value: object) -> None:
+    f = sample
+    f.observation[field] = value
+    with pytest.raises(ValueError):
+        f.owner._subject(f.trust, f.store(f.observation), f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "no-personal",
+        "epoch",
+        "expired",
+        "canary",
+        "withdrawn",
+        "substituted-app",
+        "self",
+        "wrong-parents",
+        "wrong-tree",
+        "base",
+        "wrong-run",
+        "hosted-skip",
+        "prior-grant",
+        "unpaused",
+        "in-flight",
+        "pending",
+        "excess-access",
+        "rules",
+        "ineffective",
+        "wrong-ids",
+        "workflow",
+        "head",
+        "missing-file",
+        "base-test",
+        "base-tree",
+        "inventory-tree",
+        "predecessor",
+        "intermediate",
+        "historical-blob",
+        "lost-test",
+        "criteria",
+    ],
+)
+def test_owner_cannot_accept_an_unsafe_snapshot(sample: OwnerWorld, fault: str) -> None:
+    f, d = sample, sample.observation
+    match fault:
+        case "no-personal":
+            del f.spec["personal"]
+            f.trust = f.enroll()
+        case "epoch":
+            f.challenge["epoch"] += 1
+        case "expired":
+            f.now += timedelta(hours=1)
+        case "canary":
+            f.challenge["mode"] = "canary"
+        case "withdrawn":
+            d["review_origin"]["counts_toward_requirement"] = False
+        case "substituted-app":
+            d["review_origin"]["installation"] += 1
+        case "self":
+            d["pusher"] = d["reviewer"]
+        case "wrong-parents" | "wrong-tree":
+            preview = (
+                f.preview(f.head, f.base, f.tree)
+                if fault == "wrong-parents"
+                else f.preview(f.base, f.head, f.head)
+            )
+            d["merge_commit"] = d["hosted"]["tested"] = preview
+        case "base":
+            d["base"] = "1" * 40
+        case "wrong-run":
+            d["hosted"]["workflow_sha256"] = f.old["sha256"]
+        case "hosted-skip":
+            d["hosted"]["jobs"][0]["skips"] = 1
+        case "prior-grant":
+            d["automation"]["prior_checks"] = [77]
+        case "unpaused":
+            d["automation"]["paused"] = False
+        case "in-flight":
+            d["custody"]["in_flight"] = [50]
+        case "pending":
+            d["custody"]["merge_queue"] = [51]
+        case "excess-access":
+            d["permissions"]["developer"]["merge"] = True
+        case "rules":
+            d["rulesets"][0]["current_user_can_bypass"] = "always"
+        case "ineffective":
+            d["effective"].pop()
+        case "wrong-ids":
+            f.spec["personal"]["rules"] = [400, 500]
+            f.trust = f.enroll()
+        case "workflow":
+            f.scope["changes"][0]["commit"] = "1" * 40
+        case "head":
+            f.scope["head"] = "2" * 40
+        case "missing-file":
+            f.scope["changes"].pop()
+        case "base-test":
+            f.scope["base_tests"].pop("tests/unit/test_metrics_isolation.py")
+        case "base-tree":
+            prior = read(f, f.scope["base_inputs"])
+            del prior["README.md"]
+            f.scope["base_inputs"] = f.store(prior)
+        case "inventory-tree":
+            inventory = f.scope["inventory"]
+            paths = read(f, inventory["inputs"])
+            paths["README.md"][1] = f.head
+            inventory["inputs"] = f.store(paths)
+        case "predecessor":
+            (f.vault / f.old["sha256"]).write_bytes(b"changed old workflow")
+        case "intermediate":
+            f.scope["changes"][0]["tree"] = f.tree
+        case "historical-blob":
+            f.scope["changes"][-1]["sha256"] = f.store({"claim": "substitute"})
+        case "lost-test":
+            f.scope["inventory"]["tests"].pop("tests/unit/test_a.py")
+        case "criteria":
+            f.scope["inventory"]["criteria"]["accepted"] += 1
+        case _:
+            pytest.fail(fault)
+    d["scope"] = f.store(f.scope)
+    with pytest.raises(ValueError):
+        f.owner._subject(f.trust, f.store(d), f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "governance",
+        "workflow",
+        "renamed",
+        "same-signer",
+        "second-purpose",
+        "technical-swap",
+        "late",
+        "expired-recovery",
+        "expired-owner",
+        "signature",
+        "predates-validation",
+        "readback",
+        "covered",
+        "different-observation",
+        "extra",
+    ],
+)
+def test_owner_decisions_are_distinct_fresh_and_nontransferable(
+    sample: OwnerWorld, fault: str
+) -> None:
+    f = sample
+    request = f.request()
+    decisions = request["decisions"]
+    signed = decisions["workflow"]
+    match fault:
+        case "workflow" | "governance":
+            del decisions[fault]
+        case "renamed":
+            decisions["routine"] = decisions.pop("workflow")
+        case "same-signer":
+            signed["recovery"] = signed["administration"]
+        case "second-purpose":
+            signed["recovery"] = decisions["governance"]["recovery"]
+        case "technical-swap":
+            request["receipts"] = f.request()["receipts"]
+        case "late":
+            f.now += timedelta(seconds=90)
+        case "expired-recovery" | "expired-owner":
+            role = "recovery" if fault == "expired-recovery" else "administration"
+            msg = read(f, signed[role])["payload"]
+            raw = f.sign(
+                role,
+                msg["subject"],
+                msg["details"],
+                issued=msg["issued"],
+                expires=f.stamp(f.now),
+            )
+            signed[role] = f.save(raw.decode())
+        case "signature":
+            receipt = read(f, signed["recovery"])
+            receipt["signature"] = read(f, signed["administration"])["signature"]
+            signed["recovery"] = f.store(receipt)
+        case "predates-validation" | "readback" | "covered":
+            msg = read(f, signed["recovery"])["payload"]
+            body = msg["details"]
+            if fault == "readback":
+                body["readback"] = f.store({"claim": True})
+            elif fault == "covered":
+                body["decision"] = "routine-engineering-only"
+            else:
+                body["observed_at"] = f.stamp(f.now - timedelta(seconds=10))
+            raw = f.sign("recovery", msg["subject"], body, issued=body["observed_at"])
+            signed["recovery"] = f.save(raw.decode())
+        case "different-observation":
+            f.observation["review_origin"]["review_id"] = f.observation["review_id"] = 777
+            request["observation"] = f.store(f.observation)
+        case "extra":
+            request["permit"] = True
+        case _:
+            pytest.fail(fault)
+    with pytest.raises(ValueError):
+        f.owner.preflight(f.trust, request, f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "mixed",
+        "unknown",
+        "unreviewed",
+        "skipped",
+        "truncated",
+        "omitted",
+        "reused",
+        "unexecuted",
+        "scan",
+        "missing-custody",
+    ],
+)
+def test_even_authenticated_claims_need_complete_evidence(sample: OwnerWorld, fault: str) -> None:
+    f = sample
+    bodies = f.proofs()
+    proof = bodies["compatibility"]["rerun"]
+    match fault:
+        case "mixed":
+            bodies["classification"]["effects"]["formal-requirements"] = True
+        case "unknown":
+            bodies["classification"]["effects"]["uncertain"] = True
+        case "unreviewed":
+            bodies["classification"]["effects"]["standing-authority"] = False
+        case "skipped":
+            proof["gates"]["full-regression"]["skips"] = 1
+        case "truncated":
+            item = entry(f, proof, "full-regression")
+            item["result"]["passed"].pop()
+            replace(f, proof, "full-regression", item)
+        case "omitted":
+            del proof["gates"]["branch-coverage"]
+        case "reused":
+            bodies["behavior"]["rerun"] = proof
+        case "unexecuted":
+            bodies["behavior"]["unexecuted"] = ["compatibility"]
+        case "scan":
+            item = entry(f, proof, "secret-scan")
+            item["transcript"]["stdout"] = "{}"
+            replace(f, proof, "secret-scan", item)
+        case "missing-custody":
+            (f.vault / proof["gate_log"]).write_bytes(b"altered test fixture")
+        case _:
+            pytest.fail(fault)
+    with pytest.raises(ValueError):
+        f.owner.preflight(f.trust, f.request(bodies), f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["dropped", "reserved", "borrowed", "reclassified", "retired"])
+def test_routine_requires_every_original_case_and_no_reserved_matter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, 51)
+    if fault == "dropped":
+        # Every claimed test passes. The edited module lost the two original parameterizations.
+        f.scope["inventory"]["tests"]["tests/unit/test_a.py"]["functions"] = ["test_new"]
+        f.observation["scope"] = f.store(f.scope)
+        f.binding, f.legacy = f.owner._subject(f.trust, f.store(f.observation), f.now)
+    bodies = f.proofs()
+    if fault == "reserved":
+        bodies["classification"]["effects"]["integration-or-validation"] = True
+    request = f.request(bodies)
+    if fault == "retired":
+        del request["decisions"]["retired"]
+    if fault == "borrowed":
+        request["decisions"]["workflow"] = request["decisions"].pop("routine")
+    if fault == "reclassified":
+        f.scope["changes"][0]["before"] = None
+        request["observation"] = f.store({**f.observation, "scope": f.store(f.scope)})
+    with pytest.raises(ValueError, match="original test case" if fault == "dropped" else None):
+        f.owner.preflight(f.trust, request, f.now)
+
+
+class EditedFinding(OwnerWorld):
+    """The same fingerprint was observed on a path touched by this owner PR."""
+
+    def scan(self, subject: Document, run: Document, invocation: Document) -> tuple[Document, str]:
+        result, stdout = super().scan(subject, run, invocation)
+        prior = read(self, result["baseline"])
+        path = "tests/unit/test_a.py"
+
+        def on_test_module(text: str) -> str:
+            native = json.loads(text)
+            item = native["results"].pop("README.md")[0]
+            item.update(filename=path, line_number=1)
+            native["results"][path] = [item]
+            return json.dumps(native)
+
+        prior["transcript"]["stdout"] = on_test_module(prior["transcript"]["stdout"])
+        result["baseline"] = self.store(prior)
+        decision = next(iter(result["dispositions"].values()))
+        decision.update(line=1, investigation="Synthetic identifier in test module")
+        key = self.digest([path, "Hex High Entropy String", "1" * 40])
+        result["dispositions"] = {key: decision}
+        return result, on_test_module(stdout)
+
+
+def capture(f: OwnerWorld, proof: Document) -> Document:
+    metadata = {k: v for k, v in proof.items() if k not in ("gates", "gate_log")}
+    records = read(f, proof["gate_log"])["entries"]
+    events = [f.canonical(dict(record=r, status="pass", skips=0, exceptions=[])) for r in records]
+    service = importlib.import_module("integration.service")
+    result: Document = service.capture(f.trust, f.binding, metadata, events, f.now)
+    return result
+
+
+def test_owner_capture_preserves_old_nodes_and_prior_scan_findings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    f = EditedFinding(tmp_path, monkeypatch, 51)
+    bodies = f.proofs()
+    for role in ("validation", "behavior", "compatibility"):
+        proof = bodies[role] if role == "validation" else bodies[role]["rerun"]
+        assert capture(f, proof) == proof
+    result = f.owner.preflight(f.trust, f.request(bodies), f.now)
+    assert result["authority_granted"] is result["retry"] is False
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["new", "lost", "moved", "role", "scope", "mode", "base"])
+def test_owner_capture_rejects_unverified_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = EditedFinding(tmp_path, monkeypatch, 50 if fault == "new" else 51)
+    proof = f.evidence(f.binding, "validation")
+    expected = "invalid finding location"
+    if fault in ("lost", "moved"):
+        row = entry(f, proof, "secret-scan")
+        native = json.loads(row["transcript"]["stdout"])
+        if fault == "lost":
+            native["results"].clear()
+            row["result"]["dispositions"].clear()
+        else:
+            native["results"]["tests/unit/test_a.py"][0]["line_number"] = 2
+            next(iter(row["result"]["dispositions"].values()))["line"] = 2
+        row["transcript"]["stdout"] = json.dumps(native)
+        replace(f, proof, "secret-scan", row)
+        expected = "lost baseline finding"
+    if fault == "role":
+        proof["run"]["role"] = "administration"
+        expected = "wrong producer"
+    if fault == "scope":
+        f.binding["scope"] = f.store({**f.scope, "base_tests": {}})
+        expected = "unverified owner capture"
+    if fault == "mode":
+        f.binding["challenge"]["mode"] = "routine"
+        expected = "ineligible capture route"
+    if fault == "base":
+        reference = f.observation["base_collection"]
+        (f.vault / reference).write_bytes(b"lost collection")
+        expected = "evidence mismatch"
+    with pytest.raises(ValueError, match=expected):
+        capture(f, proof)
+
+
+@pytest.mark.parametrize(
+    "fault", ["valid", "snapshot", "generator", "view", "base", "history", "stale"]
+)
+def test_derived_queue_projection_requires_exact_ledger_only_delta(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    f = Fixture(tmp_path, monkeypatch)
+    validate = importlib.import_module("integration.validation")
+    snapshot = "status/owner_status.json"
+    ledger = "status/REMAINING_SCOPE_RECONCILIATION.csv"
+    names = [
+        snapshot,
+        ledger,
+        "tools/owner_queue.py",
+        "tools/integration/criteria.py",
+        "tools/integration/scope.py",
+        "tools/integration/policy-v1.json",
+        "docs/AUTONOMOUS_PHASES.md",
+        "status/owner_history.json",
+        "status/OWNER_ACTIONS.md",
+        "status/ACCEPTANCE_QUEUE.md",
+        "status/ACCEPTANCE_QUEUE.csv",
+        "status/REQUIREMENTS_PROGRESS.md",
+        "status/CAMPAIGN_INDEX.md",
+        "status/INTEGRATION_STATUS.md",
+        "status/CONTROL_ASSURANCE.md",
+    ]
+    base = {p: ["100644", f.digest(p)[:40]] for p in names}
+    current = copy.deepcopy(base)
+    current[ledger][1] = f.head
+    current["status/ACCEPTANCE_QUEUE.csv"][1] = f.tree
+    scope = dict(changes=[dict(path=ledger), dict(path="status/ACCEPTANCE_QUEUE.csv")])
+    if fault == "snapshot":
+        current[snapshot][1] = f.head
+    if fault == "stale":
+        scope["changes"].pop(0)
+    if fault == "generator":
+        current["tools/owner_queue.py"][1] = f.head
+    if fault == "view":
+        del current["status/CONTROL_ASSURANCE.md"]
+    if fault == "base":
+        del base["status/ACCEPTANCE_QUEUE.md"]
+    if fault == "history":
+        scope["changes"].append(dict(path="status/owner_history.json"))
+    if fault == "valid":
+        assert validate._owner_projection(scope, base, current) is None
+    else:
+        with pytest.raises(ValueError):
+            validate._owner_projection(scope, base, current)

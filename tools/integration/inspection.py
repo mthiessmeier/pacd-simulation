@@ -1,0 +1,308 @@
+"""Reconstruct reserved PR scope from an independent bare mirror. Never grants access."""
+
+from __future__ import annotations
+
+import hashlib
+import unicodedata
+
+from .rules import MAIN, Object, require
+from .scope import (
+    _DECLARATION,
+    POLICY,
+    POLICY_HASH,
+    Git,
+    _workflow,
+    digest,
+    inventory,
+    oid,
+    transition,
+)
+from .trust import same
+
+Tree = dict[str, tuple[bytes, str]]
+
+
+def _tree(git: Git, revision: str) -> Tree:
+    tree = git.tree(revision)
+    names = {unicodedata.normalize("NFKC", name).casefold().rstrip(". ") for name in tree}
+    require(
+        len(names) == len(tree)
+        and all(
+            mode == b"100644"
+            and "\\" not in name
+            and not {"", ".", ".."}.intersection(name.split("/"))
+            for name, (mode, _) in tree.items()
+        ),
+        "ambiguous owner input",
+    )
+    return tree
+
+
+def _base_tests(git: Git, tree: Tree) -> Object:
+    modules = {
+        p: blob
+        for p, (_, blob) in tree.items()
+        if p.startswith("tests/")
+        and p.endswith(".py")
+        and (p.split("/")[-1].startswith("test_") or p.endswith("_test.py"))
+    }
+    sources = git.contents(sorted(set(modules.values())))
+    tests = {}
+    for name, blob in modules.items():
+        functions = sorted(_DECLARATION.findall(sources[blob].decode("utf8")))
+        require(bool(functions) and len(set(functions)) == len(functions), "ambiguous base tests")
+        tests[name] = dict(blob=blob, functions=functions)
+    return tests
+
+
+# The exact pre-reconciliation lines are historical inputs, never new permission.
+# Each archived merge is also measured against its second (integrated) parent.
+_PREFIX = {
+    50: (POLICY["workflow_predecessor"]["side"], POLICY["workflow_predecessor"]["merge"]),
+    51: (
+        "aa46a338c9b148f8f9d4c25ab8889b9718bf0866",
+        "551374c667e96ac923b22b79bcf0d882d83fe3a8",
+        "c3a21be092ca312ec88a937383f393c7cfd2119c",
+    ),
+}
+
+
+EARLY = {
+    50: {
+        _PREFIX[50][0]: "6ec04e26aae97154e07bf5a0d5eeb25cbfd937a2fcd0d814566ded251c9917f1",
+        _PREFIX[50][1]: "5b2ab563d7b4dc2b53c49fda28cfab6b235392eace9891da5cd3d07dc2ef87ad",
+    },
+    51: {
+        _PREFIX[51][0]: "2942197c8a04daa746ea79dedf2ddb401b59097701f9f5d644b6a7e9c3bfa7d7",
+        _PREFIX[51][1]: "9608942bbb90f167bedf38cd84f45cf9dee10ff9fdf11d7033c40cc517cac4ef",
+        _PREFIX[51][2]: "114ba521aaad5c6c7ca69f26d0037a6c3605380e8044236387b72272bfbc71e7",
+    },
+}
+
+
+def _archive(git: Git, pr: int) -> Object:
+    """Hash every edge, including withdrawn files, in the immutable earlier range."""
+    result: Object = {}
+    for commit in _PREFIX[pr]:
+        raw = git.read("cat-file", "commit", commit)
+        header = raw.split(b"\n\n", 1)[0].splitlines()
+        parents = [line[7:].decode() for line in header if line.startswith(b"parent ")]
+        require(bool(parents) and all(oid(p) for p in parents), "missing historical parents")
+        current = _tree(git, commit)
+        edges: Object = {}
+        for parent in parents:
+            prior = _tree(git, parent)
+            paths = sorted(
+                p for p in current.keys() | prior.keys() if current.get(p) != prior.get(p)
+            )
+            blobs = sorted({view[p][1] for view in (prior, current) for p in paths if p in view})
+            raw_blobs = git.contents(blobs)
+
+            def identify(
+                tree: Tree, name: str, evidence: dict[str, bytes] = raw_blobs
+            ) -> Object | None:
+                if name not in tree:
+                    return None
+                mode, blob = tree[name]
+                return dict(
+                    mode=mode.decode(), blob=blob, sha256=hashlib.sha256(evidence[blob]).hexdigest()
+                )
+
+            edges[parent] = [
+                dict(path=name, before=identify(prior, name), after=identify(current, name))
+                for name in paths
+            ]
+        result[commit] = dict(
+            commit_sha256=hashlib.sha256(raw).hexdigest(), parents=parents, edges=edges
+        )
+    return result
+
+
+def _versions(
+    git: Git, pr: int, base: str, head: str, baseline: Tree
+) -> tuple[list[Object], Object]:
+    """Follow the reviewed feature line, including integrations of earlier main.
+
+    Import only changes contributed by the feature. Use the pinned target as
+    the starting image so unrelated earlier main changes are never attributed
+    to a side commit. Every emitted version binds the complete commit object.
+    """
+    lines = (
+        git.read("rev-list", "--reverse", "--topo-order", "--parents", base + ".." + head)
+        .decode("ascii")
+        .splitlines()
+    )
+    require(0 < len(lines) <= POLICY["maximum_commits"], "missing or oversized owner history")
+    prefix = _PREFIX[pr]
+    same([line.split()[0] for line in lines[: len(prefix)]], list(prefix), "unrecognized prefix")
+    image = baseline.copy()
+    previous = ""
+    absorbed = False
+    changes: list[Object] = []
+    side_images: Object = {}
+    for line in lines[len(prefix) - 1 :]:
+        commit, *parents = line.split()
+        require(
+            oid(commit)
+            and len(parents) in (1, 2)
+            and all(oid(p) for p in parents)
+            and (not previous or parents[0] == previous),
+            "ambiguous owner history",
+        )
+        if previous and len(parents) == 2:
+            require(pr == 51 and not absorbed and parents[1] == base, "unexpected owner merge")
+            absorbed = True
+        if len(parents) == 2:
+            require(
+                git.read("merge-base", base, parents[1]).decode().strip() == parents[1],
+                "unreviewed merge parent",
+            )
+        raw = git.read("cat-file", "commit", commit)
+        header = raw.split(b"\n\n", 1)[0].splitlines()
+        trees = [s[5:].decode() for s in header if s.startswith(b"tree ")]
+        require(
+            len(trees) == 1
+            and oid(trees[0])
+            and [s[7:].decode() for s in header if s.startswith(b"parent ")] == parents,
+            "commit metadata mismatch",
+        )
+        reconciliation = not previous
+        if reconciliation:
+            same(
+                parents,
+                [prefix[-2], POLICY["workflow_predecessor"]["base"]],
+                "wrong reconciliation",
+            )
+        before = _tree(git, parents[1] if reconciliation else parents[0])
+        current = _tree(git, commit)
+        require(before.keys() <= current.keys(), "deleted owner path")
+        # A merge can import a version unchanged from its second parent.
+        second = _tree(git, parents[1]) if len(parents) == 2 and not reconciliation else {}
+        names = sorted(
+            p
+            for p, item in current.items()
+            if item != before.get(p) and (item != second.get(p) or image.get(p) != baseline.get(p))
+        )
+        require(bool(names), "empty owner version")
+        contents = git.contents(sorted({current[p][1] for p in names}))
+        for name in names:
+            mode, blob = current[name]
+            prior = image.get(name)
+            require(prior != current[name], "ambiguous repeated owner input")
+            changes.append(
+                dict(
+                    commit=commit,
+                    commit_sha256=hashlib.sha256(raw).hexdigest(),
+                    tree=trees[0],
+                    path=name,
+                    mode=mode.decode(),
+                    before=prior[1] if prior else None,
+                    after=blob,
+                    sha256=hashlib.sha256(contents[blob]).hexdigest(),
+                )
+            )
+            image[name] = current[name]
+        if current != image:
+            # Before a branch absorbs main, retain its actual historical tree
+            # as well as the changes projected onto today's reviewed base.
+            side_images[commit] = {p: [mode.decode(), blob] for p, (mode, blob) in current.items()}
+        previous = commit
+    require(
+        (pr == 50 or absorbed) and previous == head and image == _tree(git, head),
+        "incomplete owner range",
+    )
+    return changes, side_images
+
+
+def history(git: Git, pr: int, base: str, head: str, *, pin: str) -> Object:
+    """Provide private data for the offline owner preflight, separate from automatic lanes."""
+    require(
+        pin == POLICY_HASH
+        and pr in (50, 51)
+        and oid(base)
+        and oid(head)
+        and base != head
+        and git.read("rev-parse", "--is-bare-repository").strip() == b"true"
+        and git.read("rev-parse", "--is-shallow-repository").strip() == b"false"
+        and git.read("merge-base", base, head).decode().strip() == base,
+        "unverified owner range",
+    )
+    earlier = (
+        "227ab8d399f9104bcbf5ff0ce8ba52faee1242c3"
+        if pr == 50
+        else "a96ebacb82d91dad9cb783e33e5537635344aa45"
+    )
+    same(git.read("merge-base", earlier, head).decode().strip(), earlier, "lost reviewed lineage")
+    if pr == 50:
+        workflow = transition(git, base, head, pin=pin)
+    else:
+        require(
+            base != POLICY["workflow_predecessor"]["base"]
+            and _workflow(git, base) == _workflow(git, head) == POLICY["workflow_sha256"],
+            "unadopted workflow",
+        )
+        workflow = dict(main=base, path=POLICY["workflow"], sha256=POLICY["workflow_sha256"])
+    baseline = _tree(git, base)
+    current = _tree(git, head)
+    archives = _archive(git, pr)
+    early_history = {commit: digest(report) for commit, report in archives.items()}
+    same(early_history, EARLY[pr], "unrecognized historical changes")
+    changes, side_images = _versions(git, pr, base, head, baseline)
+    measured = inventory(git, current)
+    base_inputs = {p: [m.decode(), o] for p, (m, o) in baseline.items()}
+    inputs = {p: [m.decode(), o] for p, (m, o) in current.items()}
+    base_tree = git.read("rev-parse", "--verify", base + "^{tree}").decode().strip()
+    head_tree = changes[-1]["tree"]
+    require(oid(base_tree) and base_tree != head_tree, "invalid owner trees")
+    scope = dict(
+        policy=pin,
+        base=base,
+        head=head,
+        base_tree=base_tree,
+        head_tree=head_tree,
+        integration_tree=head_tree,
+        parents=[base, head],
+        lane="owner-governance" if pr == 50 else "owner-engineering",
+        base_inputs=digest(base_inputs),
+        base_tests=_base_tests(git, baseline),
+        workflow=digest(workflow),
+        changes=changes,
+        early_history=early_history,
+        side_images={commit: digest(files) for commit, files in side_images.items()},
+        inventory=measured,
+    )
+    return dict(
+        mode="offline",
+        action="owner-history",
+        authority_granted=False,
+        pr=pr,
+        scope=scope,
+        workflow=workflow,
+        inputs=inputs,
+        base_inputs=base_inputs,
+        side_images=side_images,
+        archives=archives,
+    )
+
+
+def compare(git: Git, observation: Object) -> None:
+    """Rebuild the entire witnessed scope. No private ref or checkout override."""
+    pr = observation["number"]
+    require(type(pr) is int and pr in (50, 51), "unrecognized PR")
+
+    def refs() -> None:
+        for ref, field in (
+            (MAIN, "base"),
+            (f"refs/pull/{pr}/head", "head"),
+            (f"refs/pull/{pr}/merge", "merge_commit"),
+        ):
+            same(
+                git.read("rev-parse", "--verify", ref + "^{commit}").decode().strip(),
+                observation[field],
+                "owner mirror changed",
+            )
+
+    refs()
+    packet = history(git, pr, observation["base"], observation["head"], pin=POLICY_HASH)
+    same(digest(packet["scope"]), observation["scope"], "incomplete owner history")
+    refs()

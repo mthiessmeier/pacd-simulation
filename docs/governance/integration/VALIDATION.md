@@ -1,5 +1,9 @@
 # Trusted validation evidence
 
+The [reserved preflight](SOLE_OWNER.md) also preserves every original
+test ID and every prior scan finding on edited paths. Its offline output
+does not enter the automatic authorization channel.
+
 **Stage 1 remains active.** This document describes the offline acceptance checks
 for an integration packet. The packet checker cannot install a validator, grant a
 credential, approve a PR, or establish effective GitHub enforcement. The

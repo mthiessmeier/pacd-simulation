@@ -51,6 +51,44 @@ _HOOKS = (
 )
 
 
+def _owner_projection(scope: Object, base: Object, current: Object) -> None:
+    """Keep #51's dated observations, history and generators identical to protected main.
+
+    The same protected generator must then reproduce all seven views in each
+    isolated --check run. Never execute any generator inside the verifier.
+    """
+    ledger = "status/REMAINING_SCOPE_RECONCILIATION.csv"
+    views = {
+        "status/OWNER_ACTIONS.md",
+        "status/ACCEPTANCE_QUEUE.md",
+        "status/ACCEPTANCE_QUEUE.csv",
+        "status/REQUIREMENTS_PROGRESS.md",
+        "status/CAMPAIGN_INDEX.md",
+        "status/INTEGRATION_STATUS.md",
+        "status/CONTROL_ASSURANCE.md",
+    }
+    edits = {change["path"] for change in scope["changes"]}
+    fixed = {
+        "tools/owner_queue.py",
+        "tools/integration/criteria.py",
+        "tools/integration/scope.py",
+        "tools/integration/policy-v1.json",
+        "docs/AUTONOMOUS_PHASES.md",
+        "status/owner_history.json",
+        "status/owner_status.json",
+    }
+    if not (views | fixed | {ledger}) & edits:
+        return
+    require(
+        ledger in edits
+        and views <= current.keys()
+        and views <= base.keys()
+        and fixed.isdisjoint(edits)
+        and all(p in base and current.get(p) == base[p] for p in fixed),
+        "incomplete or untrusted owner projection",
+    )
+
+
 def _tooling(trust: Trust, records: Object, inventory: Object) -> None:
     """Check whole non-interactive output, including all three successful local hooks."""
     inputs = inventory["inputs"]
@@ -626,7 +664,7 @@ def _fingerprints(
 
 
 def _scan(
-    trust: Trust, record: Object, binding: Object, run: Object
+    trust: Trust, record: Object, binding: Object, run: Object, owner_inputs: Object | None
 ) -> tuple[list[dict[str, int]], list[dict[str, int]]]:
     result = fields(record["result"], "head", "inputs", "baseline", "dispositions")
     same(
@@ -651,13 +689,22 @@ def _scan(
     inventory = binding["inventory"]
     manifest = wire(_read(trust, inventory["inputs"]))
     counts = inventory["line_counts"]
-    added = {v["path"] for v in wire(_read(trust, binding["scope"]))["changes"]}
+    changed = {v["path"] for v in wire(_read(trust, binding["scope"]))["changes"]}
     require(
         counts.keys() == manifest.keys()
-        and added <= manifest.keys()
+        and changed <= manifest.keys()
         and all(type(n) is int and n >= 0 for n in counts.values()),
         "inconsistent scan inventory",
     )
+    added = changed
+    if owner_inputs is not None:
+        # The owner route also edits existing paths. The complete, tree-checked
+        # base determines which ones were absent, including in the all-files scan.
+        added = manifest.keys() - owner_inputs.keys()
+        require(
+            owner_inputs.keys() <= manifest.keys() and added <= changed,
+            "inconsistent owner scan inventory",
+        )
     tracked = record["name"] == "secret-scan"
     base_time, known, base_projection = _fingerprints(
         fields(baseline["transcript"], "stdout", "stderr"), run, counts, added, tracked
@@ -665,7 +712,8 @@ def _scan(
     scan_time, found, head_projection = _fingerprints(
         record["transcript"], run, counts, set(), tracked
     )
-    # Every eligible lane is additive. Losing a base finding requires investigation.
+    # Even on edited paths both scans must retain every fingerprint at the
+    # same physical line. A lost or relocated finding requires investigation.
     require(base_time <= scan_time and known.items() <= found.items(), "lost baseline finding")
     reviews = fields(result["dispositions"], *found)
     for key, line in found.items():
@@ -683,12 +731,14 @@ def _scan(
     return [known, found], [base_projection, head_projection]
 
 
-def _assurance(trust: Trust, records: Object, binding: Object, run: Object) -> str:
+def _assurance(
+    trust: Trust, records: Object, binding: Object, run: Object, owner_inputs: Object | None
+) -> str:
     _doctor(records["doctor"], binding)
     _audit(records["vulnerability-audit"], binding, run)
     _bandit(trust, records["static-analysis"], binding, run)
-    tracked, _ = _scan(trust, records["secret-scan"], binding, run)
-    all_files, projected = _scan(trust, records["all-files-scan"], binding, run)
+    tracked, _ = _scan(trust, records["secret-scan"], binding, run, owner_inputs)
+    all_files, projected = _scan(trust, records["all-files-scan"], binding, run, owner_inputs)
     # Reconcile in both directions, separately on the base and the candidate.
     # Additional untracked results still need their own independent dispositions.
     same(tracked, projected, "inconsistent tracked findings across scan scopes")
@@ -738,7 +788,7 @@ def _collection(nodes: list[str], tests: Object) -> None:
     require({n.partition("[")[0] for n in nodes} == functions, "wrong Git test inventory")
 
 
-def base_nodes(trust: Trust, reference: str, scope: Object) -> list[str]:
+def _base_collection(trust: Trust, reference: str, scope: Object) -> list[str]:
     """Read independent native collection from the protected base, never a PR receipt."""
     row = fields(
         wire(_read(trust, reference)),
@@ -759,11 +809,17 @@ def base_nodes(trust: Trust, reference: str, scope: Object) -> list[str]:
         ],
         "wrong base collection",
     )
+    _transcript("test-collection", row, scope["inventory"]["python"])
+    nodes: list[str] = row["result"]
+    return nodes
+
+
+def base_nodes(trust: Trust, reference: str, scope: Object) -> list[str]:
+    """The automatic lanes accept additions only. Keep this check independent of owner data."""
+    nodes = _base_collection(trust, reference, scope)
     inventory = scope["inventory"]
-    _transcript("test-collection", row, inventory["python"])
     added = {change["path"] for change in scope["changes"]}
     tests = {path: info for path, info in inventory["tests"].items() if path not in added}
-    nodes: list[str] = row["result"]
     _collection(nodes, tests)
     return nodes
 
@@ -795,7 +851,12 @@ def _tests(proof: Object, results: Object, tests: Object) -> list[str]:
 
 
 def _operations(
-    trust: Trust, records: Object, binding: Object, run: Object, nodes: list[str]
+    trust: Trust,
+    records: Object,
+    binding: Object,
+    run: Object,
+    nodes: list[str],
+    owner_baseline: tuple[str, ...] | None,
 ) -> None:
     """Recover the same Git scope and PR observation used to construct the subject."""
     scope = wire(_read(trust, binding["scope"]))
@@ -803,15 +864,18 @@ def _operations(
     inventory = binding["inventory"]
     versions = scope["changes"]
     require(len(versions) == binding["versions"] > 0, "incomplete history")
-    added = {change["path"] for change in versions}
-    # All eligible routes are additive. Every pre-existing node, including
-    # parameter expansions, must still pass on the proposed tree.
-    legacy = base_nodes(trust, observation["base_collection"], scope)
-    same(
-        [n for n in nodes if n.partition("::")[0] not in added],
-        legacy,
-        "independent collection detected legacy test collection drift",
-    )
+    if owner_baseline is None:
+        added = {change["path"] for change in versions}
+        legacy = base_nodes(trust, observation["base_collection"], scope)
+        same(
+            [n for n in nodes if n.partition("::")[0] not in added],
+            legacy,
+            "independent collection detected legacy test collection drift",
+        )
+    else:
+        # Edited modules can add cases. No original parameter expansion may disappear.
+        legacy = list(owner_baseline)
+        require(set(legacy) <= set(nodes), "missing original test case")
     require(bool(legacy), "missing compatibility inventory")
 
     def witnesses(module: str, *required: str) -> list[str]:
@@ -1090,6 +1154,8 @@ def _repeat(
     role: str,
     used: set[str],
     issued: datetime,
+    *,
+    owner_baseline: tuple[str, ...] | None = None,
 ) -> tuple[list[str], str, str]:
     fields(
         proof, "class", "cpu_only", "isolated", "run", "gates", "gate_log", "regression", "coverage"
@@ -1138,7 +1204,23 @@ def _repeat(
     records = _gates(trust, proof, session_id(run), python)
     results = {name: record["result"] for name, record in records.items()}
     _reconstruction(binding, run, results)
-    scans = _assurance(trust, records, binding, run)
+    owner_inputs = None
+    if owner_baseline is not None:
+        require(
+            binding["challenge"]["mode"] == "owner-preflight"
+            and binding["pr"] in (50, 51)
+            and binding["lane"] not in POLICY["allowed_lanes"],
+            "wrong review mode",
+        )
+        scope = wire(_read(trust, binding["scope"]))
+        owner_inputs = wire(_read(trust, scope["base_inputs"]))
+        if binding["pr"] == 51:
+            _owner_projection(
+                scope,
+                owner_inputs,
+                wire(_read(trust, binding["inventory"]["inputs"])),
+            )
+    scans = _assurance(trust, records, binding, run, owner_inputs)
     for step in ("locked-dependencies", "frozen-reconstruction"):
         streams = records[step]["transcript"]
         _uv(step, streams["stdout"], streams["stderr"], run["packages"], python)
@@ -1146,7 +1228,7 @@ def _repeat(
     inventory = binding["inventory"]
     nodes = _tests(proof, results, inventory["tests"])
     _tooling(trust, records, inventory)
-    _operations(trust, records, binding, run, nodes)
+    _operations(trust, records, binding, run, nodes, owner_baseline)
     surface = _coverage(trust, proof["coverage"], inventory, nodes, run)
     report = proof["coverage"]["report"]
     require(report not in used, "shared coverage report")
@@ -1158,10 +1240,28 @@ def verify_validation(
     trust: Trust, binding: Object, bodies: Object, issued: dict[str, datetime]
 ) -> None:
     """Every independent issuer signs a fresh reconstruction and the exact obligation set."""
+    _verify_validation(trust, binding, bodies, issued, None)
+
+
+def _verify_validation(
+    trust: Trust,
+    binding: Object,
+    bodies: Object,
+    issued: dict[str, datetime],
+    owner_baseline: tuple[str, ...] | None,
+) -> None:
     same(binding["validation_scope"], validation_scope(binding["inventory"]), "scope drift")
     used: set[str] = set()
     proof = bodies["validation"]
-    expected = _repeat(trust, binding, proof, "validation", used, issued["validation"])
+    expected = _repeat(
+        trust,
+        binding,
+        proof,
+        "validation",
+        used,
+        issued["validation"],
+        owner_baseline=owner_baseline,
+    )
     criterion_examples: set[str] = set()
     for role in ("behavior", "compatibility"):
         review = bodies[role]
@@ -1180,5 +1280,7 @@ def verify_validation(
         counterexample = " ".join(re.findall(r"[^\W_]+", scope["counterexample"].casefold()))
         require(counterexample not in criterion_examples, "reused criterion challenge")
         criterion_examples.add(counterexample)
-        observed = _repeat(trust, binding, review["rerun"], role, used, issued[role])
+        observed = _repeat(
+            trust, binding, review["rerun"], role, used, issued[role], owner_baseline=owner_baseline
+        )
         require(observed == expected, "independent collection, measurement or fingerprint drift")

@@ -314,3 +314,13 @@ def test_offline_render_and_strict_readback(package: Package, tmp_path: Path) ->
     ):
         assert bad != good
         _call(tmp_path, *readback, stdin=bad, deny=True)
+
+
+def test_isolated_sole_owner_plan_and_bad_inputs(package: Package, tmp_path: Path) -> None:
+    verified = ("run", package.archive, package.archive_pin)
+    data = json.loads(_call(tmp_path, *verified, "personal-plan"))
+    assert data["mode"] == "offline" and data["authority_granted"] is False
+    assert data["settings_changes"] == []
+    assert len(data["required_rules"]) == 2 and len(data["registration_settings"]) == 4
+    for name in ("owner-handoff", "owner-history", "owner-preflight", "personal-preparation"):
+        _call(tmp_path, *verified, name, stdin=b"{}\n", deny=True)

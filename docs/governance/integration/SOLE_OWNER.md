@@ -1,0 +1,213 @@
+# One human owner and independent integration services
+
+**Stage 1 only.** This is an offline design for a personal repository.
+There is no deployed verifier, reviewer, recovery service, canary or
+permission to act in this document. The automatic lanes exclude both
+existing PRs. The [standing boundary](../../../AGENTS.md#staged-integration-bootstrap),
+[validation contract](VALIDATION.md) and [owner reservations](ROUTING.md) apply.
+
+## One owner checklist
+
+Complete the items in order. Hold the affected action on any failed prerequisite. A prior
+grant remains valid within its scope. No blanket approval is requested.
+
+1. **Establish private custody.** Choose a protected administration environment
+   outside development. Retain exclusive control of the owner account, account
+   recovery and funding decisions. Give the isolated operator access to the
+   private registry and original evidence through a verified, read-only export
+   and a separately protected current witness. Keep development out of owner
+   credential stores, browser sessions, connectors, signing keys and machine
+   administration. Confirm no new cost, publication or transfer of ownership.
+2. **Authorize the identities in that environment.** Review the offline
+   `personal-plan` and the independently reproduced package pins. Complete
+   GitHub registration, installation consent and any interactive authentication
+   for the four private Apps below. Enroll the isolated engineering identity,
+   external reviewer and signer keys in separate custody. Approve the isolated
+   trial and the exact backup and recovery boundary. No token or key belongs
+   in a PR, chat, candidate checkout or worker. Require proof of a counted
+   review and independent recovery before production use.
+3. **Decide #50 on the final evidence.** Inspect the exact tested tree, both
+   parent histories, all five technical reviews, classification, zero-skip
+   validation, trial results and independent GitHub approval. Separately sign
+   the governance and trust decision and the workflow decision. Authorize
+   only the reviewed protection installation and single-use owner operation
+   in the protected environment. Require the independent recovery countersignature.
+   Repeat the applicable decisions if the subject changes.
+4. **Commission once after verified #50 integration.** Confirm the observed
+   settings, restore rehearsal, trust pins and negative trials. Sign the
+   preparation and commissioning records from owner custody. Only the
+   verified services may exercise the existing one-canary grant.
+5. **Resolve #51 on its refreshed evidence.** After verified commissioning
+   and canary closeout, acknowledge the withdrawn historical workflow
+   separately from the routine engineering scope. Confirm the exact candidate
+   under the standing engineering grant in the reserved route. Withhold any
+   new reserved effect for separate disposition. Preserve the original
+   scheduling release. Neither the old grant nor this checklist claims a lock.
+
+The owner does not need to run suites, generate keys in chat, author an
+approval of their own PR or act as an additional engineer. A separate
+human is unnecessary for technical reviews when genuinely independent
+services supply the required evidence. A new Codex thread sharing the
+owner's credentials cannot establish that separation. If GitHub does not
+count an isolated review, stop. A different eligible independent principal
+and a reviewed enrollment would be needed. Never substitute the PR author,
+a comment, a status, or a zero-review rule.
+
+## Work the isolated operators can automate
+
+Use the [authenticated package](PACKAGE.md) with an independently protected
+interpreter, archive, operator, clock and inputs. The additional commands
+consume local data. They emit no permits and cannot create an account,
+approve a review, acquire ownership, install rules or send a merge.
+The source revision to be evaluated cannot select its own trusted verifier.
+
+| Work | Independent evidence and enforcement |
+| --- | --- |
+| Engineering | A dedicated, nonadministrative developer builds the diagnostic candidate. Isolate candidate execution from all privileged runtimes. Restrict any publishing broker to reviewed development refs. No main update, review delegation or checks authority. |
+| Review | Independent behavior and compatibility workers each reconstruct and rerun the entire contract. A classifier reviews all changes and effects. Architecture, authority and failure reviewers challenge control changes. A separate reviewer identity submits only a current, independently supported GitHub review. |
+| Validation | An isolated validator captures native transcripts, prior failures, exact collections and coverage. Sign outside the worker. A privileged verifier replays the complete evidence before publishing only the bound check through its sealed handler. |
+| Integration | Only the executor can request a merge commit through a PR. The validation protection admits no bypass. The separate update restriction admits this App through a PR only. Serial reservations, live expiry, custody and post-merge verification remain mandatory. |
+| Recovery | A recovery signer outside administration independently verifies the export and exact restoration. Require both signatures and a single-use, restore-only transport. Reconcile uncertain effects read-only. A fresh deployment cannot replenish any consumed slot. |
+
+### Permissions and isolation
+
+The inert `personal-plan` command emits registration settings, two rule
+templates and the full role inventory. It deliberately omits callbacks,
+machine paths, secrets and installation-specific IDs. Use the operator
+to fill the protected pins using independent readbacks.
+
+| Private App | Selected-repository permissions in addition to metadata read | Prohibited |
+| --- | --- | --- |
+| Reviewer | Read contents, write pull requests | Writing contents, self-review, publishing checks |
+| Verifier | Read contents, pull requests and Actions, write checks | Changing the PR or merging |
+| Executor | Read pull requests, write contents | Publishing checks, direct push, bypassing validation |
+| Recovery | Write administration | General administration, contents access or unilateral restore |
+
+A permission set by itself cannot restrict administration to rollback.
+The external non-exporting broker must enforce the exact reviewed restore
+delta, freshness, joint control, audit and replay protection before releasing
+any effect. Prove both single-party requests and a changed restore are
+denied. Do not enable a general purpose administrative client. Test review
+eligibility with a real denial, a counted latest-push approval, withdrawal
+and renewed denial. Record the exact App, installation, actor, review,
+PR, base, head and GitHub decision from an independent reader. See
+[personal repository roles](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-account-repository),
+[review creation](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
+and [required reviews](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+
+Select the profile only in independently pinned enrollment. The existing
+two-administrator enrollment retains its original checks. `personal-v1`
+requires the owner as sole human administrator, distinct numeric principals,
+nine separate signing keys, separate App and installation IDs, exact production
+rule IDs and all thirteen resource manifests. Each role binds the epoch,
+policy, deployment, identity and three independently measured resources
+(runtime, store, session). Verify control of the actual boundaries externally.
+Distinct names or hashes alone cannot prove isolation.
+
+Use the **same reviewed Apps** with four separate trial installations and
+no production access. Private Apps install on their owning account.
+Do not assume two repositories on one installation provide two grants.
+An isolated operator can stage trial-only installation first, retain
+native signed observations, revoke and verify removal, then enroll new
+production-only installations. Prove the actual IDs, unchanged App identities,
+ordering, current permissions and freshness. Reconstruct the normalized
+trial witnesses from the retained native data under independent observation.
+Protect existing production access and recovery throughout any transition.
+If separate installation custody, recovery, timing or the actual protected
+trial cannot be demonstrated, hold deployment. Do not expand visibility or
+share an installation. See [App installation scope](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app).
+
+### Evidence sequence
+
+Run the following subcommands through the `run` launcher in
+[PACKAGE.md](PACKAGE.md). Preserve outputs privately, including refusals.
+Use absolute local paths, independently authenticated pins and canonical
+JSON on standard input. The [fixtures](../../../tests/unit/integration_personal_fixtures.py)
+illustrate record shapes only. Synthetic keys and observations are ineligible.
+
+1. `personal-plan` renders the inert settings. `render VERIFIER EXECUTOR`
+   fills reviewed App IDs. Verify the exact ruleset details and effective
+   main rules with `readback VERIFIER EXECUTOR` and an independent current
+   owner observation. Inspect all actors, permissions and settings.
+2. `owner-handoff` rehashes a private object with arrays `engineering`
+   and `governance` in original sequence order through the explicit release,
+   acknowledgement and closed session. Pin the full input digest as
+   `personal.handoff`. Independently verify the registry chains against
+   their original tips. An unavailable registry or ambiguous later record
+   stops effects. Acquire a new exclusive owner session separately, reconcile
+   all newer campaigns and verify no outstanding operation. Bind its observed
+   coordination, registry and reservation documents to each challenge.
+3. `owner-history GIT GIT_PIN BARE PR BASE HEAD POLICY_PIN` measures a
+   complete bare mirror. Retain the source objects, every version and each
+   parent comparison. Store canonical objects by SHA-256 including scope,
+   inventories, side trees, historical archives and workflow, plus original
+   blobs, commit and preview bytes. Compare the independent base and candidate
+   test collections with every original parameterized case. Use both native
+   detector scans at their original settings with externally denied network
+   access. Require every prior finding, including findings on edited paths,
+   at its original location and investigate every current finding.
+4. `owner-preflight ENROLLMENT PIN SSH VAULT GIT BARE` takes an observation
+   digest, role receipt digests and separate decision pairs in `observation`,
+   `receipts` and `decisions`. See the [verifier](../../../tools/integration/owner.py)
+   and [negative cases](../../../tests/unit/test_integration_owner.py).
+   The observation binds the exact PR and tested preview, independently
+   acquired refs, custody, effective rules, approved review, successful
+   hosted jobs, original collection, scope and challenge. Each review
+   follows validation. Both the owner and recovery signer independently
+   confirm each decision and a new readback after validation. The challenge
+   window stays at 3,600 seconds and live decisions at 120 seconds. A change
+   invalidates the packet. No run may borrow a prior gate or omit a skip.
+5. `personal-preparation ENROLLMENT PIN SSH VAULT` checks the signed
+   commissioning request after #50 adoption. Preserve all [service](SERVICE.md)
+   obligations. The personal profile requires the exact already active
+   protections, no pending merge mechanism, sole human administration
+   and witnessed recovery. In the separate trial first test the verifier
+   before its check becomes required. Then keep both rules active throughout
+   the reversible test. Add only the main creation restriction, observe the
+   effective change and restore the exact protected baseline. Verify nine
+   reviewer and recovery witnesses. Administration, recovery, authority
+   and failure sign the same request. The production step adopts the exact
+   protected readback without installing weaker or duplicate rules.
+
+### Two reserved integrations
+
+Keep automatic publication and merging suspended for the owner operation.
+Revoke and drain all earlier grants, checks and reservations. Do not use
+a pending merge. Keep both server protections effective. A successful
+offline diagnostic is never an approval, a check run or a dispatch ticket.
+
+For **#50**, preserve the single pinned workflow transition. Require the
+classification, validation, behavior, compatibility, architecture, authority
+and failure evidence, then separate `governance` and `workflow` decisions.
+The owner-controlled route must independently prove issuer and executor
+custody, actual counted approval, rollback, protections and denied bypass
+before dispatch. The verifier under review cannot authorize its own adoption.
+The route must already be independently installed and verified outside
+the candidate. If unavailable, remain in Stage 1.
+
+For **#51**, wait for verified #50 adoption and the separate useful canary.
+Keep both post-merge records with witnessed journal and registry references,
+parents, tested trees and fresh push runs. Refresh the feature using protected
+main, retaining the published engineering line. Preserve the signed decision
+log and move the distinct historical engineering note intact to the work-order
+history. Combine both handoffs. The [owner queue](../../../tools/owner_queue.py)
+reconstructs the exact reviewed 69-row evidence delta and six clarification
+rows from their original Git inputs. Keep the owner snapshot, original
+criteria, 46 accepted rows, 293 outstanding requirements and all historical
+failures intact. Verify all seven views and rerun the complete contract.
+The `retired` decision covers only the archived, withdrawn workflow.
+The `routine` decision applies only to the bounded engineering effects.
+A new workflow or another reserved matter cannot travel on this route.
+
+For each operation the independent owner service must repeat inspection on
+current Git and GitHub data. It must atomically consume a repository-wide
+one-use reservation before the issuer and again before the executor, bind
+their different grants, verify fresh readbacks after acquisition and enforce
+the earliest expiry at send. Require the genuine evidence check for this
+exact packet and all hosted checks. Confirm base, head, preview, tested tree,
+active approval, absence of unresolved threads, exclusivity and revocation
+state immediately before sending. Preserve the [journal and recovery
+requirements](ROUTING.md). Afterward verify main, ordered parents, tree and
+a distinct successful push run. Retain failures and stop on uncertainty.
+Neither path consumes the canary, advances the research ledger or changes
+the CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC boundary.

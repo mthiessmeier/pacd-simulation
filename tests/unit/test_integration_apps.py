@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from .integration_fixtures import Fixture
+from .integration_personal_fixtures import TRIAL_INSTALLATIONS, enable_personal
 from .test_integration_controller import Harness
 
 
@@ -60,6 +61,8 @@ class Port:
             active=True,
             permissions=copy.deepcopy(f.observation["permissions"][self.role]),
         )
+        if "personal" in f.spec:
+            grant["installation_id"] = f.spec["personal"][self.role + "_installation"]
         if self.fault == "revoke":
             self.h.revoked = True
         if self.fault == "suspend":
@@ -149,6 +152,61 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Harness, Port
     monkeypatch.setattr(h, "publish", check.handle)
     monkeypatch.setattr(h, "merge", merge.handle)
     return h, check, merge
+
+
+@pytest.fixture
+def personal_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Harness, Port, Port]:
+    f = Fixture(tmp_path, monkeypatch)
+    enable_personal(f)
+    h = Harness(f)
+    check, merge = Port(h, "verifier"), Port(h, "executor")
+    monkeypatch.setattr(h, "publish", check.handle)
+    monkeypatch.setattr(h, "merge", merge.handle)
+    return h, check, merge
+
+
+def test_personal_installations_verify_and_complete_through_handlers(
+    personal_pair: tuple[Harness, Port, Port],
+) -> None:
+    h, check, merge = personal_pair
+    h.execute()
+    assert h.coordinator.finish() == h.integrated_sha
+    assert len(check.sent) == len(merge.sent) == 1
+    assert check.sent[0][1] == "POST" and merge.sent[0][1] == "PUT"
+    assert h.c.recover(h.f.trust, h.log)["event"] == "verified"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
+@pytest.mark.parametrize("fault", ["absent", "switched", "trial", "invalid"])
+def test_personal_dispatch_requires_its_production_installation(
+    personal_pair: tuple[Harness, Port, Port],
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    fault: str,
+) -> None:
+    h, check, merge = personal_pair
+    port, other = (check, merge) if role == "verifier" else (merge, check)
+    grant = port.grant
+
+    def wrong_installation(reservation: str) -> dict[str, Any]:
+        value = grant(reservation)
+        if fault == "absent":
+            del value["installation_id"]
+        elif fault == "switched":
+            value["installation_id"] = h.f.spec["personal"][other.role + "_installation"]
+        elif fault == "trial":
+            value["installation_id"] = TRIAL_INSTALLATIONS[role]
+        else:
+            value["installation_id"] = True
+        return value
+
+    monkeypatch.setattr(port, "grant", wrong_installation)
+    with pytest.raises(ValueError, match="wrong installation grant"):
+        h.execute()
+    assert h.log.status()["event"] == "suspended"
+    assert not merge.sent and len(check.sent) == int(role == "executor")
+    assert len(list(port.folder.glob("*-denied-or-uncertain"))) == 1
 
 
 @pytest.mark.negative

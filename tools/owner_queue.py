@@ -288,6 +288,55 @@ def before_clarification(raw: bytes) -> bytes:
     return prior
 
 
+# The reserved #51 join has two immutable parents. These are evidence
+# versions, never a change to main, a new approval or a moving allowlist.
+_ENGINEERING = "a96ebacb82d91dad9cb783e33e5537635344aa45"
+_JOIN = (
+    "05eb3aaede39b7ebeba1ba5bb336fe4e37d21b435281a9bba0090daa158f1ddc",  # main
+    "71d6ef3db8120be75f4609e98879b3bbd911a17705114ee2c234804f0b14d2ea",  # clarified
+    "98d4a24fa8c201aa6da3ff6abe9edd9d714e833dfa8706212ccabd93a8cc7eba",  # #51
+    "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",  # join
+)
+
+
+def engineering_join(main: bytes, clarified: bytes, engineering: bytes) -> bytes:
+    """Reproduce both edges without changing any owner decision or accepted row."""
+    require(tuple(map(sha, (main, clarified, engineering))) == _JOIN[:3], "unreviewed inputs")
+    require(before_clarification(clarified) == main, "wrong main ledger")
+    originals = source(main, history=True)
+    proposed = source(engineering, history=True)
+    require(originals.keys() == proposed.keys(), "incomplete engineering roster")
+    changed = 0
+    for key, row in originals.items():
+        fields = {k for k in row if proposed[key][k] != row[k]}
+        if fields:
+            require(
+                row["requirement_status"] != "accepted complete"
+                and fields <= {"remaining_behavior", "implementation_and_acceptance_evidence"},
+                "reserved ledger change",
+            )
+            changed += 1
+    require(changed == 69, "unexpected engineering evidence")
+    # Apply only the six exact clarification rows to the engineering input.
+    reader = csv.DictReader(io.StringIO(engineering.decode("utf-8")))
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=reader.fieldnames or (), lineterminator="\n")
+    writer.writeheader()
+    approved = source(clarified)
+    for item in reader:
+        key = item["requirement_id"]
+        if key in originals and originals[key] != approved[key]:
+            require(originals[key] == item, "overlapping evidence")
+            item = approved[key]
+        writer.writerow(item)
+    joined = out.getvalue().encode()
+    require(
+        sha(joined) == _JOIN[3] and before_clarification(joined) == engineering,
+        "incorrect evidence projection",
+    )
+    return joined
+
+
 def verify_view(snapshot: Context, raw: bytes) -> None:
     """The historical certificate binds two immutable inputs, never a moving main."""
     policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
@@ -306,7 +355,11 @@ def verify_view(snapshot: Context, raw: bytes) -> None:
     current = snapshot["ledger_sha256"]
     source(raw)
     if sha(raw) != current:
-        require(sha(before_clarification(raw)) == current, "stale ledger observation")
+        prior = sha(before_clarification(raw))
+        require(
+            prior == current or (current, prior, sha(raw)) == (_JOIN[0], _JOIN[2], _JOIN[3]),
+            "stale ledger observation",
+        )
         if current == cert["base_ledger_sha256"]:
             require(sha(raw) == cert["ledger_sha256"], "wrong clarification projection")
 
@@ -1087,7 +1140,17 @@ def verify_history(root: Path, snapshot: Context, history: list[Context]) -> Non
     )
     git("merge-base", "--is-ancestor", certificate["main"], certificate["source"])
     git("merge-base", "--is-ancestor", certificate["main"], snapshot["main"])
-    rows = source(git("show", snapshot["main"] + ":" + LEDGER), history=True)
+    original = git("show", snapshot["main"] + ":" + LEDGER)
+    if sha((root / LEDGER).read_bytes()) == _JOIN[3]:
+        git("merge-base", "--is-ancestor", _ENGINEERING, "HEAD")
+        git("merge-base", "--is-ancestor", snapshot["main"], _ENGINEERING)
+        projection = engineering_join(
+            original,
+            git("show", "227ab8d399f9104bcbf5ff0ce8ba52faee1242c3:" + LEDGER),
+            git("show", _ENGINEERING + ":" + LEDGER),
+        )
+        require((root / LEDGER).read_bytes() == projection, "wrong engineering projection")
+    rows = source(original, history=True)
     verify_main_roster(snapshot, rows)
     require(
         any(

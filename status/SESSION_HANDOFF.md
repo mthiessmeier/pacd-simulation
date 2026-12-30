@@ -1,5 +1,15 @@
 # Autonomous implementation handoff
 
+## Sole-owner redesign · December 30, 2026
+
+Read the [owner checklist and protected service procedure](../docs/governance/integration/SOLE_OWNER.md).
+The new profile is an offline Stage 1 candidate. No deployment, ownership
+transfer, activation or research disposition follows. The earlier #51
+scheduling release remains in effect. Preserve the separate #50 governance
+and workflow decisions, and keep #51 and #43 separate. The private
+registry and PR activity record subsequent evidence. The public views
+remain dated snapshots.
+
 ## Integration safeguards · December 30, 2026
 
 Stage 1 continues. The private campaign registry and the draft PR bind

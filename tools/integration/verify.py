@@ -10,77 +10,13 @@ import hashlib
 from datetime import datetime
 
 from .bootstrap import custody
-from .rules import ACTIONS, HOSTED, MAIN, REPOSITORY, REPOSITORY_ID, Object, number, require
+from .continuity import hosted as hosted
+from .personal import require_review
+from .rules import MAIN, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, POLICY_HASH, Git, digest, oid, route, sha
 from .scope import inspect_change as inspect_change
 from .trust import TECHNICAL, Trust, fields, instant, rehash, same, wire
 from .validation import base_nodes, validation_scope, verify_validation
-
-
-def hosted(run: Object, *, event: str, head: str, tree: str, base: str) -> None:
-    """Check the entire trusted run, including integration checkout and job identities."""
-    fields(
-        run,
-        "workflow",
-        "workflow_sha256",
-        "event",
-        "run",
-        "attempt",
-        "jobs",
-        "head",
-        "base",
-        "tree",
-        "status",
-        "conclusion",
-        "tested",
-        "app",
-        "repository_id",
-    )
-    require(
-        number(run["run"])
-        and number(run["attempt"])
-        and run["event"] == event
-        and run["app"] == ACTIONS
-        and run["repository_id"] == REPOSITORY_ID
-        and run["workflow"] == POLICY["workflow"]
-        and run["workflow_sha256"] == POLICY["workflow_sha256"]
-        and run["status"] == "completed"
-        and run["conclusion"] == "success",
-        "untrusted or unsuccessful hosted run",
-    )
-    require(
-        run["head"] == head and run["tree"] == tree and run["base"] == base and oid(run["tested"]),
-        "hosted tree drift",
-    )
-    if event == "push":
-        require(run["tested"] == head, "wrong post-merge run")
-    else:
-        require(
-            event == "pull_request" and run["tested"] not in (base, head), "missing tested merge"
-        )
-    jobs = run["jobs"]
-    require(type(jobs) is list and len(jobs) == len(HOSTED), "missing or duplicated job")
-    names = set()
-    ids = set()
-    for job in jobs:
-        fields(job, "id", "name", "app", "run", "attempt", "head", "conclusion", "status", "skips")
-        require(
-            number(job["id"])
-            and job["name"] in HOSTED
-            and job["app"] == ACTIONS
-            and job["head"] == head
-            and job["status"] == "completed"
-            and job["conclusion"] == "success",
-            "untrusted check",
-        )
-        same(
-            [job["run"], job["attempt"], job["skips"]],
-            [run["run"], run["attempt"], 0],
-            "stale or skipped job",
-        )
-        ids.add(job["id"])
-        names.add(job["name"])
-    require(names == set(HOSTED) and len(ids) == len(HOSTED), "ambiguous hosted checks")
 
 
 def trusted_reader(trust: Trust, git: Git) -> None:
@@ -211,6 +147,7 @@ def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: 
         "parents",
         "merge_commit",
         "reviewer",
+        *(("review_origin",) if "personal" in spec else ()),
         "reviewed",
         "review_id",
         "review_state",
@@ -274,6 +211,8 @@ def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: 
         and data["reviewed"] == data["head"],
         "missing independent approval",
     )
+    if "personal" in spec:
+        require_review(trust, data)
     # Normalized from installation and repository readback by the separate
     # administrator. The live signed readback must bind this same observation.
     same(

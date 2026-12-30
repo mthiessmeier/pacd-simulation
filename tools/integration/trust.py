@@ -96,6 +96,48 @@ def rehash(folder: Path, reference: object) -> None:
     )
 
 
+def _personal_profile(spec: Object, people: Object, apps: Object) -> None:
+    """Pin reviewer and recovery installations separately from their actor IDs."""
+    roles = ("review", "recovery", *APPLICATIONS)
+    profile = fields(
+        spec["personal"],
+        "version",
+        "review_app",
+        "recovery_app",
+        "domains",
+        "handoff",
+        "rules",
+        *(role + "_installation" for role in roles),
+    )
+    same(profile["version"], "personal-v1", "unknown deployment profile")
+    require(sha(profile["handoff"]), "unverified coordination")
+    ids = [
+        profile["review_app"],
+        profile["recovery_app"],
+        *apps.values(),
+        ACTIONS,
+        *(profile[role + "_installation"] for role in roles),
+        *people.values(),
+    ]
+    require(
+        all(number(identity) for identity in ids) and len(set(ids)) == len(ids),
+        "shared personal identity",
+    )
+    rules = profile["rules"]
+    require(
+        type(rules) is list
+        and len(rules) == 2
+        and all(number(n) for n in rules)
+        and rules[0] != rules[1],
+        "invalid protected rule IDs",
+    )
+    domains = fields(profile["domains"], *PEOPLE, *APPLICATIONS)
+    require(
+        all(sha(pin) for pin in domains.values()) and len(set(domains.values())) == len(domains),
+        "shared isolation boundary",
+    )
+
+
 @dataclass(frozen=True)
 class Trust:
     """Immutable data revalidated against the protected deployment pins on use."""
@@ -111,8 +153,10 @@ class Trust:
             hashlib.sha256(self.raw).hexdigest() == self.pin and sha(self.archive_sha256),
             "untrusted enrollment",
         )
-        spec = fields(
-            wire(self.raw),
+        spec = wire(self.raw)
+        # Only the external enrollment pin selects this profile.
+        fields(
+            spec,
             "repository_id",
             "epoch",
             "policy",
@@ -126,6 +170,7 @@ class Trust:
             "first_pr",
             "coverage_surfaces",
             "git",
+            *(("personal",) if "personal" in spec else ()),
         )
         require(
             spec["repository_id"] == REPOSITORY_ID
@@ -173,6 +218,8 @@ class Trust:
             and not set(people.values()) & {*apps.values(), ACTIONS},
             "shared or missing authority",
         )
+        if "personal" in spec:
+            _personal_profile(spec, people, apps)
         keys = fields(spec["keys"], *SIGNERS)
         for public in keys.values():
             attest.validate_key(public)

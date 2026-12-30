@@ -1,5 +1,8 @@
 # Owner control during autonomous operation
 
+The [sole-owner procedure](SOLE_OWNER.md) describes the separate
+reserved reviews for #50 and #51. Neither PR enters automatic routing.
+
 The active update rule admits only the enrolled integration App through a
 pull request. The owner retains decision and recovery authority. An active
 owner session must see `never` for bypass on **both** rule details. Omitted

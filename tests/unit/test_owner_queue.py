@@ -494,3 +494,47 @@ def test_integrated_decision_must_keep_its_exact_roster(queue: ModuleType) -> No
     assert len(approved) == 14 and set(approved) <= set(s["accepted"])
     with pytest.raises(ValueError, match="integrated decisions"):
         queue.dashboard(s, h, raw, plan)
+
+
+def test_two_ledger_parents_reconstruct_only_the_reviewed_delta(
+    queue: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s, _, clarified, _ = records(queue)
+    original = queue.before_clarification(clarified)
+
+    def advance(raw: bytes) -> bytes:
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
+        changed = 0
+        for row in rows:
+            if (
+                changed < 69
+                and row["unit_category"] in queue.ACTIVE
+                and row["requirement_status"] != "accepted complete"
+                and row["requirement_id"] not in ("R-MD-084", "R-MD-109", "R-MD-097")
+            ):
+                row["remaining_behavior"] += " Additional diagnostic."
+                changed += 1
+        assert changed == 69
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        return buf.getvalue().encode()
+
+    prior, joined = advance(original), advance(clarified)
+    with pytest.raises(ValueError, match="unreviewed inputs"):
+        queue.engineering_join(original, clarified, prior)
+    with pytest.raises(ValueError, match="stale ledger"):
+        queue.verify_view(s, joined)
+    # Exercise the projection on synthetic data with independent fixture pins.
+    monkeypatch.setattr(queue, "_JOIN", tuple(map(queue.sha, (original, clarified, prior, joined))))
+    s["ledger_sha256"] = queue.sha(original)
+    assert queue.engineering_join(original, clarified, prior) == joined
+    queue.verify_view(s, joined)
+    for idx in range(3):
+        versions = [original, clarified, prior]
+        versions[idx] += b" "
+        with pytest.raises(ValueError, match="unreviewed inputs"):
+            queue.engineering_join(*versions)
+    with pytest.raises(ValueError, match="stale ledger"):
+        queue.verify_view(s, joined.replace(b"Additional diagnostic.", b"Changed evidence.", 1))

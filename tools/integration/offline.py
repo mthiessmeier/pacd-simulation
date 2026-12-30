@@ -10,8 +10,13 @@ from importlib.resources import files
 from pathlib import Path
 
 from .attest import canonical
+from .bootstrap import _document, preparation
+from .continuity import handoff
 from .controller import _bundle, recover
+from .inspection import compare, history
 from .journal import Journal, _bytes, _direct
+from .owner import preflight
+from .personal import provision
 from .rules import MAIN, REPOSITORY, REPOSITORY_ID, render, require, verify_rules
 from .scope import POLICY, POLICY_BYTES, POLICY_HASH, Git, digest, sha, transition
 from .trust import MAX_BYTES, TECHNICAL, Trust, fields, same, wire
@@ -62,7 +67,7 @@ def _compare(verifier: int, executor: int) -> bytes:
     return canonical({"mode": "offline", "comparison": "match", "ruleset_ids": list(ids)})
 
 
-def _transition(binary: str, expected: str, store: str, base: str, head: str, pin: str) -> bytes:
+def _reader(binary: str, expected: str, store: str) -> Git:
     program = Path(binary)
     require(
         sha(expected)
@@ -76,7 +81,45 @@ def _transition(binary: str, expected: str, store: str, base: str, head: str, pi
     database = Path(store)
     _direct(database)
     require(not database.anchor.startswith(("//", "\\\\")), "network store")
-    return canonical(transition(Git(program, database), base, head, pin=pin))
+    return Git(program, database)
+
+
+def _personal(
+    archive: str,
+    action: str,
+    enrollment: str,
+    pin: str,
+    ssh: str,
+    vault: str,
+    mirror: tuple[str, str] | None = None,
+) -> bytes:
+    paths = [Path(p) for p in (enrollment, ssh, vault)]
+    require(
+        sha(pin)
+        and all(p.is_absolute() and not p.anchor.startswith(("//", "\\\\")) for p in paths),
+        "missing personal deployment pins",
+    )
+    spec, verifier, storage = paths
+    _direct(storage)
+    trust = Trust(_bytes(spec), pin, archive, verifier, storage)
+    require("personal" in trust.config(), "requires a personal deployment")
+    request = wire(sys.stdin.buffer.read(MAX_BYTES + 1))
+    if action == "owner-preflight":
+        if mirror is None:
+            raise ValueError("missing independent mirror")
+        git = _reader(mirror[0], trust.config()["git"], mirror[1])
+        compare(git, _document(trust, request["observation"]))
+        return canonical(preflight(trust, request, datetime.now(UTC)))
+    subject = preparation(trust, request, datetime.now(UTC))
+    return canonical(
+        dict(
+            mode="offline",
+            action=action,
+            subject=subject,
+            authority_granted=False,
+            retry=False,
+        )
+    )
 
 
 def _audit(
@@ -129,6 +172,11 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
     try:
         identity = _identity(archive_sha256)
         match arguments:
+            case ["personal-plan"]:
+                data = canonical(provision())
+            case ["owner-handoff"]:
+                proof = handoff(wire(sys.stdin.buffer.read(MAX_BYTES + 1)))
+                data = canonical(dict(mode="offline", authority_granted=False, **proof))
             case ["identity"]:
                 data = identity
             case ["policy"]:
@@ -136,7 +184,11 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
             case ["render", verifier, executor]:
                 data = canonical(render(_app(verifier), _app(executor)))
             case ["transition", binary, expected, store, base, head, pin]:
-                data = _transition(binary, expected, store, base, head, pin)
+                data = canonical(transition(_reader(binary, expected, store), base, head, pin=pin))
+            case ["owner-history", binary, expected, store, ("50" | "51") as pr, base, head, pin]:
+                data = canonical(
+                    history(_reader(binary, expected, store), int(pr), base, head, pin=pin)
+                )
             case [
                 ("recover" | "packet") as action,
                 enrollment,
@@ -149,6 +201,14 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
             ]:
                 data = _audit(
                     archive_sha256, action, enrollment, pin, ssh, vault, ledger, anchor, tip
+                )
+            case ["owner-preflight", enrollment, pin, ssh, vault, binary, store]:
+                data = _personal(
+                    archive_sha256, "owner-preflight", enrollment, pin, ssh, vault, (binary, store)
+                )
+            case ["personal-preparation", enrollment, pin, ssh, vault]:
+                data = _personal(
+                    archive_sha256, "personal-preparation", enrollment, pin, ssh, vault
                 )
             case ["readback", verifier, executor]:
                 data = _compare(_app(verifier), _app(executor))

@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from .personal import (
+    installation_state,
+    isolation,
+    protected_rules,
+    protected_trial,
+    rehearsal,
+    trial_installations,
+)
 from .rules import (
     ACTIONS,
     ATTESTED,
@@ -16,7 +24,6 @@ from .rules import (
     _verify_repository,
     number,
     require,
-    verify_rules,
 )
 from .scope import POLICY, POLICY_HASH, digest, oid, sha
 from .trust import MAX_BYTES, Trust, fields, instant, rehash, same, stamp, wire
@@ -52,10 +59,14 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
         "apps",
         "attest",
         "bootstrap",
+        "continuity",
         "controller",
         "criteria",
+        "inspection",
         "journal",
         "offline",
+        "owner",
+        "personal",
         "rules",
         "scope",
         "service",
@@ -90,7 +101,14 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
     )
 
 
-def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> None:
+def trial_evidence(
+    trust: Trust,
+    probe: Object,
+    trial: int,
+    start: datetime,
+    *,
+    installation: int | None = None,
+) -> None:
     """Verify four retained observations from a separate, non-production trial harness."""
     spec = trust.config()
     require(number(trial) and trial != REPOSITORY_ID, "production target in trial")
@@ -120,6 +138,20 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
         if case == "complete":
             original = packet
             original_event = event
+        if "personal" in spec:
+            # During collection establish the observed ID. At preparation
+            # independently match it to the four signed trial installations.
+            if installation is None:
+                installation = item.get("installation")
+            require(
+                number(installation)
+                and all(
+                    installation != value
+                    for name, value in spec["personal"].items()
+                    if name.endswith("_installation")
+                ),
+                "invalid verifier trial installation",
+            )
         previous = when
         ids.add(event)
         packets.add(packet)
@@ -131,6 +163,7 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
                 archive=trust.archive_sha256,
                 policy=POLICY_HASH,
                 app=spec["apps"]["verifier"],
+                **({"installation": installation} if "personal" in spec else {}),
                 context=ATTESTED,
                 case=case,
                 event=event,
@@ -162,7 +195,12 @@ def custody(spec: Object) -> Object:
         exclusive_executor=True,
         executor=spec["apps"]["executor"],
         delete_branch_on_merge=False,
-        administrators=sorted(spec["people"][r] for r in ("administration", "recovery")),
+        administrators=(
+            [spec["people"]["administration"]]
+            if "personal" in spec
+            else sorted(spec["people"][r] for r in ("administration", "recovery"))
+        ),
+        **({"personal": installation_state(spec)} if "personal" in spec else {}),
         maintainers=[],
     )
 
@@ -174,9 +212,15 @@ def adopted_workflow(main: str) -> Object:
 
 
 def _baseline(backup: Object, spec: Object) -> None:
-    # This first-install procedure can only restore an unprotected branch.
-    # Do not replace, discard or attempt to reconstruct pre-existing rules.
-    same([backup["rulesets"], backup["effective"]], [[], []], "existing policy needs review")
+    # The original installation only accepts an unprotected branch. Personal
+    # commissioning adopts an already protected owner route without replacing
+    # either rule or opening an interval of unprotected operation.
+    personal = "personal" in spec
+    if personal:
+        protected_rules(spec, backup["rulesets"], backup["effective"])
+        same(backup["personal"], installation_state(spec), "unverified personal installations")
+    else:
+        same([backup["rulesets"], backup["effective"]], [[], []], "existing policy needs review")
     settings = fields(
         backup["settings"],
         "default_branch",
@@ -210,7 +254,14 @@ def _baseline(backup: Object, spec: Object) -> None:
             "unknown or repeated repository actor",
         )
         found[principal] = access
-    for role in ("administration", "recovery"):
+    if personal:
+        require(settings["allow_auto_merge"] is False, "pending merge capability")
+        require(
+            spec["people"]["recovery"] not in found
+            and spec["people"]["github_reviewer"] not in found,
+            "unexpected personal collaborator",
+        )
+    for role in ("administration",) if personal else ("administration", "recovery"):
         require(
             found.get(spec["people"][role]) == "admin", "missing administrative recovery access"
         )
@@ -221,10 +272,26 @@ def _baseline(backup: Object, spec: Object) -> None:
     )
 
 
+def _preparation_roles(spec: Object) -> tuple[str, ...]:
+    if "personal" in spec:
+        return ("administration", "recovery", "authority", "failure")
+    return ("administration", "recovery")
+
+
 def preparation(trust: Trust, request: Object, now: datetime) -> str:
     """Verify the owner and recovery receipts before reserving any settings operation."""
     spec = trust.config()
-    fields(request, "main", "trial", "backup", "rollback", "probe", "approvals")
+    personal = "personal" in spec
+    fields(
+        request,
+        "main",
+        "trial",
+        "backup",
+        "rollback",
+        "probe",
+        "approvals",
+        *(("personal_evidence",) if personal else ()),
+    )
     trial = request["trial"]
     require(
         spec["epoch"] == 1 and oid(request["main"]) and number(trial) and trial != REPOSITORY_ID,
@@ -241,6 +308,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         "settings",
         "actors",
         "workflow",
+        *(("personal",) if personal else ()),
     )
     same(backup["workflow"], adopted_workflow(request["main"]), "unadopted workflow")
     rehash(trust.vault, backup["workflow"]["sha256"])
@@ -262,7 +330,6 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         and trial_name.casefold() != REPOSITORY.casefold(),
         "wrong trial repository",
     )
-    trial_image = {**backup, "repository_id": trial}
     before, changed, restored = (
         _document(trust, rollback[stage]) for stage in ("before", "changed", "restored")
     )
@@ -277,19 +344,26 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         instant(spec["activated_after"]) <= order[0] < order[1] < order[2] <= now,
         "invalid rollback chronology",
     )
-    same(before["image"], trial_image, "different trial baseline")
-    same(restored["image"], trial_image, "failed trial restoration")
-    image = changed["image"]
-    details, effective = image["rulesets"], image["effective"]
-    require(effective != trial_image["effective"], "no effective change")
-    same(
-        image,
-        {**trial_image, "rulesets": details, "effective": effective},
-        "incorrect trial configuration",
-    )
-    _verify_repository(
-        spec["apps"]["verifier"], spec["apps"]["executor"], details, effective, trial_name
-    )
+    verifier_installation = None
+    if personal:
+        installations = trial_installations(trust, request)
+        verifier_installation = installations["verifier"]
+        protected_trial(spec, trial_name, trial, installations, backup, before, changed, restored)
+    else:
+        trial_image = {**backup, "repository_id": trial}
+        same(before["image"], trial_image, "different trial baseline")
+        same(restored["image"], trial_image, "failed trial restoration")
+        image = changed["image"]
+        details, effective = image["rulesets"], image["effective"]
+        require(effective != trial_image["effective"], "no effective change")
+        same(
+            image,
+            {**trial_image, "rulesets": details, "effective": effective},
+            "incorrect trial configuration",
+        )
+        _verify_repository(
+            spec["apps"]["verifier"], spec["apps"]["executor"], details, effective, trial_name
+        )
     same(
         rollback,
         dict(
@@ -305,13 +379,22 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         "rollback or recovery access unproven",
     )
     probe = _document(trust, request["probe"])
+    # On a fresh personal trial prove the issuer before enabling its required
+    # check. The rollback rehearsal then starts and finishes fully protected.
+    first, last = order[0], order[1]
+    if personal:
+        first = max(
+            instant(spec["activated_after"]),
+            now - timedelta(seconds=POLICY["maximum_receipt_seconds"]),
+        )
+        last = order[0]
     require(
         number(probe["check"])
         and oid(probe["head"])
-        and order[0] <= instant(probe["observed_at"]) < order[1],
+        and first <= instant(probe["observed_at"]) < last,
         "missing verifier trial",
     )
-    trial_evidence(trust, probe, trial, order[0])
+    trial_evidence(trust, probe, trial, first, installation=verifier_installation)
     same(
         probe,
         dict(
@@ -332,6 +415,8 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         ),
         "unverified evidence service",
     )
+    if personal:
+        rehearsal(trust, request, rollback, probe, order[1], order[2], now)
     subject = dict(
         kind="bootstrap-preparation",
         repository_id=REPOSITORY_ID,
@@ -342,7 +427,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         apps=spec["apps"],
         **{k: v for k, v in request.items() if k != "approvals"},
     )
-    for role, key in fields(request["approvals"], "administration", "recovery").items():
+    for role, key in fields(request["approvals"], *_preparation_roles(spec)).items():
         raw = _receipt(trust, key)
         details = trust.receipt(
             raw,
@@ -423,6 +508,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     )
     request = _document(trust, source["preparation"])
     same([request["main"], request["trial"]], [source["main"], trial], "preflight drift")
+    installations = trial_installations(trust, request) if "personal" in spec else {}
     # Keep the expected actor independent of both the submitting signer and the
     # supplied observation. An unprivileged user's denial cannot prove a rule
     # also holds for the executor.
@@ -641,9 +727,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
                 ),
                 "malformed commissioning readback",
             )
-            verify_rules(
-                apps["verifier"], apps["executor"], result["rulesets"], result["effective"]
-            )
+            protected_rules(spec, result["rulesets"], result["effective"])
         elif name in scenarios:
             require(changed_at <= when < restored_at, "denial outside protected trial")
             target = trial
@@ -668,6 +752,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             result = dict(
                 head=head,
                 protection=rollback["changed"],
+                **({"installation": installations[actor]} if actor in installations else {}),
                 stimulus=stimulus,
                 reason=reason,
                 allowed=False,
@@ -702,7 +787,7 @@ def application_expiry(trust: Trust, request: Object) -> str:
     """Only use alongside verified preparation receipts."""
     deadlines = [
         instant(wire(_receipt(trust, key))["payload"]["expires"])
-        for key in fields(request["approvals"], "administration", "recovery").values()
+        for key in fields(request["approvals"], *_preparation_roles(trust.config())).values()
     ]
     return stamp(min(deadlines))
 
@@ -771,9 +856,7 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
     rules = fields(observation["result"], "rulesets", "effective", "custody", "workflow")
     same(rules["workflow"], adopted_workflow(source["main"]), "applied workflow drift")
     same(rules["custody"], custody(spec), "unverified update custody")
-    verify_rules(
-        spec["apps"]["verifier"], spec["apps"]["executor"], rules["rulesets"], rules["effective"]
-    )
+    protected_rules(spec, rules["rulesets"], rules["effective"])
     details = trust.receipt(
         _receipt(trust, completion["receipt"]),
         "recovery",
@@ -884,12 +967,7 @@ def commissioning(
     _demonstrations(trust, source, now, min(issued))
     rehash(trust.vault, subject["activation"])
     observed = _document(trust, source["evidence"]["protected-readback"]["evidence"])["result"]
-    ids = verify_rules(
-        spec["apps"]["verifier"],
-        spec["apps"]["executor"],
-        observed["rulesets"],
-        observed["effective"],
-    )
+    ids = protected_rules(spec, observed["rulesets"], observed["effective"])
     return dict(
         scope=subject,
         canary=source["canary"],
@@ -936,6 +1014,8 @@ def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tupl
         "custody",
         "workflow",
     )
+    if "personal" in spec:
+        isolation(trust, spec)
     same(body["workflow"], adopted_workflow(subject["main"]), "live workflow drift")
     same(body["custody"], custody(spec), "concurrent update or lost custody")
     same(
@@ -978,6 +1058,4 @@ def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tupl
         ),
         "substituted administrative readback",
     )
-    return verify_rules(
-        spec["apps"]["verifier"], spec["apps"]["executor"], body["rulesets"], body["effective"]
-    )
+    return protected_rules(spec, body["rulesets"], body["effective"])

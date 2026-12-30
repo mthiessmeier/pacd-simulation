@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from .integration_fixtures import Fixture
+from .integration_personal_fixtures import TRIAL_INSTALLATIONS, personal_evidence
 
 
 class Harness:
@@ -140,7 +141,21 @@ class Harness:
                 branch_protection=None,
             ),
         )
-        backup = f.store(original)
+        roles: tuple[str, ...] = ("administration", "recovery")
+        if "personal" in spec:
+            original["actors"] = [dict(id=f.r.OWNER, permission="admin")]
+            rules, active = self.rules()
+            backup = f.store(
+                dict(
+                    original,
+                    rulesets=rules,
+                    effective=active,
+                    personal=f.observation["custody"]["personal"],
+                )
+            )
+            roles = (*roles, "authority", "failure")
+        else:
+            backup = f.store(original)
         trial_image = {**original, "repository_id": trial}
         trial_name = "example/isolated-trial"
         details, effective = self.rules()
@@ -148,6 +163,40 @@ class Harness:
             row["source"] = trial_name
         for row in effective:
             row["ruleset_source"] = trial_name
+        if "personal" in spec:
+            for row in details:
+                row["id"] += 100
+            for row in effective:
+                row["ruleset_id"] += 100
+            state = f.observation["custody"]["personal"]
+            trial_image.update(
+                personal=dict(
+                    installations=TRIAL_INSTALLATIONS,
+                    repositories=[trial],
+                    reviewer=dict(state["reviewer"], installation=801),
+                    recovery=dict(state["recovery"], installation=802),
+                    verifier=dict(app=10, permissions=f.observation["permissions"]["verifier"]),
+                    executor=dict(app=11, permissions=f.observation["permissions"]["executor"]),
+                    additional_privileged_actors=[],
+                    shared_stores=[],
+                    short_lived=True,
+                    active_bypasses=[],
+                    candidate_access=[],
+                ),
+                rulesets=copy.deepcopy(details),
+                effective=copy.deepcopy(effective),
+            )
+            details[0]["rules"].append(dict(type="creation"))
+            effective.append(
+                dict(
+                    type="creation",
+                    ruleset_id=201,
+                    ruleset_source=trial_name,
+                    ruleset_source_type="Repository",
+                )
+            )
+            effective.reverse()
+            details[0]["rules"].reverse()
 
         def snapshot(stage: str, age: int, image: dict[str, Any]) -> str:
             return str(
@@ -166,7 +215,7 @@ class Harness:
                 repository_id=trial,
                 repository=trial_name,
                 principal=spec["people"]["recovery"],
-                before=snapshot("before", 60, trial_image),
+                before=snapshot("before", 53 if "personal" in spec else 60, trial_image),
                 changed=snapshot(
                     "changed", 50, {**trial_image, "rulesets": details, "effective": effective}
                 ),
@@ -183,6 +232,11 @@ class Harness:
                     head="4" * 40,
                     observed_at=f.stamp(f.now - timedelta(seconds=56)),
                     app=10,
+                    **(
+                        {"installation": TRIAL_INSTALLATIONS["verifier"]}
+                        if "personal" in spec
+                        else {}
+                    ),
                     context=f.r.ATTESTED,
                     policy=f.s.POLICY_HASH,
                     archive=spec["archive"],
@@ -216,6 +270,8 @@ class Harness:
             )
         )
         request = dict(main=f.base, trial=trial, backup=backup, rollback=rollback, probe=probe)
+        if "personal" in spec:
+            request["personal_evidence"] = personal_evidence(f, request)
         subject = dict(
             kind="bootstrap-preparation",
             repository_id=f.r.REPOSITORY_ID,
@@ -237,7 +293,7 @@ class Harness:
                     )
                 )
             )
-            for role in ("administration", "recovery")
+            for role in roles
         }
         return str(f.store(dict(**request, approvals=approvals)))
 
@@ -425,6 +481,8 @@ class Harness:
             reason: str,
             **extra: Any,
         ) -> None:
+            if "personal" in f.spec and actor in TRIAL_INSTALLATIONS:
+                extra["installation"] = TRIAL_INSTALLATIONS[actor]
             record(
                 name,
                 actor,

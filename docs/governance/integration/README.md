@@ -1,5 +1,9 @@
 # Main protection and staged integration
 
+For a personal repository, start with the
+[sole-owner checklist and service roles](SOLE_OWNER.md). It keeps the
+two active rules and an independent, counted approval mandatory.
+
 **Stage 1 is active.** The owner authorized a one-time bootstrap under
 [the staged rules](../../../AGENTS.md#staged-integration-bootstrap). The
 prior zero-review drafts are historical inputs. Do not activate them.

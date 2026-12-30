@@ -28,6 +28,7 @@ from .controller import (
     recover,
 )
 from .journal import Journal, _bytes, _direct, _new
+from .owner import _subject as _owner_subject
 from .rules import ATTESTED, MAIN, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, POLICY_HASH, Git, _workflow, digest, oid, sha
 from .trust import APPLICATIONS, TECHNICAL, Trust, fields, instant, same, stamp, wire
@@ -98,7 +99,8 @@ def capture(
     The protected observer supplies one canonical envelope per actual operation.
     Retain failures before validation. Neither the candidate nor this service signs.
     """
-    trust.config()
+    spec = trust.config()
+    binding = wire(canonical(binding))
     metadata = fields(run_proof, "class", "cpu_only", "isolated", "run", "regression", "coverage")
     role = metadata["run"]["role"]
     require(role in ("validation", "behavior", "compatibility"), "wrong producer")
@@ -117,7 +119,23 @@ def capture(
             exceptions=item["exceptions"],
         )
     result = dict(**metadata, gate_log=_retain(trust, dict(entries=entries)), gates=index)
-    _repeat(trust, binding, result, role, set(), now)
+    legacy = None
+    if binding["challenge"]["mode"] == "owner-preflight":
+        # Only the independently reconstructed scope and native base collection
+        # can select this path. A run supplies neither a baseline nor an exception.
+        stamp(now)
+        checked, legacy = _owner_subject(trust, binding["observation"], now)
+        same(binding, checked, "unverified owner capture")
+        binding = checked
+    else:
+        require(
+            binding["challenge"]["mode"] in ("canary", "routine")
+            and number(binding["pr"])
+            and binding["pr"] >= spec["first_pr"]
+            and binding["lane"] in POLICY["allowed_lanes"],
+            "ineligible capture route",
+        )
+    _repeat(trust, binding, result, role, set(), now, owner_baseline=legacy)
     return result
 
 

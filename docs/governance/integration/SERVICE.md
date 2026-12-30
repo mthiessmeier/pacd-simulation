@@ -1,5 +1,10 @@
 # Operating the integration verifier
 
+For a personal repository use the [sole-owner procedure](SOLE_OWNER.md).
+It specifies the separate commissioning baseline, protected trial and
+additional witnesses. The two-administrator installation below remains
+available for its original environment.
+
 **Stage 1 only.** This is a proposal for owner review. The package implements
 offline checks and interfaces for isolated services. Nothing here installs an
 App, changes a rule, grants credentials, supplies independent custody or
@@ -44,7 +49,7 @@ addition to the normalized records. Never put secrets in a receipt.
 
 1. Export the complete pre-change rulesets, effective rules, settings and actor
    inventory for the repository, main revision and ref. Verify recovery access.
-   Retain the complete native export. The normalized first-install check
+   Retain the complete native export. The original two-administrator check
    accepts only a previously unprotected main with no existing rulesets
    or effective rules. Any existing protection requires separate owner
    review and a new rollback plan. Record the default branch, merge methods,
