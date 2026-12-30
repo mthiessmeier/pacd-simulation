@@ -246,6 +246,14 @@ class Effect:
         same(
             self.reader.dispatch(REPOSITORY_ID, role, reservation), ticket, "dispatch witness drift"
         )
+        # Even the independent ticket service may have blocked while evidence
+        # became unavailable. Fail closed with the ticket spent in that case.
+        recover(self.trust, self.journal)
+        same(
+            self.reader.canary(REPOSITORY_ID, role),
+            witness,
+            "canary witness changed during reservation",
+        )
         # Replay may outlast a review or a hosted check. Read both again
         # before the final clock and permit checks. The live repository
         # rules remain responsible for atomic enforcement during the send.

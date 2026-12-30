@@ -47,7 +47,9 @@ def route(path: str) -> str:
         return "additive-regression"
     if _READER.fullmatch(path):
         return "offline-reader"
-    if _GUIDE.fullmatch(path):
+    if _GUIDE.fullmatch(path) and not re.fullmatch(
+        r"docs/examples/(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\.md", path
+    ):
         return "diagnostic-guide"
     raise ValueError("owner disposition required")
 
@@ -251,6 +253,8 @@ def transition(git: Git, base: str, head: str, *, pin: str) -> Object:
     require(
         pin == POLICY_HASH
         and base == prior["base"]
+        and all(oid(prior.get(key)) for key in ("base", "merge", "side", "fork"))
+        and len({prior[k] for k in ("base", "merge", "side", "fork")}) == 4
         and oid(head)
         and git.read("rev-parse", "--is-bare-repository").strip() == b"true"
         and git.read("rev-parse", "--is-shallow-repository").strip() == b"false",
@@ -267,7 +271,7 @@ def transition(git: Git, base: str, head: str, *, pin: str) -> Object:
             line[7:].decode("ascii") for line in obj.splitlines() if line.startswith(b"parent ")
         ]
         history.append((cursor, _workflow(git, cursor)))
-        if cursor == prior.get("merge"):
+        if cursor == prior["merge"]:
             # The public proposal merged main into a single pinned governance commit.
             # Inspect both sides. Other merges require a new independent policy.
             side = prior["side"]
@@ -291,7 +295,7 @@ def transition(git: Git, base: str, head: str, *, pin: str) -> Object:
         if observed != current:
             require(changed is None and observed == active, "unexpected workflow revision")
             changed, current = revision, observed
-    require(changed is not None, "workflow transition missing")
+    require(changed == prior["merge"], "pinned workflow transition missing")
     return dict(
         base=base,
         head=head,

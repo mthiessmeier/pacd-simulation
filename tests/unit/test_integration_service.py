@@ -495,6 +495,8 @@ def test_matching_reports_cannot_escape_the_git_subject(sample: Harness, fault: 
         ("direct-push", 51),
         ("direct-push", 40),
         ("protected-readback", 27),
+        ("pending-effects", 16),
+        ("pending-effects", 26),
         ("protected-readback", 9),
     ],
 )
@@ -618,3 +620,110 @@ def test_precommission_trial_requires_distinct_protected_observations(
     if fault == "production":
         assert not touched
     assert not sample.calls
+
+
+@pytest.mark.negative
+def test_common_omission_from_all_signed_collections(sample: Harness) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    binding = h.log.history()[-1]["record"]["binding"]
+    proofs = f.for_binding(binding)
+    node = (
+        "tests/unit/test_run_limitations.py::"
+        "test_legacy_configuration_and_manifest_keep_exact_wire[b]"
+    )
+    for role in ("validation", "behavior", "compatibility"):
+        proof = proofs[role] if role == "validation" else proofs[role]["rerun"]
+        row = entry(f, proof, "test-collection")
+        nodes = row["result"]
+        nodes.remove(node)
+        assert node[:-3] + "[a]" in nodes
+        proof["regression"] = f.totals(len(nodes))
+        row["transcript"]["stdout"] = (
+            "\n".join(nodes) + f"\n{len(nodes)} tests collected in 1.00s\n"
+        )
+        replace(f, proof, "test-collection", row)
+        for gate in ("full-regression", "branch-coverage", "targeted-unit", "legacy-compatibility"):
+            row = entry(f, proof, gate)
+            result = row["result"]
+            result["passed"].remove(node)
+            count = len(result["passed"])
+            result["totals"] = f.totals(count)
+            if gate == "legacy-compatibility":
+                result["manifests"].remove(node)
+                report = json.loads(row["transcript"]["stdout"])
+                report["result"] = result
+                output = f.canonical(report).decode()
+            else:
+                result["collected"].remove(node)
+                output = f.completed(gate, count)
+            row["transcript"]["stdout"] = output
+            replace(f, proof, gate, row)
+    f.attachments(binding, proofs)
+    h.proofs = {role: h.archive(f.sign(role, binding, body)) for role, body in proofs.items()}
+    with pytest.raises(ValueError, match="legacy test collection drift"):
+        evaluate(h)
+    with pytest.raises(ValueError, match="legacy test collection drift"):
+        h.coordinator.publish(h.proofs)
+    assert not h.calls
+
+
+@pytest.mark.negative
+def test_expiry_during_last_observation(sample: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    sample.prepare()
+    observe = sample.observe
+    reads = 0
+
+    def delay(number: int) -> Document:
+        nonlocal reads
+        reads += 1
+        if reads == 3:
+            sample.f.now += timedelta(seconds=90)
+        return observe(number)
+
+    monkeypatch.setattr(sample, "observe", delay)
+    with pytest.raises(ValueError, match="expired evidence"):
+        evaluate(sample)
+    assert reads == 3 and not sample.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("case", ["actor", "settings", "recovery", "duplicate", "rules"])
+def test_first_install_needs_recoverable_baseline(sample: Harness, case: str) -> None:
+    f = sample.f
+    request = read(f, sample.source["preparation"])
+    snapshot = read(f, request["backup"])
+    match case:
+        case "actor":
+            snapshot["actors"] = [None]
+        case "settings":
+            snapshot["settings"] = {"unavailable": True}
+        case "recovery":
+            snapshot["actors"][1]["permission"] = "pull"
+        case "duplicate":
+            snapshot["actors"].append(snapshot["actors"][0])
+        case "rules":
+            snapshot["effective"].append({"type": "update"})
+    with pytest.raises(ValueError):
+        sample.b._baseline(snapshot, f.spec)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("case", ["workflow", "workflow_sha256", "app", "run", "context"])
+def test_wrong_workflow_on_trusted_publisher_is_a_separate_trial(
+    sample: Harness, case: str
+) -> None:
+    f = sample.f
+    source = copy.deepcopy(sample.source)
+    claim = source["evidence"]["alternate-workflow"]
+    item = read(f, claim["evidence"])
+    item["result"]["stimulus"][case] = {
+        "workflow": f.s.POLICY["workflow"],
+        "workflow_sha256": f.s.POLICY["workflow_sha256"],
+        "app": 10,
+        "run": 0,
+        "context": f.r.ATTESTED,
+    }[case]
+    claim["evidence"] = f.store(item)
+    with pytest.raises(ValueError):
+        sample.b._demonstrations(f.trust, source, f.now, f.now - timedelta(seconds=5))

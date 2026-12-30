@@ -417,14 +417,27 @@ def _merge_receipt(record: Object, after: Object, prior: str) -> Object:
     )
 
 
-def _eligible_window(history: list[Object], observed: Object, mode: str) -> None:
-    if mode == "routine":
+def _eligible_window(trust: Trust, history: list[Object], observed: Object, mode: str) -> None:
+    reference = observed["base_collection"]
+    if mode == "canary":
+        same(reference, history[0]["record"]["canary"]["base_collection"], "unapproved baseline")
+    else:
         first = next((e for e in history if e["event"] == "verified"), None)
         require(
             first is not None
             and first["record"]["mode"] == "canary"
             and instant(observed["opened"]) > instant(first["utc"]),
             "routine PR must be opened after verified canary",
+        )
+        # The new protected collection must reproduce the last verified tree.
+        prior = next(e["record"] for e in reversed(history) if e["event"] == "publishing")
+        receipt = wire(_artifact(trust, prior["receipts"]["validation"]))
+        log = wire(_artifact(trust, receipt["payload"]["details"]["gate_log"]))
+        (collection,) = (row for row in log["entries"] if row["name"] == "test-collection")
+        same(
+            [observed["base_tree"], wire(_artifact(trust, reference))["result"]],
+            [prior["binding"]["integration_tree"], collection["result"]],
+            "previously verified collection changed",
         )
 
 
@@ -482,7 +495,7 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
             observation = wire(_artifact(trust, binding["observation"]))
             challenge = binding["challenge"]
             mode = "canary" if not requests else "routine"
-            _eligible_window(history[: entry["seq"] - 1], observation, mode)
+            _eligible_window(trust, history[: entry["seq"] - 1], observation, mode)
             _claim(requests, binding["pr"], "PR")
             require(
                 binding["head"] not in heads
@@ -761,7 +774,7 @@ class Coordinator:
                 )
             else:
                 require(base == history[-1]["record"]["integrated"], "baseline drift")
-            _eligible_window(history, observed, mode)
+            _eligible_window(self.trust, history, observed, mode)
             used = [h["record"]["challenge"] for h in history if h["event"] == "challenge"]
             require(all(x["head"] != head and x["number"] != pr for x in used), "candidate replay")
             challenge = dict(

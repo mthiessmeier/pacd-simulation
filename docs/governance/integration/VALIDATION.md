@@ -122,14 +122,16 @@ test and the authenticity and isolation of each observation.
 [Commissioning](../../../tools/integration/bootstrap.py) checks the retained
 installation inventory against the repository, main, reviewed revision and
 tree, policy, epoch, enrollment, archive, principals and Apps. The proposed
-canary is separately bound by the complete commissioning subject. Earlier
-trial measurements need no advance knowledge of its PR number.
+canary is separately bound by the complete commissioning subject. Record
+its reviewed purpose against the exact repository, proposed PR and head,
+base, independently collected base test inventory and additive test lane.
+Earlier trial measurements need no advance knowledge of its PR number.
 Identify the isolated equivalent trial repository, candidate and distinct
 prior revision. Keep trial mutations away from the project repository.
 
 The six commissioning issuers independently bind their role, enrolled
 principal and common subject to the complete map of demonstration digests,
-with no unresolved or skipped work. Each of the 34 digests must resolve to a
+with no unresolved or skipped work. Each of the 35 digests must resolve to a
 canonical observation naming the inventory, demonstration, unique event,
 timestamp, target repository, acting principal, operation and typed result.
 The observation must follow enrollment, fall within the receipt age limit
@@ -143,11 +145,14 @@ For denials, compare the attempted inputs and observed refusal with the
 specific obligation. A stale approval must reference a different head.
 An absent check and a failed check require different observed conclusions.
 For each of lint and types, unit tests and evidence, demonstrate both
-absence and failure. Include the owner, developer and executor as applicable.
+absence and failure. Test rejection of a different workflow under the
+trusted hosted context alongside rejection of a different publisher.
+Include the owner, developer and executor as applicable.
 Exercise direct updates, self-approval, last-push approval, open conversations
 and attempted validation bypass separately. Bind trial refusals to the
 effective changed snapshot before restoration. Independently check for
-pending auto-merge, queue and other in-flight operations. An unauthorized
+pending auto-merge, queue and other in-flight operations after reading back
+the applied rules and at every subsequent authorization. An unauthorized
 actor cannot demonstrate enforcement against the executor.
 Require unchanged main and no permit. Interrupted trials must also link
 the audit event to recovery without a retry. Compare the administrator's

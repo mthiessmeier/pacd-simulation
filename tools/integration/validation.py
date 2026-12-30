@@ -707,9 +707,7 @@ def _totals(count: int) -> Object:
     )
 
 
-def _tests(proof: Object, results: Object, tests: Object) -> list[str]:
-    """Require complete module and function discovery and all parameterized node IDs."""
-    nodes: list[str] = results["test-collection"]
+def _collection(nodes: list[str], tests: Object) -> None:
     require(
         type(nodes) is list
         and all(type(n) is str and re.fullmatch(r"[^:\s]+::test_\w+(?:\[.*\])?", n) for n in nodes)
@@ -720,6 +718,42 @@ def _tests(proof: Object, results: Object, tests: Object) -> list[str]:
         f"{path}::{name}" for path, module in tests.items() for name in module["functions"]
     }
     require({n.partition("[")[0] for n in nodes} == functions, "wrong Git test inventory")
+
+
+def base_nodes(trust: Trust, reference: str, scope: Object) -> list[str]:
+    """Read independent native collection from the protected base, never a PR receipt."""
+    row = fields(
+        wire(_read(trust, reference)),
+        "base",
+        "tree",
+        "invocation",
+        "exit",
+        "transcript",
+        "result",
+    )
+    same(
+        [row["base"], row["tree"], row["invocation"], row["exit"]],
+        [
+            scope["base"],
+            scope["base_tree"],
+            dict(argv=POLICY["validation_commands"]["test-collection"].split()),
+            0,
+        ],
+        "wrong base collection",
+    )
+    inventory = scope["inventory"]
+    _transcript("test-collection", row, inventory["python"])
+    added = {change["path"] for change in scope["changes"]}
+    tests = {path: info for path, info in inventory["tests"].items() if path not in added}
+    nodes: list[str] = row["result"]
+    _collection(nodes, tests)
+    return nodes
+
+
+def _tests(proof: Object, results: Object, tests: Object) -> list[str]:
+    """Require complete module and function discovery and all parameterized node IDs."""
+    nodes: list[str] = results["test-collection"]
+    _collection(nodes, tests)
     same(proof["regression"], _totals(len(nodes)), "incomplete regression")
     selections = {"full-regression": "tests", "branch-coverage": "tests"}
     selections.update({"targeted-" + f: "tests/" + f for f in POLICY["families"]})
@@ -754,7 +788,12 @@ def _operations(
     added = {change["path"] for change in versions}
     # All eligible routes are additive. Every pre-existing node, including
     # parameter expansions, must still pass on the proposed tree.
-    legacy = [n for n in nodes if n.partition("::")[0] not in added]
+    legacy = base_nodes(trust, observation["base_collection"], scope)
+    same(
+        [n for n in nodes if n.partition("::")[0] not in added],
+        legacy,
+        "legacy test collection drift",
+    )
     require(bool(legacy), "missing compatibility inventory")
 
     def witnesses(module: str, *required: str) -> list[str]:

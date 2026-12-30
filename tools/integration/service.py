@@ -161,6 +161,20 @@ class EvidenceService:
         )
         require(self.reader.current(trust.pin) is True, "revoked before result")
         same(self.journal.status()["tip"], state["tip"], "moved journal")
+        # The remote observations may consume what remained of the signed window.
+        now = self.clock()
+        require(
+            0
+            <= (now - instant(binding["challenge"]["issued"])).total_seconds()
+            < POLICY["maximum_receipt_seconds"],
+            "expired challenge",
+        )
+        for raw_packet in packets.values():
+            payload = wire(raw_packet)["payload"]
+            require(
+                instant(payload["issued"]) <= now < instant(payload["expires"]),
+                "expired evidence",
+            )
         return canonical(dict(subject=digest(binding), packet=proof, authority_granted=False))
 
 

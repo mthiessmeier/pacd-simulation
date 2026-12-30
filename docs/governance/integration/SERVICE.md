@@ -20,7 +20,9 @@ demonstrates live enforcement.
 3. Compare the proposed workflow transition in a complete, trusted bare
    object database. The policy names the old workflow on main, the exact #50
    reconciliation merge, its side commit and the fork. Inspect both parents.
-   Reject an additional workflow, an unknown merge, hidden intermediate
+   Require the change at that exact merge. A linear history reaching the
+   same tree does not prove that transition. Reject an additional workflow,
+   an unknown merge, hidden intermediate
    versions, a second change or a return to the old digest. The predecessor
    digest is for this comparison alone. Active admission and hosted runs
    require the single proposed digest. If main moves, stop and review the new
@@ -42,6 +44,13 @@ addition to the normalized records. Never put secrets in a receipt.
 
 1. Export the complete pre-change rulesets, effective rules, settings and actor
    inventory for the repository, main revision and ref. Verify recovery access.
+   Retain the complete native export. The normalized first-install check
+   accepts only a previously unprotected main with no existing rulesets
+   or effective rules. Any existing protection requires separate owner
+   review and a new rollback plan. Record the default branch, merge methods,
+   auto-merge, branch deletion, classic protection and each principal's
+   numeric ID and repository permission. Require separate verified
+   administration and recovery access before the isolated trial.
    In the isolated equivalent trial, independently observe the original state,
    a changed state with **effective** validation and update protections, then
    the restored state. Compare both endpoint images to the backup under the
@@ -84,6 +93,13 @@ addition to the normalized records. Never put secrets in a receipt.
    Require all [commissioning proofs](VALIDATION.md) and independent
    architecture, behavior, compatibility, failure and authority reviews plus
    the administrator attestation. Verify the same rule IDs throughout.
+   Test wrong publishers and also a different workflow publishing the
+   expected hosted context with the trusted Actions identity. Retain
+   that workflow's path, digest, run ID and the verifier's denial.
+   After observing applied protection, confirm no competing operation,
+   queued merge or auto-merge. Repeat this check at every signed
+   administrative readback and PR observation. Confirm the enrolled
+   executor has sole custody through the actual update.
 6. On uncertainty suspend and revoke outstanding authority. Preserve evidence
    and protection. Reconcile all remote effects read-only before recovery.
    With separate owner control, restore only the reviewed configuration delta
@@ -92,6 +108,14 @@ addition to the normalized records. Never put secrets in a receipt.
    a separate reviewed PR. A recovery cannot renew a consumed canary or slot.
 
 ## Evidence and execution
+
+Before any candidate collection, have an independent observer collect the
+complete native pytest inventory from the exact protected base. Retain
+the base and tree, pinned invocation, exit, both streams and sorted node
+IDs, including every parameter expansion. Bind this digest to the initial
+commissioning record and live observation. Subsequent bases must reproduce
+the previous verified collection and integrated tree. Each of the three
+executions must match all pre-existing IDs and run every newly collected test.
 
 [The service interfaces](../../../tools/integration/service.py) accept data
 from independently deployed observers. `capture` takes run metadata, regression
@@ -112,7 +136,9 @@ revocation and expiry. It returns only a diagnostic digest pair and false
 authority. The coordinator and each App must independently revalidate before
 any operation. Each installation uses a separate spool and calls the
 independent repository-wide reservation service. Protect its namespace
-against replacement, reset and deletion across enrollments.
+against replacement, reset and deletion across enrollments. After claiming
+a dispatch, replay evidence again before the final live reads and deadline
+checks. A failed read spends the ticket and requires reconciliation.
 
 Use a single new useful low-risk test PR for the canary only after independent
 verification. Verify main, the ordered parents, exact tested tree, distinct

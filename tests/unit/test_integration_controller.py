@@ -112,26 +112,28 @@ class Harness:
     def preparation(self, trial: int) -> str:
         f = self.f
         spec = f.spec
-        backup = f.store(
-            dict(
-                repository_id=f.r.REPOSITORY_ID,
-                main=f.base,
-                ref=f.r.MAIN,
-                rulesets=[],
-                effective=[],
-                actors=[f.r.OWNER],
-                settings=dict(allow_merge_commit=True),
-            )
-        )
-        trial_image = dict(
-            repository_id=trial,
+        original = dict(
+            repository_id=f.r.REPOSITORY_ID,
             main=f.base,
             ref=f.r.MAIN,
             rulesets=[],
             effective=[],
-            actors=[f.r.OWNER],
-            settings=dict(allow_merge_commit=True),
+            actors=[
+                dict(id=spec["people"][role], permission="admin")
+                for role in ("administration", "recovery")
+            ],
+            settings=dict(
+                default_branch="main",
+                allow_merge_commit=True,
+                allow_squash_merge=True,
+                allow_rebase_merge=True,
+                allow_auto_merge=False,
+                delete_branch_on_merge=False,
+                branch_protection=None,
+            ),
         )
+        backup = f.store(original)
+        trial_image = {**original, "repository_id": trial}
         trial_name = "example/isolated-trial"
         details, effective = self.rules()
         for row in details:
@@ -230,7 +232,23 @@ class Harness:
         trial = 888
         revision, tree = "5" * 40, "6" * 40
         head, old = "4" * 40, "3" * 40
-        canary = dict(number=81, base=f.base, head=f.head, usefulness=f.save("reason"))
+        canary = dict(
+            number=81,
+            base=f.base,
+            head=f.head,
+            usefulness=f.store(
+                dict(
+                    repository_id=f.r.REPOSITORY_ID,
+                    number=81,
+                    head=f.head,
+                    base=f.base,
+                    base_collection=f.observation["base_collection"],
+                    lane="additive-regression",
+                    reason="Verify rejection of an incomplete diagnostic.",
+                )
+            ),
+            base_collection=f.observation["base_collection"],
+        )
         inventory = f.store(
             dict(
                 repository_id=f.r.REPOSITORY_ID,
@@ -286,6 +304,7 @@ class Harness:
             merge_queue=[],
             in_flight=[],
             exclusive_executor=True,
+            executor=f.spec["apps"]["executor"],
         )
         record(
             "architecture",
@@ -509,6 +528,20 @@ class Harness:
             "untrusted-producer",
         )
         denied(
+            "alternate-workflow",
+            "verifier",
+            "verify",
+            dict(
+                context=f.r.HOSTED[0],
+                app=f.r.ACTIONS,
+                conclusion="success",
+                workflow=".github/workflows/alternate.yml",
+                workflow_sha256=f.digest("other workflow"),
+                run=900,
+            ),
+            "untrusted-workflow",
+        )
+        denied(
             "reserved-scope",
             "classification",
             "classify",
@@ -612,6 +645,13 @@ class Harness:
         body = {
             "rulesets": details,
             "effective": effective,
+            "custody": dict(
+                auto_merge=[],
+                merge_queue=[],
+                in_flight=[99] if self.fail == "competing" else [],
+                exclusive_executor=True,
+                executor=f.spec["apps"]["executor"],
+            ),
             "live": True,
             "revoked": self.fail == "admin-revoke",
             "isolated": True,
@@ -797,7 +837,7 @@ def test_one_canary_then_routine_only_after_post_merge(h: Harness) -> None:
             for k in ("base", "head", "head_tree", "parents", "integration_tree", "base_tree")
         }
     )
-    f.scope["changes"][0].update(commit=f.head, tree=f.tree, commit_sha256=f.digest(f.head))
+    f.next_change()
     next_run = f.observation["hosted"]
     next_run["run"] = 40
     for i, job in enumerate(next_run["jobs"], 41):
@@ -880,6 +920,7 @@ def test_bootstrap_does_not_self_authorize(h: Harness, case: str) -> None:
         "absent",
         "revoke",
         "admin-revoke",
+        "competing",
         "wrong-app",
         "failed",
         "forged",

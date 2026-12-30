@@ -9,11 +9,12 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime
 
+from .bootstrap import custody
 from .rules import ACTIONS, HOSTED, MAIN, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, POLICY_HASH, Git, digest, oid, route, sha
 from .scope import inspect_change as inspect_change
 from .trust import TECHNICAL, Trust, fields, instant, rehash, same, wire
-from .validation import validation_scope, verify_validation
+from .validation import base_nodes, validation_scope, verify_validation
 
 
 def hosted(run: Object, *, event: str, head: str, tree: str, base: str) -> None:
@@ -195,6 +196,8 @@ def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: 
         "number",
         "head_repository_id",
         "base_ref",
+        "base_collection",
+        "custody",
         "head",
         "base",
         "head_tree",
@@ -286,9 +289,11 @@ def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: 
         },
         "excessive access",
     )
+    same(data["custody"], custody(spec), "concurrent update or lost custody")
     _archived_scope(scope)
     for key in ("head", "base", "head_tree", "base_tree", "integration_tree", "parents"):
         same(data[key], scope[key], "unreviewed integration tree")
+    base_nodes(trust, observation["base_collection"], scope)
     hosted(
         data["hosted"],
         event="pull_request",

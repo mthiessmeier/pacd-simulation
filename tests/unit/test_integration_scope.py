@@ -43,6 +43,12 @@ def scope(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         "status/DECISIONS.md",
         "status/REMAINING_SCOPE_RECONCILIATION.csv",
         "docs/examples/AGENTS.md",
+        "docs/examples/con.md",
+        "docs/examples/prn.md",
+        "docs/examples/aux.md",
+        "docs/examples/nul.md",
+        "docs/examples/com1.md",
+        "docs/examples/lpt9.md",
         "tests/unit/test_x.py.exe",
         ".github/workflows/pacd-validation.yml",
         ".gitattributes",
@@ -146,20 +152,36 @@ def test_inspect_real_git(
 
     # A proposal is audited separately. Its predecessor cannot satisfy active admission.
     old = b"name: prior\n"
-    prior = commit({**original, workflow: ("100644", old)})
-    transition = commit(original, prior)
+    previous = {**original, workflow: ("100644", old)}
+    fork = commit(previous)
+    prior = commit({**previous, "README.md": ("100644", b"main\n")}, fork)
+    side = commit({**previous, "README.md": ("100644", b"proposal\n")}, fork)
+    transition = commit(original, side, prior)
     projected = commit(added, transition)
     with monkeypatch.context() as isolated:
         isolated.setitem(
             scope.POLICY,
             "workflow_predecessor",
-            dict(base=prior, sha256=hashlib.sha256(old).hexdigest()),
+            dict(
+                base=prior,
+                fork=fork,
+                side=side,
+                merge=transition,
+                sha256=hashlib.sha256(old).hexdigest(),
+            ),
         )
         report = scope.transition(snapshot, prior, projected, pin=scope.POLICY_HASH)
         assert report["authority_granted"] is False and report["owner_disposition_required"]
         assert report["change"] == transition
+        # Same active content without the approved merge cannot prove provenance.
+        shortcut = commit(original, prior)
+        with pytest.raises(ValueError, match="pinned workflow transition missing"):
+            scope.transition(snapshot, prior, commit(added, shortcut), pin=scope.POLICY_HASH)
+        reversed_merge = commit(original, prior, side)
+        with pytest.raises(ValueError, match="ambiguous workflow history"):
+            scope.transition(snapshot, prior, reversed_merge, pin=scope.POLICY_HASH)
         with pytest.raises(ValueError, match="unrecognized workflow"):
-            inspect(projected, prior)
+            inspect(shortcut, prior)
         hidden = commit({**original, workflow: ("100644", b"name: unexpected\n")}, prior)
         reverted = commit({**original, workflow: ("100644", old)}, transition)
         extra = commit({**original, ".github/workflows/extra.yml": ("100644", old)}, prior)

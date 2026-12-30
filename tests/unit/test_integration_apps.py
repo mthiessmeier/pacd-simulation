@@ -138,7 +138,7 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Harness, Port
 
 @pytest.mark.negative
 @pytest.mark.parametrize("role", ["verifier", "executor"])
-@pytest.mark.parametrize("fault", ["approval", "failed-job", "collision"])
+@pytest.mark.parametrize("fault", ["approval", "failed-job", "collision", "competing"])
 def test_drift_during_dispatch_replay(
     pair: tuple[Harness, Port, Port], monkeypatch: pytest.MonkeyPatch, role: str, fault: str
 ) -> None:
@@ -157,6 +157,8 @@ def test_drift_during_dispatch_replay(
             if calls == 2:
                 if fault == "approval":
                     h.f.observation["draft"] = True
+                elif fault == "competing":
+                    h.f.observation["custody"]["merge_queue"] = [99]
                 elif fault == "failed-job":
                     h.f.observation["hosted"]["jobs"][0]["conclusion"] = "failure"
                 else:
@@ -166,7 +168,7 @@ def test_drift_during_dispatch_replay(
     monkeypatch.setattr(app, "recover", changed)
     with pytest.raises(ValueError):
         h.execute()
-    assert calls == 2 and not target.sent
+    assert calls == 3 and not target.sent
     assert h.log.status()["event"] == "suspended"
     assert len(list(target.folder.glob("*-denied-or-uncertain"))) == 1
 
@@ -363,7 +365,7 @@ def test_routine_requires_witnessed_canary(pair: tuple[Harness, Port, Port], tam
     )
     for k in ("base", "head", "head_tree", "parents", "integration_tree", "base_tree"):
         f.scope[k] = f.observation[k]
-    f.scope["changes"][0].update(commit=f.head, tree=f.tree, commit_sha256=f.digest(f.head))
+    f.next_change()
     f.git.source = dict(f.observation)
     h.after.update(
         main=h.integrated_sha,
@@ -540,3 +542,38 @@ def test_reused_observer_buffer_cannot_redirect_an_app(
         expected = "/check-runs" if role == "verifier" else "/pulls/81/merge"
         assert path == "/repos/" + h.f.r.REPOSITORY + expected
         assert h.f.t.wire(raw)["head_sha" if role == "verifier" else "sha"] == h.f.head
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
+def test_dispatch_does_not_outlive_its_evidence(
+    pair: tuple[Harness, Port, Port], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    h, check, merge = pair
+    h.prepare()
+    if role == "executor":
+        h.coordinator.publish(h.proofs)
+    f = h.f
+    gate_log = f.t.wire(h.proofs["validation"])["payload"]["details"]["gate_log"]
+    original = h.claim_dispatch
+    hash_file = f.t.file_hash
+
+    def unavailable(path: Path) -> str:
+        if path.name == gate_log:
+            raise OSError("gate log unavailable")
+        return str(hash_file(path))
+
+    def claim(*args: Any) -> bool:
+        assert original(*args)
+        monkeypatch.setattr(f.t, "file_hash", unavailable)
+        return True
+
+    monkeypatch.setattr(h, "claim_dispatch", claim)
+    with pytest.raises(OSError, match="gate log unavailable"):
+        if role == "verifier":
+            h.coordinator.publish(h.proofs)
+        else:
+            h.coordinator.integrate(h.proofs)
+    assert not (check if role == "verifier" else merge).sent
+    assert h.log.status()["event"] == "suspended"
+    assert any(key[1] == role for key in h.dispatches)

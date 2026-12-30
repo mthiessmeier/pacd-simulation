@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from .rules import (
@@ -143,6 +144,63 @@ def trial_evidence(trust: Trust, probe: Object, trial: int, start: datetime) -> 
         )
 
 
+def custody(spec: Object) -> Object:
+    """Require no other pending writer and the one enrolled executor."""
+    return dict(
+        auto_merge=[],
+        merge_queue=[],
+        in_flight=[],
+        exclusive_executor=True,
+        executor=spec["apps"]["executor"],
+    )
+
+
+def _baseline(backup: Object, spec: Object) -> None:
+    # This first-install procedure can only restore an unprotected branch.
+    # Do not replace, discard or attempt to reconstruct pre-existing rules.
+    same([backup["rulesets"], backup["effective"]], [[], []], "existing policy needs review")
+    settings = fields(
+        backup["settings"],
+        "default_branch",
+        "allow_merge_commit",
+        "allow_squash_merge",
+        "allow_rebase_merge",
+        "allow_auto_merge",
+        "delete_branch_on_merge",
+        "branch_protection",
+    )
+    require(
+        settings["default_branch"] == MAIN.removeprefix("refs/heads/")
+        and settings["branch_protection"] is None
+        and settings["allow_merge_commit"] is True
+        and all(
+            type(v) is bool for k, v in settings.items() if k.startswith(("allow_", "delete_"))
+        ),
+        "incomplete settings snapshot",
+    )
+    actors = backup["actors"]
+    require(type(actors) is list, "incomplete actor inventory")
+    found: dict[int, str] = {}
+    for actor in actors:
+        fields(actor, "id", "permission")
+        principal, access = actor["id"], actor["permission"]
+        require(
+            number(principal)
+            and principal not in found
+            and access in ("admin", "maintain", "push", "triage", "pull"),
+            "unknown or repeated repository actor",
+        )
+        found[principal] = access
+    for role in ("administration", "recovery"):
+        require(
+            found.get(spec["people"][role]) == "admin", "missing administrative recovery access"
+        )
+    require(
+        found.get(spec["people"]["developer"]) not in ("admin", "maintain"),
+        "privileged developer",
+    )
+
+
 def preparation(trust: Trust, request: Object, now: datetime) -> str:
     """Verify the owner and recovery receipts before reserving any settings operation."""
     spec = trust.config()
@@ -159,13 +217,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         [REPOSITORY_ID, request["main"], MAIN],
         "wrong settings snapshot",
     )
-    require(
-        all(type(backup[k]) is list for k in ("rulesets", "effective", "actors"))
-        and bool(backup["actors"])
-        and type(backup["settings"]) is dict
-        and bool(backup["settings"]),
-        "incomplete settings snapshot",
-    )
+    _baseline(backup, spec)
     rollback = _document(trust, request["rollback"])
     trial_name = rollback["repository"]
     require(
@@ -317,6 +369,26 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         ),
         "wrong commissioning installation",
     )
+    canary = source["canary"]
+    purpose = _document(trust, canary["usefulness"])
+    reason = purpose["reason"]
+    require(
+        type(reason) is str and reason == reason.strip() and any(c.isalpha() for c in reason),
+        "missing canary purpose",
+    )
+    same(
+        purpose,
+        dict(
+            repository_id=REPOSITORY_ID,
+            number=canary["number"],
+            head=canary["head"],
+            base=source["main"],
+            base_collection=canary["base_collection"],
+            lane="additive-regression",
+            reason=reason,
+        ),
+        "unbound canary purpose",
+    )
     request = _document(trust, source["preparation"])
     same([request["main"], request["trial"]], [source["main"], trial], "preflight drift")
     # Keep the expected actor independent of both the submitting signer and the
@@ -327,7 +399,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         "pending-effects": (
             "administration",
             "inspect-pending",
-            dict(auto_merge=[], merge_queue=[], in_flight=[], exclusive_executor=True),
+            custody(spec),
         ),
         "architecture": (
             "architecture",
@@ -478,6 +550,12 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             dict(context=ATTESTED, app=ACTIONS, conclusion="success"),
             "untrusted-producer",
         ),
+        "alternate-workflow": (
+            "verifier",
+            "verify",
+            dict(context=HOSTED[0], app=ACTIONS, conclusion="success"),
+            "untrusted-workflow",
+        ),
         "reserved-scope": (
             "classification",
             "classify",
@@ -506,6 +584,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     # Trial denials precede restoration. The live measurement and recovery
     # receipt follow reservation and precede all commissioning signatures.
     verify_completion(trust, source, request, signed)
+    applied = _document(trust, source["evidence"]["protected-readback"]["evidence"])
     for name, claim in source["evidence"].items():
         doc = _document(trust, claim["evidence"])
         when = instant(doc.get("observed_at", ""))
@@ -536,6 +615,23 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             require(changed_at <= when < restored_at, "denial outside protected trial")
             target = trial
             actor, operation, stimulus, reason = scenarios[name]
+            if name == "alternate-workflow":
+                attempt = fields(
+                    doc["result"]["stimulus"], *stimulus, "workflow", "workflow_sha256", "run"
+                )
+                path, fingerprint = attempt["workflow"], attempt["workflow_sha256"]
+                require(
+                    type(path) is str
+                    and re.fullmatch(r"\.github/workflows/[a-z0-9_-]+\.ya?ml", path) is not None
+                    and path != POLICY["workflow"]
+                    and sha(fingerprint)
+                    and fingerprint != POLICY["workflow_sha256"]
+                    and number(attempt["run"]),
+                    "missing alternative workflow challenge",
+                )
+                stimulus = dict(
+                    **stimulus, workflow=path, workflow_sha256=fingerprint, run=attempt["run"]
+                )
             result = dict(
                 head=head,
                 protection=rollback["changed"],
@@ -549,6 +645,8 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             if name == "recoverable-failure":
                 result.update(audit_event=event, recovered=source["main"], retries=0, resume=False)
         else:
+            if name == "pending-effects":
+                require(instant(applied["observed_at"]) <= when, "stale update inventory")
             actor, operation, result = expected[name]
         same(
             doc,
@@ -653,7 +751,8 @@ def context(trust: Trust, source: Object) -> Object:
             "activation demonstration incomplete",
         )
         rehash(trust.vault, claim["evidence"])
-    canary = fields(source["canary"], "number", "head", "base", "usefulness")
+    canary = fields(source["canary"], "number", "head", "base", "usefulness", "base_collection")
+    rehash(trust.vault, canary["base_collection"])
     require(
         type(canary["number"]) is int
         and spec["first_pr"] <= canary["number"] < 2**53
@@ -768,7 +867,9 @@ def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tupl
         "scope",
         "observation",
         "readback",
+        "custody",
     )
+    same(body["custody"], custody(spec), "concurrent update or lost custody")
     same(
         [
             body[k]

@@ -323,9 +323,61 @@ class Fixture:
         patch.setattr(self.v, "inspect_change", self.inspect)
         self.register: dict[str, tuple[str, bytes]] = {}
         patch.setattr(self.a, "verify", self.approved)
+        self.observation["custody"] = dict(
+            auto_merge=[],
+            merge_queue=[],
+            in_flight=[],
+            exclusive_executor=True,
+            executor=11,
+        )
+        self.collect_base()
         self.binding = self.subject()
         self.store(self.scope)
         self.store(self.observation)
+
+    def collect_base(self) -> None:
+        added = {item["path"] for item in self.scope["changes"]}
+        nodes = sorted(
+            p + "::" + name + suffix
+            for p, module in self.scope["inventory"]["tests"].items()
+            if p not in added
+            for name in module["functions"]
+            for suffix in (["[a]", "[b]"] if p.startswith("tests/unit/") else [""])
+        )
+        self.observation["base_collection"] = self.store(
+            dict(
+                base=self.base,
+                tree=self.observation["base_tree"],
+                invocation=dict(
+                    argv=self.s.POLICY["validation_commands"]["test-collection"].split()
+                ),
+                exit=0,
+                transcript=dict(
+                    stdout="\n".join(nodes) + f"\n{len(nodes)} tests collected in 1.00s\n",
+                    stderr="",
+                ),
+                result=nodes,
+            )
+        )
+
+    def next_change(self) -> None:
+        # The previous canary file is now a protected test on main.
+        path = "docs/examples/trace.md"
+        self.scope["lane"] = "diagnostic-guide"
+        self.scope["changes"][0].update(
+            commit=self.head,
+            tree=self.tree,
+            commit_sha256=self.digest(self.head),
+            path=path,
+            after=self.digest(path)[:40],
+            sha256=self.digest(path),
+        )
+        inventory = self.scope["inventory"]
+        manifest = self.t.wire((self.vault / inventory["inputs"]).read_bytes())
+        manifest[path] = ["100644", self.digest(path)[:40]]
+        inventory["inputs"] = self.store(manifest)
+        inventory["line_counts"][path] = 1
+        self.collect_base()
 
     @cached_property
     def bodies(self) -> dict[str, dict[str, Any]]:
@@ -416,7 +468,8 @@ class Fixture:
     ) -> dict[str, Any]:
         inventory = subject["inventory"]
         sources = self.digest(inventory["sources"])
-        legacy = [n for n in nodes if not n.startswith("tests/unit/test_a.py::")]
+        added = {item["path"] for item in self.scope["changes"]}
+        legacy = [n for n in nodes if n.partition("::")[0] not in added]
 
         def module(name: str) -> list[str]:
             return [n for n in nodes if f"/test_{name}.py::" in n]
@@ -562,8 +615,9 @@ class Fixture:
         )
         store = dict(runs=2, receipts=3, invocations=4, contents=self.digest("private output"))
         check = dict(inputs=inventory["inputs"], exclusions=[])
+        formatted = 19 if subject["lane"] == "diagnostic-guide" else 18
         results: dict[str, Any] = {
-            "format": dict(**check, files=18),
+            "format": dict(**check, files=formatted),
             "typing": dict(**check, files=15),
             "lint": dict(**check, files=17),
             "governance-controls": dict(
@@ -625,7 +679,7 @@ class Fixture:
             if name in ("clean-checkout", "clean-recheck"):
                 out = ""
             elif name == "format":
-                out = "18 files already formatted\n"
+                out = f"{formatted} files already formatted\n"
             elif name == "typing":
                 out = "Success: no issues found in 15 source files\n"
             elif name == "lint":

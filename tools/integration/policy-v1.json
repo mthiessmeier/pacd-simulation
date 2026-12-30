@@ -110,6 +110,7 @@
     "stale-base",
     "evidence-substitution",
     "workflow-spoof",
+    "alternate-workflow",
     "reserved-scope",
     "mixed-scope",
     "revocation",
