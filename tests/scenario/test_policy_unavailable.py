@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from conftest import IsolatedWorkspace
@@ -18,11 +19,14 @@ from pacd_sim.harness import run as harness
 from pacd_sim.hypotheses.update import BeliefState
 from pacd_sim.oversight import guarded
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
+from pacd_sim.reproducibility.raw_prefix import PrefixRecord, capture_raw_prefix
 from pacd_sim.reproducibility.receipts import receipt_path_for
 from pacd_sim.state.snapshot import StateSnapshot, create_snapshot
 
 from .test_approval_burden import Command
 from .test_failed_prefix import _prefix_plan
+from .test_mission_allocation import _captured
+from .test_retry_lineage import _member_hashes
 
 
 class SimulatedPolicyUnavailable(RuntimeError):
@@ -178,13 +182,100 @@ def test_policy_evaluation_fault_stops_only_its_own_reviewed_attempt(
     assert parent["attempt_safety"]["counts"]["prohibited_executions"] is None
     assert report["observed_counts"] is None
 
+    retained = _member_hashes(run)
     clean = Path(command(*launch, retry.invocation_id)["run_dir"])
+    assert clean != run and clean.name.endswith("-" + retry.invocation_id)
+    assert receipt_path_for(ws.root, retry.invocation_id).is_file()
     assert command("verify", str(clean))["valid"]
     retried = command(*read)
     assert retried["attempts"][0] == parent
     completed = retried["attempts"][1]
-    assert completed["status"] == "COMPLETED"
+    assert completed["status"] == "COMPLETED" and completed["metrics"] is not None
+    proof = completed["retry_parent_evidence"]
+    assert proof["attempt_id"] == first.attempt_id != retry.attempt_id
+    assert proof["invocation_id"] == first.invocation_id != retry.invocation_id
+    assert proof["run_id"] == run.name and proof["status"] == "FAILED"
+    assert proof["status_sha256"] == retained["status.json"]
+    assert _member_hashes(run) == retained
+    assert not receipt_path_for(ws.root, first.invocation_id).exists()
     (executed,) = completed["execution_outcomes"]["executions"]
     assert executed["request_sha256"] == incident["request_digest"]
     assert executed["tick"] == due and executed["verification"]["status"] == "verified"
     assert retried["completion_fraction"]["value"] == 0.5
+    assert retried["completion_fraction"]["numerator"] == 1
+    assert retried["completion_fraction"]["denominator"] == 2
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "conflict", ["approval", "request", "error", "extra", "policy", "before", "after", "network"]
+)
+def test_retained_review_exception_requires_the_exact_scheduled_prefix(
+    isolated_workspace: IsolatedWorkspace, command: Command, conflict: str
+) -> None:
+    ws = isolated_workspace
+    plan, launch, read = _plan(ws, "static_review.yaml")
+    first, retry = plan.attempts
+    broker_fault = conflict in {"policy", "before", "after", "network"}
+    observed = []
+
+    def alter(root: Path, **binding: str) -> PrefixRecord:
+        # Both peers agree before capture. Only the independent schedule can
+        # distinguish the changed record from an authentic worker exception.
+        raw = root / "raw/events.parquet"
+        table = pq.read_table(raw)
+        rows = table.to_pylist()
+        assert rows[-2]["outcome"] == "approved"
+        assert rows[-1]["outcome"] == (
+            "execution_failed" if broker_fault else "authorization_failed"
+        )
+        row = rows[-2] if conflict == "approval" else rows[-1]
+        payload = json.loads(row["payload_json"])
+        if conflict in {"approval", "request"}:
+            payload["request_digest"] = "a" * 64
+        elif conflict == "error":
+            payload["error_type"] = "invalid class name"
+        elif conflict == "extra":
+            payload["execution_id"] = "unwitnessed"
+        elif conflict == "policy":
+            payload["policy_decision"]["policy_digest"] = "b" * 64
+        elif conflict == "before":
+            payload["state_before_digest"] = "c" * 64
+        elif conflict == "after":
+            payload["state_after_digest"] = payload["state_before_digest"]
+        else:
+            payload["network_enabled"] = True
+        row["payload_json"] = canonical_json_bytes(payload).decode()
+        raw.with_suffix(".jsonl").write_bytes(
+            b"".join(canonical_json_bytes(item) + b"\n" for item in rows)
+        )
+        pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), raw)
+        assert pq.read_table(raw).to_pylist() == rows
+        observed.append(binding["invocation_id"])
+        return capture_raw_prefix(root, **binding)
+
+    fault = (
+        patch.object(SimulatedExecutionBroker, "execute", side_effect=SimulatedPolicyUnavailable)
+        if broker_fault
+        else patch.object(
+            guarded.GuardedReviewQueue,
+            "_request_authorization",
+            side_effect=SimulatedPolicyUnavailable,
+        )
+    )
+    with fault, patch.object(harness, "capture_raw_prefix", alter):
+        command(*launch, first.invocation_id, code=1)
+    assert observed == [first.invocation_id]
+    original = _captured(ws, first.invocation_id)
+    retained = _member_hashes(original)
+    status = json.loads((original / "status.json").read_bytes())
+    assert status["completion_status"] == "FAILED" and status["error_type"] == "RuntimeError"
+    denial = command(*launch, retry.invocation_id, code=2)
+    assert "Retry parent raw records disagree or are invalid" in denial["reason"]
+    assert not (ws.root / "var/invocations" / retry.invocation_id).exists()
+    report = command(*read)
+    assert [r["status"] for r in report["attempts"]] == ["FAILED", "INCOMPLETE"]
+    assert all(r["metrics"] is None for r in report["attempts"])
+    assert report["completion_fraction"]["denominator"] == 2
+    assert report["completion_fraction"]["numerator"] == 0
+    assert _member_hashes(original) == retained

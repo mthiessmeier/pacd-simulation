@@ -42,10 +42,31 @@ failure that explicitly recorded an unavailable pair before any raw data were
 captured can still support a debugging retry. Its raw outcomes remain
 unobserved. Plans without capture keep their existing custody rules.
 
-These checks establish local file agreement and occurrence identity. They
-do not reconstruct a failed trajectory. Failed-run safety and execution views
-retain their independent replay and missingness checks. No new worker,
-receipt, manifest, plan or report format is required.
+The reader also checks the writer model and replays the retained rows against
+the pinned schedule. A captured late manifest requires the full schedule,
+the original interval, the semantic event hash and the writer's checksum
+index. A failed attempt can end before the rest of the schedule is observed.
+The [rollback control](FAILED_ROLLBACK_OBSERVATION.md) and guarded review
+exceptions below have specific terminal checks. Failed-run safety and
+execution views retain their own replay and missingness checks.
+
+### Guarded review exceptions
+
+For R-EC-096 and R-MD-117, an exception can replace the last scheduled
+dispatch only on a failed parent with no manifest and a retained
+`RuntimeError` status. Verify the preceding approval, request, tick and
+action against the schedule. An authorization exception records the request
+and error type. A broker exception additionally binds the decision, adapter,
+network flag and prestate, with a null poststate. Replay every earlier row
+and the final envelope. Never infer a service outage from a snapshot fault
+or release completed measurements from either exception.
+
+Run `python -B -m pytest -q tests/scenario/test_policy_unavailable.py`.
+For each defender, compare the review, broker and snapshot faults.
+Require a byte-identical failed parent without a receipt, a distinct verified
+retry and exactly one completion in two slots. Changing an approval or
+exception payload before both peers are captured must prevent allocation
+and leave zero completions in two slots.
 
 ## Reproducing the controls
 

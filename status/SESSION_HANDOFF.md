@@ -1,5 +1,28 @@
 # Autonomous implementation handoff
 
+## Retry evidence and diagnostic recovery · December 30, 2026
+
+The owner authorized a four-hour engineering session from 07:33:15 to
+11:33:15 UTC, including review and delivery. The fixed deadline survives
+resumption. Start at main `9a67f63373a721ffb064ebc3f76b37dc1948a485` and
+continue PR #51 on `codex/retry-evidence-20261230`. Keep #50 and #43
+separate. The standing amendments permit sanitized delivery and conditional
+integration subject to the applicable technical controls and approvals.
+Only the private coordination records can establish scheduling release.
+Preserve all owner reservations and the synthetic CPU-only
+`NON_REPORTABLE_DIAGNOSTIC` boundary.
+
+The six failures on `c60bfae3` reproduced. Its previously unpublished
+child `a4475d45` passed all six and the 18 retained retry challenges,
+including 12 contradictory parents. See [retry evidence](../docs/work_orders/RETRY_EVIDENCE.md).
+The earlier registry was inaccessible to this session. Its chain remains
+unverified. Use the separately pinned campaign `retry-session-20261230`
+and [recovery procedure](../docs/CAMPAIGN_REGISTRY.md) to check the
+latest clean revision, unfinished work and exact evidence. Preserve
+unsuccessful attempts. Before integration, check the live base, full frozen
+gates, independent behavior and compatibility verdicts, activated controls,
+approvals and exclusive ownership again. A focused pass cannot clear them.
+
 ## Observation quality and guarded recovery · December 22, 2026
 
 Use [the campaign work order](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)
