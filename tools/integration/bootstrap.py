@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from .personal import (
+    check_trial_repository,
     installation_state,
     isolation,
     protected_rules,
@@ -18,6 +21,7 @@ from .rules import (
     ATTESTED,
     HOSTED,
     MAIN,
+    OWNER,
     REPOSITORY,
     REPOSITORY_ID,
     Object,
@@ -31,12 +35,80 @@ from .trust import MAX_BYTES, Trust, fields, instant, rehash, same, stamp, wire
 ACTIVATION = ("architecture", "behavior", "compatibility", "failure", "authority", "administration")
 
 
-def _document(trust: Trust, key: str) -> Object:
+def _document(trust: Trust | TrialCollector, key: str) -> Object:
     rehash(trust.vault, key)
     with (trust.vault / key).open("rb") as stream:
         document = wire(stream.read(MAX_BYTES + 1))
     require(digest(document) == key, "commissioning artifact drift")
     return document
+
+
+@dataclass(frozen=True)
+class TrialCollector:
+    """Separate external pins and evidence store. No production enrollment or authority."""
+
+    pin: str
+    archive_sha256: str
+    vault: Path
+
+    def read(self) -> Object:
+        spec = fields(
+            _document(self, self.pin), "kind", "activated_after", "trial", "apps", "installations"
+        )
+        instant(spec["activated_after"])
+        roles = ("review", "recovery", "verifier", "executor")
+        apps = fields(spec["apps"], *roles)
+        installations = fields(spec["installations"], *roles)
+        trial = fields(
+            spec["trial"],
+            "owner",
+            "owner_type",
+            "repository",
+            "repository_id",
+            "number",
+            "base_ref",
+            "base",
+            "tree",
+            "head",
+            "policy",
+            "workflow",
+            "archive",
+            "epoch",
+            "actor",
+            "app",
+            "installation",
+        )
+        ids = [OWNER, ACTIONS, trial["actor"], *apps.values(), *installations.values()]
+        check_trial_repository(trial["repository"])
+        require(
+            spec["kind"] == "personal-trial-v1"
+            and all(number(i) for i in ids)
+            and len(set(ids)) == len(ids)
+            and number(trial["repository_id"])
+            and trial["repository_id"] != REPOSITORY_ID
+            and number(trial["number"])
+            and sha(self.archive_sha256)
+            and all(oid(trial[k]) for k in ("base", "tree", "head"))
+            and len({trial["base"], trial["tree"], trial["head"]}) == 3,
+            "invalid trial collector",
+        )
+        same(
+            trial,
+            dict(
+                trial,
+                owner=OWNER,
+                owner_type="User",
+                base_ref=MAIN,
+                policy=POLICY_HASH,
+                workflow=POLICY["workflow_sha256"],
+                archive=self.archive_sha256,
+                epoch=1,
+                app=apps["review"],
+                installation=installations["review"],
+            ),
+            "wrong trial collector scope",
+        )
+        return spec
 
 
 def _deployment(trust: Trust, source: Object, spec: Object) -> None:
@@ -102,17 +174,28 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
 
 
 def trial_evidence(
-    trust: Trust,
+    trust: Trust | TrialCollector,
     probe: Object,
     trial: int,
     start: datetime,
-    *,
-    installation: int | None = None,
-    trial_pr: Object | None = None,
 ) -> None:
     """Verify four retained observations from a separate, non-production trial harness."""
-    spec = trust.config()
     require(number(trial) and trial != REPOSITORY_ID, "production target in trial")
+    scope: Object = {}
+    if isinstance(trust, TrialCollector):
+        spec = trust.read()
+        require(probe.get("collector") == trust.pin, "wrong trial collector")
+        trial_pr = spec["trial"]
+        require(
+            trial_pr["repository_id"] == trial and trial_pr["head"] == probe["head"],
+            "invalid verifier trial installation",
+        )
+        scope = dict(
+            trial=trial_pr, installation=spec["installations"]["verifier"], collector=trust.pin
+        )
+    else:
+        spec = trust.config()
+        require("personal" not in spec, "separate trial collector required")
     observations = fields(probe["observations"], "complete", "failed", "incomplete", "replay")
     previous = start
     ids: set[str] = set()
@@ -133,32 +216,13 @@ def trial_evidence(
             and sha(event)
             and event not in ids
             and previous <= when <= instant(probe["observed_at"])
-            and ("personal" not in spec or not ids or previous < when)
+            and (not scope or not ids or previous < when)
             and (packet == original if case == "replay" else packet not in packets),
             "missing, reordered or substituted trial evidence",
         )
         if case == "complete":
             original = packet
             original_event = event
-        if "personal" in spec:
-            # During collection establish the observed ID. At preparation
-            # independently match it to the four signed trial installations.
-            if installation is None:
-                installation = item.get("installation")
-            if trial_pr is None:
-                trial_pr = item.get("trial")
-            require(
-                number(installation)
-                and type(trial_pr) is dict
-                and trial_pr.get("repository_id") == trial
-                and trial_pr.get("head") == probe["head"]
-                and all(
-                    installation != value
-                    for name, value in spec["personal"].items()
-                    if name.endswith("_installation")
-                ),
-                "invalid verifier trial installation",
-            )
         previous = when
         ids.add(event)
         packets.add(packet)
@@ -170,7 +234,7 @@ def trial_evidence(
                 archive=trust.archive_sha256,
                 policy=POLICY_HASH,
                 app=spec["apps"]["verifier"],
-                **({"installation": installation, "trial": trial_pr} if "personal" in spec else {}),
+                **scope,
                 context=ATTESTED,
                 case=case,
                 event=event,
@@ -351,11 +415,8 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         instant(spec["activated_after"]) <= order[0] < order[1] < order[2] <= now,
         "invalid rollback chronology",
     )
-    verifier_installation = None
-    trial_pr = None
     if personal:
         installations = trial_installations(trust, request)
-        verifier_installation = installations["verifier"]
         trial_pr = _document(trust, request["personal_evidence"])["trial"]
         protected_trial(
             spec, trial_name, trial, installations, trial_pr, backup, before, changed, restored
@@ -405,14 +466,26 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         and first <= instant(probe["observed_at"]) < last,
         "missing verifier trial",
     )
-    trial_evidence(
-        trust,
-        probe,
-        trial,
-        first,
-        installation=verifier_installation,
-        trial_pr=trial_pr,
-    )
+    source: Trust | TrialCollector = trust
+    if personal:
+        # Rejoin the pre-production pin to the four signed trial grants and
+        # enrolled App identities before replaying any retained events.
+        profile = spec["personal"]
+        source = TrialCollector(probe.get("collector", ""), trust.archive_sha256, trust.vault)
+        same(
+            source.read(),
+            dict(
+                kind="personal-trial-v1",
+                activated_after=spec["activated_after"],
+                trial=trial_pr,
+                installations=installations,
+                apps=dict(
+                    spec["apps"], review=profile["review_app"], recovery=profile["recovery_app"]
+                ),
+            ),
+            "unmatched trial collector",
+        )
+    trial_evidence(source, probe, trial, first)
     same(
         probe,
         dict(
@@ -430,6 +503,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
             replay="denied",
             required=False,
             observations=probe["observations"],
+            **({"collector": probe["collector"]} if personal else {}),
         ),
         "unverified evidence service",
     )

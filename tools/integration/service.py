@@ -11,6 +11,8 @@ from typing import Protocol
 
 from .attest import canonical
 from .bootstrap import (
+    TrialCollector,
+    _document,
     adopted_workflow,
     application_expiry,
     preparation,
@@ -46,7 +48,7 @@ class Reader(Protocol):
 
 
 def trial_probe(
-    trust: Trust,
+    trust: Trust | TrialCollector,
     trial: int,
     head: str,
     start: datetime,
@@ -58,7 +60,16 @@ def trial_probe(
     The protected trial operator provides a dedicated reader of four independently
     produced trial observations. No installation credential or write interface here.
     """
-    spec = trust.config()
+    if isinstance(trust, TrialCollector):
+        spec = trust.read()
+        same(
+            [trial, head],
+            [spec["trial"]["repository_id"], spec["trial"]["head"]],
+            "wrong trial collector target",
+        )
+    else:
+        spec = trust.config()
+        require("personal" not in spec, "separate trial collector required")
     require(
         number(trial)
         and trial != REPOSITORY_ID
@@ -70,7 +81,7 @@ def trial_probe(
     for case in ("complete", "failed", "incomplete", "replay"):
         observed = wire(observe(case))
         references[case] = _retain(trust, observed)
-    check = wire(_artifact(trust, references["complete"]))["check"]
+    check = _document(trust, references["complete"])["check"]
     require(number(check), "missing successful trial check")
     probe = dict(
         repository_id=trial,
@@ -87,6 +98,7 @@ def trial_probe(
         replay="denied",
         required=False,
         observations=references,
+        **({"collector": trust.pin} if isinstance(trust, TrialCollector) else {}),
     )
     trial_evidence(trust, probe, trial, start)
     return probe

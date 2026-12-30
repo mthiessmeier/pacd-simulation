@@ -11,7 +11,13 @@ from typing import Any
 import pytest
 
 from .integration_fixtures import Fixture
-from .integration_personal_fixtures import TRIAL_INSTALLATIONS, personal_evidence
+from .integration_personal_fixtures import (
+    TRIAL_INSTALLATIONS,
+    personal_evidence,
+    probe_observation,
+    trial_collector,
+    trial_spec,
+)
 
 
 class Harness:
@@ -161,26 +167,10 @@ class Harness:
             "mthiessmeier/isolated-trial" if "personal" in spec else "example/isolated-trial"
         )
         offset = 30 if "personal" in spec else 0
+        enrollment = trial_spec(trial) if "personal" in spec else None
         identity: dict[str, Any] = {}
-        if "personal" in spec:
-            identity = dict(
-                owner=f.r.OWNER,
-                owner_type="User",
-                repository=trial_name,
-                repository_id=trial,
-                number=314,
-                base_ref=f.r.MAIN,
-                base=spec["deployment"]["revision"],
-                tree=spec["deployment"]["tree"],
-                head="4" * 40,
-                policy=f.s.POLICY_HASH,
-                workflow=f.s.POLICY["workflow_sha256"],
-                archive=f.trust.archive_sha256,
-                epoch=1,
-                actor=spec["people"]["github_reviewer"],
-                app=71,
-                installation=801,
-            )
+        if enrollment is not None:
+            identity = enrollment["trial"]
             f.store(identity)
         details, effective = self.rules()
         for row in details:
@@ -255,46 +245,19 @@ class Harness:
             )
         )
 
+        if enrollment is not None:
+            vault = f.root / "trial"
+            vault.mkdir(exist_ok=True)
+            source = trial_collector(vault, enrollment)
+        else:
+            source = f.trust
+
         def observe(case: str) -> bytes:
-            age = 56
-            if "personal" in spec:
-                age = {"complete": 90, "failed": 89, "incomplete": 88, "replay": 87}[case]
-            record: bytes = f.canonical(
-                dict(
-                    repository_id=trial,
-                    head="4" * 40,
-                    observed_at=f.stamp(f.now - timedelta(seconds=age)),
-                    app=10,
-                    **(
-                        {"installation": TRIAL_INSTALLATIONS["verifier"], "trial": identity}
-                        if "personal" in spec
-                        else {}
-                    ),
-                    context=f.r.ATTESTED,
-                    policy=f.s.POLICY_HASH,
-                    archive=spec["archive"],
-                    case=case,
-                    packet=f.digest("complete" if case == "replay" else case),
-                    event=f.digest("verification " + case),
-                    regression={"failed": "failed", "incomplete": "missing"}.get(case, "passed"),
-                    result="success" if case == "complete" else "denied",
-                    reason={
-                        "complete": "all-gates-passed",
-                        "failed": "regression-failed",
-                        "incomplete": "regression-missing",
-                        "replay": "packet-already-used",
-                    }[case],
-                    prior_event=f.digest("verification complete") if case == "replay" else None,
-                    check=99 if case == "complete" else None,
-                    required=False,
-                    production_effects=[],
-                )
-            )
-            return record
+            return probe_observation(case, trial, f.now, source.archive_sha256, enrollment)
 
         probe = f.store(
             importlib.import_module("integration.service").trial_probe(
-                f.trust,
+                source,
                 trial,
                 "4" * 40,
                 f.now - timedelta(seconds=60 + offset),
@@ -304,7 +267,10 @@ class Harness:
         )
         request = dict(main=f.base, trial=trial, backup=backup, rollback=rollback, probe=probe)
         if "personal" in spec:
-            request["personal_evidence"] = personal_evidence(f, request, identity)
+            refs = f.t.wire((f.vault / probe).read_bytes())["observations"]
+            for key in (source.pin, *refs.values()):
+                assert key == f.store(f.t.wire((source.vault / key).read_bytes()))
+            request["personal_evidence"] = personal_evidence(f, request, identity, source.pin)
         subject = dict(
             kind="bootstrap-preparation",
             repository_id=f.r.REPOSITORY_ID,

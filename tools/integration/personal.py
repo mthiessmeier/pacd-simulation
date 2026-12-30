@@ -214,6 +214,21 @@ def _trial_image(image: Object) -> Object:
     )
 
 
+def check_trial_repository(repository: str) -> None:
+    require(
+        isinstance(repository, str) and repository.count("/") == 1,
+        "wrong personal trial owner",
+    )
+    owner, name = repository.split("/")
+    require(
+        owner == REPOSITORY.split("/")[0]
+        and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", name) is not None
+        and not name.casefold().endswith((".", ".git"))
+        and repository.casefold() != REPOSITORY.casefold(),
+        "wrong personal trial owner",
+    )
+
+
 def protected_trial(
     spec: Object,
     repository: str,
@@ -233,14 +248,7 @@ def protected_trial(
     """
     apps = spec["apps"]
     baseline = before["image"]
-    owner, name = repository.split("/")
-    require(
-        owner == REPOSITORY.split("/")[0]
-        and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", name) is not None
-        and not name.endswith((".", ".git"))
-        and repository.casefold() != REPOSITORY.casefold(),
-        "wrong personal trial owner",
-    )
+    check_trial_repository(repository)
     revision = spec["deployment"]["revision"]
     require(revision != backup["main"], "trial cannot use the production merge")
     ids = _verify_repository(
@@ -359,7 +367,10 @@ def _grant_history(
     previous: str | None = None
     last = instant(spec["activated_after"])
     for stage, expected in (
-        ("trial", dict(active=trial, main=base, production_access=[])),
+        (
+            "trial",
+            dict(active=trial, main=base, production_access=[], collector=probe["collector"]),
+        ),
         (
             "removed",
             dict(

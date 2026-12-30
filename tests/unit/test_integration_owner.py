@@ -63,6 +63,17 @@ class OwnerWorld(Fixture):
             early_history=self.owner.EARLY[number],
         )
         self.inventories(number)
+        if number == 50:
+            self.spec["deployment"] = self.deployment(self.head, self.tree, self.spec["archive"])
+            domains = self.spec["personal"]["domains"]
+            for role, key in domains.items():
+                domains[role] = self.store(
+                    dict(read(self, key), deployment=self.spec["deployment"]["manifest"])
+                )
+            self.trust = self.enroll()
+            self.observation["custody"] = importlib.import_module("integration.bootstrap").custody(
+                self.spec
+            )
         self.observation["continuity"] = session(self, f"owner-{number}", self.head)
         preview = self.preview(self.base, self.head, self.tree)
         self.observation.update(
@@ -688,6 +699,7 @@ def test_owner_capture_rejects_unverified_inputs(
         "ledger-version",
         "ledger-digest",
         "ledger-inventory",
+        "lost-guide",
         "lost-note",
         "changed-note",
         "governance-only",
@@ -726,6 +738,7 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
         "status/CONTROL_ASSURANCE.md",
     ]
     base = {p: ["100644", f.digest(p)[:40]] for p in names}
+    base["README.md"] = ["100644", "4d5655287604ff9f4cb9695e2c6fabaf9e6b2b4e"]
     base[ledger][1] = "1054e6edf83ac08c057d577c9e1b89cfb1af8fe6"
     base[handoff] = ["100644", "ec8b4e8212b7d92c4fb8e94602edaf96a412f93d"]
     base[decisions] = ["100644", "a1e707e66f6e2d613628c3238301d352997c7df3"]
@@ -776,6 +789,17 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
         "295923755c9f54058d2d1463d8ec6450a6f90dd7",
         "488a171b3246154b1f59576fa1cc3e27bb927016e2dbecbe32f405329cb432c8",
     )
+    change(
+        "README.md",
+        "994798f4b3e635e04ebd64ab4fac42a6d8994f01",
+        "9ee414b027a2d4415ad2d0b5ab85d6aa0888a4f2801a614ae1704de8dbc5b0af",
+    )
+    if fault == "lost-guide":
+        change(
+            "README.md",
+            base["README.md"][1],
+            "9d4b995b2478dcfd6076b904f90c82e2f7ae7cd9349c8c5cb36bc5230fdff581",
+        )
     change(
         note,
         "adac5100e2bf360afde0332cf497c3cbc2d84133",
@@ -838,3 +862,37 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
     else:
         with pytest.raises(ValueError):
             validate._owner_projection(scope, base, current)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("field", ["revision", "tree"])
+def test_proposed_deployment_matches_governance_candidate(sample: OwnerWorld, field: str) -> None:
+    f = sample
+    current = f.spec["deployment"]
+    candidate = dict(current)
+    candidate[field] = "9" * 40
+    f.spec["deployment"] = f.deployment(candidate["revision"], candidate["tree"], f.spec["archive"])
+    domains = f.spec["personal"]["domains"]
+    for role, key in domains.items():
+        domains[role] = f.store(dict(read(f, key), deployment=f.spec["deployment"]["manifest"]))
+    trust = f.enroll()
+    with pytest.raises(ValueError, match="different proposed deployment"):
+        f.owner._subject(trust, f.store(f.observation), f.now)
+
+
+@pytest.mark.negative
+def test_owner_must_observe_again_after_review(sample: OwnerWorld) -> None:
+    f = sample
+    request = f.request()
+    owner = request["decisions"]["workflow"]
+    signed = read(f, owner["administration"])["payload"]
+    observed = f.stamp(f.now - timedelta(seconds=5))
+    initial = read(f, f.observation["continuity"])
+    key = f.store(dict(initial, observed_at=observed))
+    old = signed["details"]
+    report = f.store(dict(read(f, old["readback"]), observed_at=observed, continuity=key))
+    body = dict(old, readback=report, observed_at=observed, continuity=key)
+    raw = f.sign("administration", signed["subject"], body, issued=signed["issued"])
+    owner["administration"] = f.save(raw.decode())
+    with pytest.raises(ValueError, match="stale or incomplete owner decision"):
+        f.owner.preflight(f.trust, request, f.now)

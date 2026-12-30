@@ -21,6 +21,10 @@ from .trust import Trust, same, wire
 from .validation import _owner_projection, _read
 
 Tree = dict[str, tuple[bytes, str]]
+OWNER_REFS = {
+    50: "refs/heads/codex/stage-one-queue-20261222",
+    51: "refs/heads/codex/quality-and-recovery-20261222",
+}
 
 
 def _tree(git: Git, revision: str) -> Tree:
@@ -222,6 +226,8 @@ def _engineering(git: Git, baseline: Tree, current: Tree, earlier: str) -> None:
     note = "docs/work_orders/PR51_ENGINEERING_NOTE.md"
     handoff = "status/SESSION_HANDOFF.md"
     original = _tree(git, earlier)
+    predecessor = _tree(git, POLICY["workflow_predecessor"]["base"])
+    _retained(predecessor, original, baseline, current, {log, handoff, ledger, note, "README.md"})
     require(
         {log, handoff, ledger} <= baseline.keys() & original.keys() & current.keys()
         and note in current
@@ -251,6 +257,28 @@ def _engineering(git: Git, baseline: Tree, current: Tree, earlier: str) -> None:
         == "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",
         "changed engineering evidence",
     )
+
+
+def _retained(
+    predecessor: Tree, released: Tree, baseline: Tree, current: Tree, resolved: set[str]
+) -> None:
+    """Preserve the complete released engineering delta and intervening main."""
+    require(
+        predecessor.keys() <= released.keys() and predecessor.keys() <= baseline.keys(),
+        "deleted protected input",
+    )
+    require(
+        current.keys() == (baseline.keys() | released.keys() | resolved),
+        "unexpected refreshed files",
+    )
+    for path in current.keys() - resolved:
+        before = predecessor.get(path)
+        left = baseline.get(path)
+        right = released.get(path)
+        require(
+            left == before or right == before or left == right, "unreviewed engineering conflict"
+        )
+        require(current[path] == (left if right == before else right), "changed retained file")
 
 
 def history(git: Git, pr: int, base: str, head: str, *, pin: str) -> Object:
@@ -363,9 +391,12 @@ def compare(git: Git, observation: Object, trust: Trust) -> None:
     pr = observation["number"]
     require(type(pr) is int and pr in (50, 51), "unrecognized PR")
 
+    same(observation["head_ref"], OWNER_REFS[pr], "unexpected owner branch")
+
     def refs() -> None:
         for ref, field in (
             (MAIN, "base"),
+            (OWNER_REFS[pr], "head"),
             (f"refs/pull/{pr}/head", "head"),
             (f"refs/pull/{pr}/merge", "merge_commit"),
         ):

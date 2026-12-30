@@ -15,7 +15,9 @@ grant remains valid within its scope. No blanket approval is requested.
    outside development. Retain exclusive control of the owner account, account
    recovery and funding decisions. Give the isolated operator access to the
    private registry and original evidence through a verified, read-only export
-   and a separately protected current witness. Keep development out of owner
+   and a separately protected current witness. Provide a clean runner that
+   can exercise real directory symlinks without elevation for the frozen
+   negative test. Keep development out of owner
    credential stores, browser sessions, connectors, signing keys and machine
    administration. Confirm no new cost, publication or transfer of ownership.
 2. **Authorize the identities in that environment.** Review the offline
@@ -25,21 +27,28 @@ grant remains valid within its scope. No blanket approval is requested.
    external reviewer and signer keys in separate custody. Approve the isolated
    trial and the exact backup and recovery boundary. No token or key belongs
    in a PR, chat, candidate checkout or worker. Require proof of a counted
-   review and independent recovery before production use.
+   review and independent recovery in the trial. After verified removal,
+   consent to the replacement production-only installations. Authorize the
+   exact independently verified protection plan in protected custody before
+   the counted production approval. Confirm recovery and both rules work.
 3. **Decide #50 on the final evidence.** Inspect the exact tested tree, both
    parent histories, all five technical reviews, classification, zero-skip
    validation, trial results and independent GitHub approval. Separately sign
-   the governance and trust decision and the workflow decision. Authorize
-   only the reviewed protection installation and single-use owner operation
-   in the protected environment. Require the independent recovery countersignature.
+   the governance and trust decision and the workflow decision. Limit the
+   owner operation to this single reviewed integration. Require the
+   independent recovery countersignature.
    Repeat the applicable decisions if the subject changes.
 4. **Commission once after verified #50 integration.** Confirm the observed
    settings, restore rehearsal, trust pins and negative trials. Sign the
    preparation and commissioning records from owner custody. Only the
    verified services may exercise the existing one-canary grant.
 5. **Resolve #51 on its refreshed evidence.** After verified commissioning
-   and canary closeout, acknowledge the withdrawn historical workflow
-   separately from the routine engineering scope. Confirm the exact candidate
+   and canary closeout, decide the withdrawn historical workflow separately
+   from the routine engineering scope. Resolve the archived engineering note
+   in `aa46a338` and `551374c6` as a separate historical matter. The
+   original history check rejects those two decision logs. Keep the refusals,
+   require independent archival review and a passing recheck before proceeding.
+   Confirm the exact candidate
    under the standing engineering grant in the reserved route. Withhold any
    new reserved effect for separate disposition. Preserve the original
    scheduling release. Neither the old grant nor this checklist claims a lock.
@@ -139,6 +148,22 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    fills reviewed App IDs. Verify the exact ruleset details and effective
    main rules with `readback VERIFIER EXECUTOR` and an independent current
    owner observation. Inspect all actors, permissions and settings.
+   Before production enrollment, pin a canonical trial document outside
+   development. Set `kind` to `personal-trial-v1` and bind `activated_after`,
+   the four App IDs in `apps`, trial-only IDs in `installations` and one
+   complete `trial` identity including the reviewed package and PR.
+   Run `personal-trial PIN VAULT` to check that document against the
+   authenticated package. Use `TrialCollector` with the same pin, package
+   digest and trial vault for `trial_probe`. Obtain independent authority and
+   recovery signatures on the original grants before the first probe.
+   Store the canonical document at `VAULT/PIN` under its SHA-256. Each map
+   uses `review`, `recovery`, `verifier` and `executor`. Bind the pin in
+   `result.collector` on the original grant and `collector` on every native
+   event and the returned probe. Transfer the exact bytes into protected
+   custody and retain the same `activated_after` in the final enrollment.
+   The final production preparation rechecks the collector bytes, all four
+   grant observations and all four probe events. No production IDs or
+   rule numbers belong in the collector.
 2. `owner-handoff` rehashes a private object with arrays `engineering`
    and `governance` in original sequence order through the explicit release,
    acknowledgement and closed session. Pin the full input digest as
@@ -163,12 +188,17 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    For #51 append `LEDGER WITNESS TIP` from the independently witnessed,
    suspended controller. Replay the complete canary journal through its
    verified closeout and explicit stop. Check both merge objects, ordered
-   parents and trees in the mirror and require fresh run and job IDs.
+   parents and trees in the mirror. Compare the exact commissioned adoption
+   record and canary authorization, including approval and check IDs. The
+   entire prior collection, including all parameter IDs, must match the signed
+   canary validation. Obtain new custody records after the witnessed stop.
+   Reject reused hosted runs, jobs, review IDs or challenge nonces.
    The observation binds the exact PR and tested preview, independently
    acquired refs, custody, effective rules, approved review, successful
    hosted jobs, original collection, scope and challenge. Each review
    and classification follow validation. Both owner and recovery independently
-   confirm each decision and a new readback after validation. The challenge
+   confirm each decision and a new readback strictly after all reviews.
+   Verify both the exact named source branch and the PR head. The challenge
    window stays at 3,600 seconds and live decisions at 120 seconds. A change
    invalidates the packet. No run may borrow a prior gate or omit a skip.
 5. `personal-preparation ENROLLMENT PIN SSH VAULT` checks the signed
@@ -191,7 +221,8 @@ Revoke and drain all earlier grants, checks and reservations. Do not use
 a pending merge. Keep both server protections effective. A successful
 offline diagnostic is never an approval, a check run or a dispatch ticket.
 
-For **#50**, preserve the single pinned workflow transition. Require the
+For **#50**, bind the proposed deployment to the exact reviewed head and
+tree. Preserve the single pinned workflow transition. Require the
 classification, validation, behavior, compatibility, architecture, authority
 and failure evidence, then separate `governance` and `workflow` decisions.
 The owner-controlled route must independently prove issuer and executor
@@ -209,6 +240,9 @@ its heading and final newline, to `docs/work_orders/PR51_ENGINEERING_NOTE.md`.
 Retain the complete protected handoff, one additional LF and the complete
 published engineering handoff in that order. Append the observation-quality
 README section after the protected text. Preserve earlier scanner locations.
+For this reconciliation retain the complete released feature delta on top
+of protected main. Keep the adverse records, source, configuration and tests.
+Stop on any other conflict or edit and obtain fresh scope verification.
 The [owner queue](../../../tools/owner_queue.py)
 reconstructs the exact reviewed 69-row evidence delta and six clarification
 rows from their original Git inputs. Keep the owner snapshot, original

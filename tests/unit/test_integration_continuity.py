@@ -310,11 +310,19 @@ def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fix
     assert h.coordinator.finish() == h.integrated_sha
     verify = importlib.import_module("integration.offline")._canary
     assert isinstance(f.git, PersonalStore)
-    first: dict[str, Any] = dict(
-        f.git.adoption, main=f.base, hosted=dict(run=900, jobs=[dict(id=901)])
+    source = read(f, h.source["preparation"])
+    proof = read(f, source["personal_evidence"])
+    first = read(f, read(f, proof["continuity"])["post"][0])
+    previous = h.log.history()
+    approval = next(v["record"] for v in previous if v["event"] == "challenge")
+    publishing = next(v["record"] for v in previous if v["event"] == "publishing")
+    signature = read(f, publishing["receipts"]["validation"])
+    gates = read(f, signature["payload"]["details"]["gate_log"])
+    tests = next(v["result"] for v in gates["entries"] if v["name"] == "test-collection")
+    later = f.stamp(f.now + timedelta(seconds=1))
+    last = dict(
+        h.after, base=f.base, review=approval["review"], check=previous[-1]["record"]["check"]
     )
-    first["parents"] = [first["base"], first["head"]]
-    last = dict(h.after, base=f.base)
     verified = h.log.status()["tip"]
 
     def observe(tip: str) -> dict[str, Any]:
@@ -323,7 +331,19 @@ def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fix
             f.store(dict(last, receipt=f.store(dict(journal=f.store(dict(tip=tip)))))),
         ]
         return dict(
-            continuity=f.store(dict(post=post)),
+            continuity=f.store(
+                dict(
+                    post=post,
+                    observed_at=later,
+                    current={
+                        k: f.store(dict(tip=f.digest("new " + k)))
+                        for k in ("coordination", "registry", "reservation")
+                    },
+                )
+            ),
+            base_collection=f.store(dict(result=tests)),
+            review_id=approval["review"] + 1,
+            challenge=dict(nonce=f.digest("new challenge"), issued=later),
             base=h.integrated_sha,
             base_tree=f.tree,
             hosted=dict(run=920, jobs=[dict(id=921)]),
@@ -350,4 +370,68 @@ def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fix
         verify(f.trust, git, observe(closed), h.log, closed)
     with pytest.raises(ValueError, match="reused hosted"):
         verify(f.trust, git, dict(obs, hosted=f.observation["hosted"]), h.log, closed)
+    with pytest.raises(ValueError, match="previously verified collection"):
+        dropped = f.store(dict(result=tests[:-1]))
+        verify(f.trust, git, dict(obs, base_collection=dropped), h.log, closed)
+    with pytest.raises(ValueError, match="reused commissioning tips"):
+        old = read(f, proof["continuity"])["current"]
+        link = f.store(dict(read(f, obs["continuity"]), current=old))
+        verify(f.trust, git, dict(obs, continuity=link), h.log, closed)
+    with pytest.raises(ValueError, match="changed adopted baseline"):
+        first["receipt"] = f.digest("replaced")
+        verify(f.trust, git, observe(verified), h.log, closed)
+    for change in (
+        dict(review_id=approval["review"]),
+        dict(challenge=dict(obs["challenge"], nonce=approval["challenge"]["nonce"])),
+        dict(challenge=dict(obs["challenge"], issued=f.stamp(f.now))),
+    ):
+        with pytest.raises(ValueError, match="premature or reused"):
+            verify(f.trust, git, obs | change, h.log, closed)
     assert h.calls == ["publish", "merge", "record"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("event", ["challenge", "after"])
+@pytest.mark.parametrize("resource", ["run", "job"])
+def test_adoption_cannot_witness_the_canary(profile: Fixture, event: str, resource: str) -> None:
+    f = profile
+    h = Harness(f)
+    if event == "challenge":
+        h.coordinator.arm(h.source, h.setup)
+        hosted = f.observation["hosted"]
+    else:
+        h.execute()
+        hosted = h.after["hosted"]
+    if resource == "run":
+        hosted["run"] = 900
+        for job in hosted["jobs"]:
+            job["run"] = 900
+    else:
+        hosted["jobs"][0]["id"] = 901
+    with pytest.raises(ValueError, match="reused hosted run or job"):
+        if event == "challenge":
+            h.coordinator.challenge(81)
+        else:
+            h.coordinator.finish()
+    assert h.log.stopped()
+    assert h.calls == ([] if event == "challenge" else ["publish", "merge"])
+
+
+@pytest.mark.negative
+def test_approval_cannot_serve_governance_and_the_canary(profile: Fixture) -> None:
+    f = profile
+    h = Harness(f)
+    h.coordinator.arm(h.source, h.setup)
+    f.observation["review_id"] = f.observation["review_origin"]["review_id"] = 3050
+    with pytest.raises(ValueError, match="invalid or reused review"):
+        h.coordinator.challenge(81)
+    assert h.log.stopped() and h.calls == []
+
+
+@pytest.mark.negative
+def test_adoption_check_cannot_be_reissued(profile: Fixture) -> None:
+    f = profile
+    h = Harness(f)
+    h.coordinator.arm(h.source, h.setup)
+    with pytest.raises(ValueError, match="invalid or reused check"):
+        h.c._fresh_identity(f.trust, h.log.history(), "published", "check", 4050)

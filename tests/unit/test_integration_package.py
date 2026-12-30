@@ -324,3 +324,56 @@ def test_isolated_sole_owner_plan_and_bad_inputs(package: Package, tmp_path: Pat
     assert len(data["required_rules"]) == 2 and len(data["registration_settings"]) == 4
     for name in ("owner-handoff", "owner-history", "owner-preflight", "personal-preparation"):
         _call(tmp_path, *verified, name, stdin=b"{}\n", deny=True)
+
+
+def test_trial_collector_needs_only_prior_installations(package: Package, tmp_path: Path) -> None:
+    start = ("run", package.archive, package.archive_pin)
+    policy = json.loads(_call(tmp_path, *start, "policy"))
+    trial = dict(
+        owner=3705277,
+        owner_type="User",
+        repository="mthiessmeier/isolated-trial",
+        repository_id=10001,
+        number=44,
+        base_ref="refs/heads/main",
+        base=REVISION,
+        head="b" * 40,
+        tree="c" * 40,
+        policy=_hash(_call(tmp_path, *start, "policy")),
+        workflow=policy["workflow_sha256"],
+        archive=package.archive_pin,
+        epoch=1,
+        actor=1234,
+        app=301,
+        installation=601,
+    )
+    settings = dict(
+        kind="personal-trial-v1",
+        trial=trial,
+        activated_after="2030-01-01T00:00:00Z",
+        apps=dict(review=301, recovery=302, executor=303, verifier=304),
+        installations=dict(review=601, recovery=602, executor=603, verifier=604),
+    )
+
+    def put(item: object) -> str:
+        raw = _wire(item)
+        pin = _hash(raw)
+        with (tmp_path / pin).open("xb") as stream:
+            stream.write(raw)
+        return pin
+
+    pin = put(settings)
+    result = _call(tmp_path, *start, "personal-trial", pin, tmp_path)
+    assert json.loads(result) == dict(
+        mode="offline",
+        action="personal-trial",
+        collector=pin,
+        authority_granted=False,
+        deployment_ready=False,
+    )
+    for item in (
+        dict(settings, trial=dict(trial, base="d" * 40)),
+        dict(settings, rules=[1, 2]),
+        dict(settings, trial=dict(trial, archive="e" * 64)),
+    ):
+        _call(tmp_path, *start, "personal-trial", put(item), tmp_path, deny=True)

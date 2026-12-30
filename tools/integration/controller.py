@@ -17,7 +17,7 @@ from typing import Protocol
 
 from . import verify
 from .attest import canonical
-from .bootstrap import ACTIVATION, commissioning, readback
+from .bootstrap import ACTIVATION, TrialCollector, commissioning, readback
 from .journal import Journal, _direct, _new
 from .rules import ATTESTED, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, Git, digest, oid
@@ -116,7 +116,7 @@ def _admin(
     return list(readback(trust, request, raw, now))
 
 
-def _retain(trust: Trust, item: Object) -> str:
+def _retain(trust: Trust | TrialCollector, item: Object) -> str:
     """Append validated public metadata to protected, content-addressed storage."""
     _direct(trust.vault)
     data = canonical(item)
@@ -201,8 +201,13 @@ def _claim(identities: set[int], value: int, label: str) -> None:
     identities.add(value)
 
 
-def _fresh_identity(history: list[Object], event: str, key: str, identity: int) -> None:
+def _fresh_identity(
+    trust: Trust, history: list[Object], event: str, key: str, identity: int
+) -> None:
     previous: set[int] = set()
+    if "personal" in trust.config():
+        original = wire(_artifact(trust, _adoption(trust, history[0]["record"]["source"])))
+        _claim(previous, original[key], key)
     for entry in history:
         if entry["event"] == event:
             _claim(previous, entry["record"][key], key)
@@ -333,11 +338,31 @@ def _claim_hosted(run: Object, runs: set[int], jobs: set[int]) -> None:
     jobs.update(current)
 
 
+def _commission_session(trust: Trust, source: Object) -> Object:
+    request = wire(_artifact(trust, source["preparation"]))
+    evidence = wire(_artifact(trust, request["personal_evidence"]))
+    return wire(_artifact(trust, evidence["continuity"]))
+
+
+def _adoption(trust: Trust, source: Object) -> str:
+    """The witnessed governance result used to commission this service."""
+    (address,) = _commission_session(trust, source)["post"]
+    return str(address)
+
+
+def _adoption_hosted(trust: Trust, source: Object, runs: set[int], jobs: set[int]) -> None:
+    if "personal" in trust.config():
+        _claim_hosted(wire(_artifact(trust, _adoption(trust, source)))["hosted"], runs, jobs)
+
+
 def _fresh_hosted(trust: Trust, history: list[Object], run: Object) -> None:
     runs: set[int] = set()
     jobs: set[int] = set()
     for row in history:
         record = row["record"]
+        if row["event"] == "canary-armed":
+            _adoption_hosted(trust, record["source"], runs, jobs)
+            continue
         if row["event"] == "challenge":
             prior = wire(_artifact(trust, record["binding"]["observation"]))
         elif row["event"] == "recording":
@@ -437,16 +462,21 @@ def _eligible_window(trust: Trust, history: list[Object], observed: Object, mode
             and instant(observed["opened"]) > instant(first["utc"]),
             "routine PR must be opened after verified canary",
         )
-        # The new protected collection must reproduce the last verified tree.
-        prior = next(e["record"] for e in reversed(history) if e["event"] == "publishing")
-        receipt = wire(_artifact(trust, prior["receipts"]["validation"]))
-        log = wire(_artifact(trust, receipt["payload"]["details"]["gate_log"]))
-        (collection,) = (row for row in log["entries"] if row["name"] == "test-collection")
-        same(
-            [observed["base_tree"], wire(_artifact(trust, reference))["result"]],
-            [prior["binding"]["integration_tree"], collection["result"]],
-            "previously verified collection changed",
-        )
+        _verified_collection(trust, history, observed)
+
+
+def _verified_collection(trust: Trust, history: list[Object], observed: Object) -> None:
+    """Reproduce the last verified validator's complete list, including parameter IDs."""
+    reference = observed["base_collection"]
+    prior = next(e["record"] for e in reversed(history) if e["event"] == "publishing")
+    receipt = wire(_artifact(trust, prior["receipts"]["validation"]))
+    log = wire(_artifact(trust, receipt["payload"]["details"]["gate_log"]))
+    (collection,) = (row for row in log["entries"] if row["name"] == "test-collection")
+    same(
+        [observed["base_tree"], wire(_artifact(trust, reference))["result"]],
+        [prior["binding"]["integration_tree"], collection["result"]],
+        "previously verified collection changed",
+    )
 
 
 def recover(trust: Trust, journal: Journal) -> Object:
@@ -510,6 +540,11 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
             )
             rules = _admin(trust, entry, "activation", source["main"], digest(source), when)
             same(rules, start["commissioned_rules"], "commissioned rule identity changed")
+            _adoption_hosted(trust, source, runs, jobs)
+            if "personal" in trust.config():
+                original = wire(_artifact(trust, _adoption(trust, source)))
+                _claim(reviews, original["review"], "review")
+                _claim(checks, original["check"], "check")
             same(
                 record,
                 {
@@ -854,7 +889,7 @@ class Coordinator:
             _fresh_hosted(self.trust, history, observed["hosted"])
             same(self.services.check(head), [], "preexisting evidence check")
             review = observed["review_id"]
-            _fresh_identity(history, "challenge", "review", review)
+            _fresh_identity(self.trust, history, "challenge", "review", review)
             self._current(binding)
             self._append(
                 history, "challenge", dict(challenge=challenge, binding=binding, review=review)
@@ -902,7 +937,7 @@ class Coordinator:
             identity = self.services.publish(permit)
             app = self.trust.config()["apps"]["verifier"]
             _check_run(self.services, app, binding, external, identity)
-            _fresh_identity(pending, "published", "check", identity)
+            _fresh_identity(self.trust, pending, "published", "check", identity)
             self._append(pending, "published", {**record, "check": identity})
             return identity
 

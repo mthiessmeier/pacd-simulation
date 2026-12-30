@@ -110,3 +110,31 @@ def test_inspection_keeps_intermediate_tree_and_rejects_substitution(
         return
     with pytest.raises(ValueError):
         module._versions(*args)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault", ["source", "report", "new", "retained", "lost", "extra", "conflict"]
+)
+def test_refresh_keeps_the_released_delta_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    Fixture(tmp_path, monkeypatch)
+    verify = importlib.import_module("integration.inspection")._retained
+    source, report = "src/pacd_sim/sample.py", "status/VALIDATION_REPORT.md"
+    first, second, third = [(b"100644", v * 40) for v in "123"]
+    prior = {source: first, report: first}
+    released = {source: second, report: second, "new": third}
+    protected = {**prior, "retained": second}
+    joined = protected | released
+    verify(prior, released, protected, joined, set())
+    if fault == "lost":
+        del joined[report]
+    elif fault == "conflict":
+        protected[source] = third
+    else:
+        joined[{"source": source, "report": report}.get(fault, fault)] = first
+    with pytest.raises(
+        ValueError, match="unexpected refreshed|unreviewed engineering|changed retained"
+    ):
+        verify(prior, released, protected, joined, set())

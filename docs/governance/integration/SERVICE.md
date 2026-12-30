@@ -77,7 +77,9 @@ addition to the normalized records. Never put secrets in a receipt.
    The isolated trial operator supplies an equivalent harness with separate
    grants limited to that trial. First verify package and policy equality,
    the absence of any production target, and the independent harness review.
-   Collect each event through `trial_probe` before enabling rules. Retain
+   In the personal profile use the [separate trial collector](SOLE_OWNER.md#evidence-sequence)
+   for this earlier step. It uses trial-only pins and requires no production
+   enrollment. Collect each event through `trial_probe` before enabling rules. Retain
    separate complete, failed and incomplete packet digests. Resubmit the
    original complete packet to prove denial of replay. Check each refusal
    reason and bind the replay to the original successful event. A generic

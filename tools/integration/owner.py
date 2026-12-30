@@ -13,7 +13,7 @@ from datetime import datetime
 from .attest import canonical
 from .bootstrap import _deployment, _document, _receipt, custody
 from .continuity import continuity
-from .inspection import EARLY
+from .inspection import EARLY, OWNER_REFS
 from .personal import protected_rules, require_review
 from .rules import MAIN, OWNER, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, POLICY_HASH, digest, oid, sha
@@ -28,10 +28,6 @@ from .validation import (
 )
 from .verify import _attachment, hosted
 
-_HEADS = {
-    50: "refs/heads/codex/stage-one-queue-20261222",
-    51: "refs/heads/codex/quality-and-recovery-20261222",
-}
 _MATTERS = {
     50: {"governance": "adopt-governance-and-trust", "workflow": "adopt-pinned-workflow"},
     51: {"routine": "routine-engineering-only", "retired": "retain-retired-history-only"},
@@ -319,14 +315,14 @@ def _subject(trust: Trust, key: str, now: datetime) -> tuple[Object, tuple[str, 
         "challenge",
     )
     n = data["number"]
-    require(number(n) and n in _HEADS, "not an owner-reserved PR")
+    require(number(n) and n in OWNER_REFS, "not an owner-reserved PR")
     base, head = data["base"], data["head"]
     required = dict(
         repository=REPOSITORY,
         repository_id=REPOSITORY_ID,
         head_repository_id=REPOSITORY_ID,
         base_ref=MAIN,
-        head_ref=_HEADS[n],
+        head_ref=OWNER_REFS[n],
         state="open",
         draft=False,
         main_protected=True,
@@ -351,6 +347,12 @@ def _subject(trust: Trust, key: str, now: datetime) -> tuple[Object, tuple[str, 
         and data["head_tree"] == data["integration_tree"],
         "stale base or wrong integration identity",
     )
+    if n == 50:
+        same(
+            [head, data["head_tree"]],
+            [spec["deployment"]["revision"], spec["deployment"]["tree"]],
+            "different proposed deployment",
+        )
     preview = _read(trust, data["preview"])
     header = preview.split(b"\n\n", 1)[0].splitlines()
     require(
@@ -439,6 +441,10 @@ def _subject(trust: Trust, key: str, now: datetime) -> tuple[Object, tuple[str, 
     if n == 51:
         previous = _document(trust, data["continuity"])["post"]
         prior_runs = [_document(trust, ref) for ref in previous]
+        require(
+            data["review_id"] not in {prior["review"] for prior in prior_runs},
+            "reused prior review",
+        )
         same(prior_runs[-1]["tree"], data["base_tree"], "contradictory canary tree")
         used_jobs = {job["id"] for row in prior_runs for job in row["hosted"]["jobs"]}
         require(
@@ -623,7 +629,8 @@ def preflight(trust: Trust, request: Object, now: datetime) -> Object:
             observed = instant(body["observed_at"])
             require(
                 body["decision"] == decision
-                and earliest <= observed <= instant(wire(raw)["payload"]["issued"])
+                and instant(initial["observed_at"]) < observed
+                and earliest < observed <= instant(wire(raw)["payload"]["issued"])
                 and (now - observed).total_seconds() < limit,
                 "stale or incomplete owner decision",
             )

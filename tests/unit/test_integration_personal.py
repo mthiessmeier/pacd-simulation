@@ -1,13 +1,20 @@
 """A single human administrator still needs independently enforced service custody."""
 
-from datetime import timedelta
+import importlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import REPO_ROOT
 
 from .integration_fixtures import Fixture
-from .integration_personal_fixtures import enable_personal
+from .integration_personal_fixtures import (
+    enable_personal,
+    probe_observation,
+    trial_collector,
+    trial_spec,
+)
 from .test_integration_controller import Harness
 from .test_integration_validation import read
 
@@ -17,6 +24,191 @@ def personal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
     f = Fixture(tmp_path, monkeypatch)
     enable_personal(f)
     return f
+
+
+def test_trial_collector_needs_no_production_enrollment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools"))
+    service = importlib.import_module("integration.service")
+    now = datetime(2030, 1, 3, 12, tzinfo=UTC)
+    enrollment = trial_spec(888)
+    source = trial_collector(tmp_path.resolve(), enrollment)
+    monkeypatch.setattr(service.Trust, "config", lambda _: pytest.fail("production read"))
+    assert not hasattr(source, "config")
+    probe = service.trial_probe(
+        source,
+        888,
+        "4" * 40,
+        now - timedelta(seconds=90),
+        lambda case: probe_observation(case, 888, now, source.archive_sha256, enrollment),
+        lambda: now - timedelta(seconds=85),
+    )
+    assert probe["collector"] == source.pin == service.digest(enrollment)
+    assert set(probe["observations"]) == {"complete", "failed", "incomplete", "replay"}
+    for key in probe["observations"].values():
+        item = service.wire((source.vault / key).read_bytes())
+        assert item["collector"] == source.pin
+        assert item["trial"] == enrollment["trial"]
+        assert item["installation"] == enrollment["installations"]["verifier"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "pin",
+        "production",
+        "rules",
+        "unknown",
+        "missing",
+        "alias",
+        "actor",
+        "head",
+        "owner",
+        "workflow",
+        "archive",
+        "review",
+        "app",
+        "time",
+        "base",
+    ],
+)
+def test_trial_collector_rejects_wrong_scope_before_observing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools"))
+    service = importlib.import_module("integration.service")
+    now = datetime(2030, 1, 3, 12, tzinfo=UTC)
+    enrollment = trial_spec(888)
+    trial = enrollment["trial"]
+    if fault == "production":
+        trial["repository_id"] = service.REPOSITORY_ID
+    elif fault == "rules":
+        enrollment["rules"] = [101, 102]
+    elif fault == "unknown":
+        enrollment["installations"]["executor"] = None
+    elif fault == "missing":
+        del enrollment["installations"]["executor"]
+    elif fault == "alias":
+        enrollment["installations"]["recovery"] = enrollment["installations"]["verifier"]
+    elif fault == "actor":
+        trial["actor"] = trial["owner"]
+    elif fault == "head":
+        trial["head"] = "7" * 40
+    elif fault == "owner":
+        trial["repository"] = "other/isolated-trial"
+    elif fault == "workflow":
+        trial["workflow"] = "3" * 64
+    elif fault == "archive":
+        trial["archive"] = "3" * 64
+    elif fault == "review":
+        trial["installation"] = 901
+    elif fault == "app":
+        enrollment["apps"]["recovery"] = enrollment["apps"]["review"]
+    elif fault == "time":
+        enrollment["activated_after"] = service.stamp(now)
+    elif fault == "base":
+        trial["base"] = trial["head"]
+    source = trial_collector(tmp_path.resolve(), enrollment)
+    if fault == "pin":
+        (source.vault / source.pin).write_bytes(service.canonical(dict(enrollment, kind="other")))
+    with pytest.raises(ValueError):
+        service.trial_probe(
+            source,
+            888,
+            "4" * 40,
+            now - timedelta(seconds=90),
+            lambda _: pytest.fail("unexpected observation"),
+            lambda: now,
+        )
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["installation", "collector", "trial"])
+def test_trial_collector_never_learns_authority_from_the_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools"))
+    service = importlib.import_module("integration.service")
+    now = datetime(2030, 1, 3, 12, tzinfo=UTC)
+    enrollment = trial_spec(888)
+    source = trial_collector(tmp_path.resolve(), enrollment)
+
+    def observe(case: str) -> bytes:
+        row = service.wire(probe_observation(case, 888, now, source.archive_sha256, enrollment))
+        if fault == "installation":
+            row["installation"] = 999
+        elif fault == "collector":
+            del row["collector"]
+        else:
+            row["trial"]["number"] += 1
+        raw: bytes = service.canonical(row)
+        return raw
+
+    with pytest.raises(ValueError, match="wrong verifier trial observation"):
+        service.trial_probe(
+            source, 888, "4" * 40, now - timedelta(seconds=90), observe, lambda: now
+        )
+
+
+@pytest.mark.negative
+def test_personal_production_trust_cannot_collect_trial(personal: Fixture) -> None:
+    service = importlib.import_module("integration.service")
+    with pytest.raises(ValueError, match="separate trial collector required"):
+        service.trial_probe(
+            personal.trust,
+            888,
+            "4" * 40,
+            personal.now - timedelta(seconds=90),
+            lambda _: pytest.fail("unexpected observation"),
+            lambda: personal.now,
+        )
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("missing", "invalid evidence digest"),
+        ("event", "wrong verifier trial observation"),
+        ("installation", "unmatched trial collector"),
+        ("app", "unmatched trial collector"),
+        ("trial", "unmatched trial collector"),
+        ("time", "unmatched trial collector"),
+    ],
+)
+def test_personal_production_replays_only_the_original_collector(
+    personal: Fixture, fault: str, reason: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    probe = read(f, request["probe"])
+    enrollment = read(f, probe["collector"])
+    if fault == "missing":
+        del probe["collector"]
+    elif fault == "event":
+        refs = probe["observations"]
+        refs["failed"] = f.store(dict(read(f, refs["failed"]), collector=f.digest("other")))
+    else:
+        if fault == "installation":
+            enrollment["installations"]["recovery"] = 999
+        elif fault == "app":
+            enrollment["apps"]["executor"] = 999
+        elif fault == "trial":
+            enrollment["trial"]["number"] += 1
+        elif fault == "time":
+            enrollment["activated_after"] = "2030-01-02T00:00:00Z"
+        probe["collector"] = f.store(enrollment)
+        for case, key in probe["observations"].items():
+            probe["observations"][case] = f.store(
+                dict(read(f, key), collector=probe["collector"], trial=enrollment["trial"])
+            )
+    request["probe"] = f.store(probe)
+    with pytest.raises(ValueError, match=reason):
+        h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
 
 
 @pytest.mark.negative
@@ -477,6 +669,7 @@ def test_counted_review_requires_one_ordered_trial_pr(
     [
         ("trial", "overlap", "wrong installation readback"),
         ("trial", "wrong-app", "wrong installation readback"),
+        ("trial", "collector", "wrong installation readback"),
         ("trial", "late", "installation witness out of order"),
         ("removed", "missing", "unexpected evidence fields"),
         ("removed", "premature", "invalid installation chronology"),
@@ -510,6 +703,8 @@ def test_sequential_grant_history_cannot_skip_revocation(
         result["production_access"] = [f.r.REPOSITORY_ID]
     elif fault == "wrong-app":
         row["apps"]["recovery"] = 98
+    elif fault == "collector":
+        result["collector"] = f.digest("different collector")
     elif fault in ("late", "premature", "before"):
         age = {"trial": 85, "removed": 71, "production": 67, "adopted": 43}[stage]
         row["observed_at"] = f.stamp(f.now - timedelta(seconds=age))

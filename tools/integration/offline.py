@@ -10,16 +10,23 @@ from importlib.resources import files
 from pathlib import Path
 
 from .attest import canonical
-from .bootstrap import _document, preparation
+from .bootstrap import TrialCollector, _document, preparation
 from .continuity import handoff
-from .controller import _bundle, _fresh_hosted, recover
+from .controller import (
+    _adoption,
+    _bundle,
+    _commission_session,
+    _fresh_hosted,
+    _verified_collection,
+    recover,
+)
 from .inspection import compare, history, verify_integration
 from .journal import Journal, _bytes, _direct
 from .owner import preflight
 from .personal import provision
 from .rules import MAIN, REPOSITORY, REPOSITORY_ID, Object, render, require, verify_rules
 from .scope import POLICY, POLICY_BYTES, POLICY_HASH, Git, digest, sha, transition
-from .trust import MAX_BYTES, TECHNICAL, Trust, fields, same, wire
+from .trust import MAX_BYTES, TECHNICAL, Trust, fields, instant, same, wire
 from .verify import verify_packet
 
 
@@ -104,12 +111,23 @@ def _canary(trust: Trust, git: Git, observation: Object, journal: Journal, tip: 
     session = _document(trust, observation["continuity"])
     pins = session["post"]
     require(type(pins) is list and len(pins) == 2, "incomplete owner baseline")
+    same(pins[0], _adoption(trust, history[0]["record"]["source"]), "changed adopted baseline")
+    commissioning = _commission_session(trust, history[0]["record"]["source"])
+    previous = {_document(trust, k)["tip"] for k in commissioning["current"].values()}
+    claimed = {_document(trust, k)["tip"] for k in session["current"].values()}
+    require(previous.isdisjoint(claimed), "reused commissioning tips")
     adoption, canary = (_document(trust, key) for key in pins)
     for record in (adoption, canary):
         verify_integration(git, record)
     close = _document(trust, canary["receipt"])
     same(_document(trust, close["journal"])["tip"], verified["digest"], "other verified event")
     after = _document(trust, result["after"])
+    (ticket,) = (row["record"] for row in history if row["event"] == "challenge")
+    same(
+        [canary["check"], canary["review"]],
+        [result["check"], ticket["review"]],
+        "changed canary authorization",
+    )
     same(
         [
             result["pr"],
@@ -135,7 +153,20 @@ def _canary(trust: Trust, git: Git, observation: Object, journal: Journal, tip: 
         "wrong protected baseline",
     )
     _fresh_hosted(trust, history, observation["hosted"])
-    _fresh_hosted(trust, history, adoption["hosted"])
+    _verified_collection(trust, history, observation)
+    challenge = observation["challenge"]
+    require(
+        instant(history[-1]["utc"])
+        < instant(session["observed_at"])
+        <= instant(challenge["issued"])
+        and all(
+            row["record"]["review"] != observation["review_id"]
+            and row["record"]["challenge"]["nonce"] != challenge["nonce"]
+            for row in history
+            if row["event"] == "challenge"
+        ),
+        "premature or reused owner challenge",
+    )
     same(history, journal.history(), "changed prior canary journal")
     same(state, recover(trust, journal), "changed prior journal status")
 
@@ -242,6 +273,23 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
         match arguments:
             case ["personal-plan"]:
                 data = canonical(provision())
+            case ["personal-trial", pin, vault]:
+                storage = Path(vault)
+                require(
+                    sha(pin) and not storage.anchor.startswith(("//", "\\\\")), "invalid trial pins"
+                )
+                _direct(storage)
+                trial = TrialCollector(pin, archive_sha256, storage).read()["trial"]
+                same(trial["base"], wire(identity)["revision"], "wrong trial build")
+                data = canonical(
+                    dict(
+                        mode="offline",
+                        action="personal-trial",
+                        collector=pin,
+                        authority_granted=False,
+                        deployment_ready=False,
+                    )
+                )
             case ["owner-handoff"]:
                 proof = handoff(wire(sys.stdin.buffer.read(MAX_BYTES + 1)))
                 data = canonical(dict(mode="offline", authority_granted=False, **proof))

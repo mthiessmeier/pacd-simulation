@@ -1,12 +1,94 @@
 """Synthetic actors and independently pinned personal-repository observations."""
 
 import importlib
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from .integration_fixtures import Fixture, Store
 
 TRIAL_INSTALLATIONS = dict(review=801, recovery=802, verifier=803, executor=804)
+
+
+def trial_spec(trial: int) -> dict[str, Any]:
+    """Synthetic trial-only pins. No Trust, production installations or rulesets."""
+    rules = importlib.import_module("integration.rules")
+    scope = importlib.import_module("integration.scope")
+    people = importlib.import_module("integration.trust").PEOPLE
+    return dict(
+        kind="personal-trial-v1",
+        activated_after="2030-01-01T00:00:00Z",
+        apps=dict(review=71, recovery=72, verifier=10, executor=11),
+        installations=TRIAL_INSTALLATIONS.copy(),
+        trial=dict(
+            owner=rules.OWNER,
+            owner_type="User",
+            repository="mthiessmeier/isolated-trial",
+            repository_id=trial,
+            number=314,
+            base_ref=rules.MAIN,
+            base="5" * 40,
+            tree="6" * 40,
+            head="4" * 40,
+            policy=scope.POLICY_HASH,
+            workflow=scope.POLICY["workflow_sha256"],
+            archive="d" * 64,
+            epoch=1,
+            actor=100 + people.index("github_reviewer"),
+            app=71,
+            installation=801,
+        ),
+    )
+
+
+def trial_collector(vault: Path, spec: dict[str, Any]) -> Any:
+    service = importlib.import_module("integration.service")
+    pin = service.digest(spec)
+    (vault / pin).write_bytes(service.canonical(spec))
+    return service.TrialCollector(pin, "d" * 64, vault)
+
+
+def probe_observation(
+    case: str, trial: int, now: datetime, archive: str, enrollment: dict[str, Any] | None
+) -> bytes:
+    service = importlib.import_module("integration.service")
+    age = 56
+    scope = {}
+    if enrollment is not None:
+        age = {"complete": 90, "failed": 89, "incomplete": 88, "replay": 87}[case]
+        scope = dict(
+            collector=service.digest(enrollment),
+            installation=TRIAL_INSTALLATIONS["verifier"],
+            trial=enrollment["trial"],
+        )
+    record: bytes = service.canonical(
+        dict(
+            repository_id=trial,
+            head="4" * 40,
+            observed_at=service.stamp(now - timedelta(seconds=age)),
+            app=10,
+            **scope,
+            context=service.ATTESTED,
+            policy=service.POLICY_HASH,
+            archive=archive,
+            case=case,
+            packet=service.digest("complete" if case == "replay" else case),
+            event=service.digest("verification " + case),
+            regression={"failed": "failed", "incomplete": "missing"}.get(case, "passed"),
+            result="success" if case == "complete" else "denied",
+            reason={
+                "complete": "all-gates-passed",
+                "failed": "regression-failed",
+                "incomplete": "regression-missing",
+                "replay": "packet-already-used",
+            }[case],
+            prior_event=service.digest("verification complete") if case == "replay" else None,
+            check=99 if case == "complete" else None,
+            required=False,
+            production_effects=[],
+        )
+    )
+    return record
 
 
 def past(f: Fixture) -> dict[str, Any]:
@@ -76,6 +158,8 @@ def session(f: Fixture, stage: str, target: str) -> str:
             job.update(run=run, id=run + i)
         record = dict(
             pr=pr,
+            review=3000 + pr,
+            check=4000 + pr,
             head=head,
             base=base,
             tree=tree,
@@ -236,7 +320,9 @@ def enable_personal(f: Fixture) -> None:
     f.store(f.observation)
 
 
-def personal_evidence(f: Fixture, request: dict[str, Any], identity: dict[str, Any]) -> str:
+def personal_evidence(
+    f: Fixture, request: dict[str, Any], identity: dict[str, Any], collector: str
+) -> str:
     """Nine independent trial effects or refusals. No rule or App is installed."""
     people = f.spec["people"]
     rollback = f.t.wire((f.vault / request["rollback"]).read_bytes())
@@ -300,7 +386,7 @@ def personal_evidence(f: Fixture, request: dict[str, Any], identity: dict[str, A
 
     base = f.s.POLICY["workflow_predecessor"]["base"]
     trial = active(TRIAL_INSTALLATIONS, request["trial"])
-    capture("trial", 92, active=trial, main=base, production_access=[])
+    capture("trial", 92, active=trial, main=base, production_access=[], collector=collector)
     binding = f.digest(dict(trial=identity, grant=grants["trial"], protection=rollback["changed"]))
     subject = dict(
         continuity=session(f, "commission", f.spec["deployment"]["revision"]),

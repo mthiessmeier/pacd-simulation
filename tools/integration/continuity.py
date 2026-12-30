@@ -151,7 +151,18 @@ def handoff(proof: Object) -> Object:
 
 def _post(record: Object, base: str, main: str) -> None:
     fields(
-        record, "base", "head", "parents", "tree", "tested_tree", "main", "hosted", "receipt", "pr"
+        record,
+        "base",
+        "head",
+        "parents",
+        "tree",
+        "tested_tree",
+        "main",
+        "hosted",
+        "receipt",
+        "pr",
+        "review",
+        "check",
     )
     head, tree = record["head"], record["tree"]
     require(
@@ -162,6 +173,8 @@ def _post(record: Object, base: str, main: str) -> None:
         and record["parents"] == [base, head]
         and tree == record["tested_tree"]
         and sha(record["receipt"])
+        and number(record["review"])
+        and number(record["check"])
         and number(record["pr"]),
         "wrong post-merge identity",
     )
@@ -271,6 +284,8 @@ def continuity(
             _post(summary, adoption["main"], main)
             require(
                 summary["pr"] >= spec["first_pr"]
+                and summary["review"] != adoption["review"]
+                and summary["check"] != adoption["check"]
                 and {summary["head"], summary["main"], summary["tree"]}.isdisjoint(
                     {target, predecessor, adoption["head"], adoption["main"], adoption["tree"]}
                 )

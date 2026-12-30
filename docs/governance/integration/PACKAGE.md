@@ -1,7 +1,7 @@
 # Offline verifier package
 
 The [personal repository procedure](SOLE_OWNER.md) includes the inert
-`personal-plan` and the additional private replay commands. Use the same
+`personal-plan`, `personal-trial` and additional private replay commands. Use the same
 authenticated launcher and independent custody for each command.
 
 **Stage 1.** These commands build a reproducible Python zip application and

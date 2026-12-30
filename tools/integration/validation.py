@@ -81,6 +81,7 @@ def _owner_projection(scope: Object, base: Object, current: Object) -> None:
         "status/owner_status.json",
     }
     # Apply even when the proposed history omits every engineering evidence edit.
+    guide = "README.md"
     records = views | {ledger, decisions, handoff, note, "status/owner_status.json"}
     require(bool(edits), "empty owner projection")
     if records.isdisjoint(base) and records.isdisjoint(current) and not (records | fixed) & edits:
@@ -98,6 +99,7 @@ def _owner_projection(scope: Object, base: Object, current: Object) -> None:
     governance = "a1e707e66f6e2d613628c3238301d352997c7df3"
     prior = {
         ledger: clarified,
+        guide: "4d5655287604ff9f4cb9695e2c6fabaf9e6b2b4e",
         decisions: governance,
         handoff: "ec8b4e8212b7d92c4fb8e94602edaf96a412f93d",
     }
@@ -105,6 +107,10 @@ def _owner_projection(scope: Object, base: Object, current: Object) -> None:
         same(base.get(path), ["100644", blob], "wrong protected evidence base")
     require(note not in base, "historical note must be a distinct addition")
     expected = {
+        guide: (
+            "994798f4b3e635e04ebd64ab4fac42a6d8994f01",
+            "9ee414b027a2d4415ad2d0b5ab85d6aa0888a4f2801a614ae1704de8dbc5b0af",
+        ),
         ledger: (
             "614115b35d0cfe86a27b119838a155f4f54cb979",
             "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",
