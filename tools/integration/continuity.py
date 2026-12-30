@@ -134,6 +134,8 @@ def handoff(proof: Object) -> Object:
         and ack["exclusive_control"] == "held"
         and closed["status"] == "delivered-stage-one"
         and closed["ownership"] == "NONE"
+        and closed.get("holder") is None
+        and closed.get("exclusive", False) is False
         and closed["exclusive_control"] == "closed"
         and closed["integration_suspended"] is True
         and instant(release["utc"]) <= instant(ack["utc"]) < instant(closed["utc"]),
@@ -145,6 +147,8 @@ def handoff(proof: Object) -> Object:
         require(
             row.get("status") == "pr50-suspended-no-administration"
             and row.get("ownership") == "NONE"
+            and row.get("holder") is None
+            and row.get("exclusive", False) is False
             and row.get("exclusive_control") == "relinquishing-on-close"
             and row.get("registry_tip") == ack["registry_tip"]
             and row.get("acknowledged_release_utc") == release["utc"],

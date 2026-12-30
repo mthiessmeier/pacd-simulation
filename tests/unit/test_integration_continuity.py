@@ -45,6 +45,8 @@ def test_closed_handoff_does_not_create_an_owner(profile: Fixture) -> None:
         "retained-owner",
         "still-exclusive",
         "closing-time",
+        "closing-holder",
+        "closing-exclusive",
         "suspended",
         "late",
         "release",
@@ -77,6 +79,10 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         released["holder"] = f.r.OWNER
     if fault == "still-exclusive":
         released["exclusive"] = True
+    if fault == "closing-holder":
+        end["holder"] = f.r.OWNER
+    if fault == "closing-exclusive":
+        end["exclusive"] = True
     if fault == "closing-time":
         end["acknowledged_release_utc"] = end["utc"]
     if fault == "suspended":
@@ -112,6 +118,8 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         ("integration_operations", ["merge"]),
         ("ownership", "PR51"),
         ("exclusive_control", "held"),
+        ("holder", "PR50"),
+        ("exclusive", True),
         ("authority_granted", True),
         ("acknowledged_release_utc", "2030-01-01T00:00:00Z"),
         ("acknowledged_release_digest", "0" * 64),

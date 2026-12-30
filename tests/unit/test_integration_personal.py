@@ -1197,6 +1197,77 @@ def test_custodian_rechecks_adoption_before_arm(personal: Fixture, attempt: int)
     assert h.log.stopped() and h.checked == attempt and not h.calls
 
 
+@pytest.mark.negative
+@pytest.mark.parametrize("boundary", ["replay", "before-write", "readback"])
+def test_arm_must_remain_live_through_witness(
+    personal: Fixture, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    bootstrap = importlib.import_module("integration.bootstrap")
+    expiry = f.t.instant(bootstrap.application_expiry(f.trust, read(f, h.source["preparation"])))
+    original = h.c._replay
+    replayed = False
+    late = False
+
+    def delay() -> None:
+        nonlocal late
+        late = True
+        f.now = expiry
+
+    def slow_replay(*args: Any) -> Any:
+        nonlocal replayed
+        result = original(*args)
+        replayed = True
+        if boundary == "replay":
+            delay()
+        return result
+
+    history = type(h.log).history
+
+    def slow_history(store: Any) -> Any:
+        result = history(store)
+        if (
+            not late
+            and replayed
+            and (
+                (boundary == "before-write" and not result)
+                or (boundary == "readback" and result and result[-1]["event"] == "canary-armed")
+            )
+        ):
+            delay()
+        return result
+
+    monkeypatch.setattr(h.c, "_replay", slow_replay)
+    monkeypatch.setattr(type(h.log), "history", slow_history)
+    with pytest.raises(ValueError, match="expired personal commissioning"):
+        h.coordinator.arm(h.source, h.setup)
+    assert late and h.log.stopped() and not h.calls
+    events = [r["event"] for r in h.log.history()]
+    assert events == (["canary-armed"] if boundary == "readback" else []) + ["suspended"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("reuse", ["trial", "alternate", "job", "review"])
+def test_canary_cannot_recycle_trial_evidence(personal: Fixture, reuse: str) -> None:
+    f = personal
+    h = Harness(f)
+    h.coordinator.arm(h.source, h.setup)
+    hosted = f.observation["hosted"]
+    if reuse == "review":
+        f.observation["review_id"] = 914
+        f.observation["review_origin"]["review_id"] = 914
+    elif reuse == "job":
+        hosted["jobs"][0]["id"] = 501
+    else:
+        hosted["run"] = 500 if reuse == "trial" else 520
+        for job in hosted["jobs"]:
+            job["run"] = hosted["run"]
+    with pytest.raises(ValueError, match="reused (hosted run or job|review)"):
+        h.coordinator.challenge(81)
+    assert h.log.stopped() and h.log.status()["event"] == "suspended" and not h.calls
+
+
 @pytest.mark.parametrize("age", [3599, 3600, 3606])
 def test_original_grant_must_still_cover_arm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: int

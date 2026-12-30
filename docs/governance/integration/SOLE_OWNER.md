@@ -214,7 +214,9 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    after the witnessed stop. A new label on an earlier custody record
    cannot demonstrate fresh control. Compare the tips from initial approval,
    commissioning and the new owner operation. Reject reused hosted runs,
-   jobs, review IDs or challenge nonces.
+   jobs, review IDs or challenge nonces. Carry the earlier private trial
+   run, alternate workflow, jobs, review and check identities into the
+   canary and all subsequent history checks.
    The observation binds the exact PR and tested preview, independently
    acquired refs, custody, effective rules, approved review, successful
    hosted jobs, original collection, scope and challenge. Each review
@@ -236,7 +238,9 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    and restoration. Check the enrolled package and source before reserving
    any action. Stop at the earliest signature expiry, session deadline or
    original trial grant deadline. Apply the same deadline to the final
-   canary arm transition, including the final journal check. The production
+   canary arm transition. Recheck after replay, immediately before the
+   journal write and after witnessed readback. Preserve a late write as
+   suspended evidence. Keep the service serialized throughout. The production
    step adopts the exact protected readback without installing weaker or
    duplicate rules.
 
@@ -246,7 +250,11 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    Bind the controller's `retained_adoption` RPC to the trusted
    `EvidenceService` reader. It must rehash the historical objects from its
    protected vault and return the matching scope at each request. Check
-   before and after the administrative readback and again on validation.
+   before and after the administrative readback, through the final journal
+   check, on validation and again when reserving an operation. Bind each
+   App to an independent reader. Recheck retained evidence at admission,
+   after the grant and within the dispatch window after the one-use claim.
+   Treat any lost archive, changed scope or failed read as a stop.
    A recorded scope digest cannot replace live inspection.
 
 ### Two reserved integrations

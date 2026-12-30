@@ -178,6 +178,36 @@ def test_personal_installations_verify_and_complete_through_handlers(
 
 @pytest.mark.negative
 @pytest.mark.parametrize("role", ["verifier", "executor"])
+@pytest.mark.parametrize("step", ["reservation", "grant", "dispatch"])
+def test_personal_handlers_require_adoption_custody(
+    personal_pair: tuple[Harness, Port, Port],
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    step: str,
+) -> None:
+    h, check, merge = personal_pair
+    port = check if role == "verifier" else merge
+    original = h.retained_adoption
+    observed: list[str] = []
+
+    def custody(address: str) -> str:
+        if port.raw:
+            observed.append(address)
+            if len(observed) == {"reservation": 1, "grant": 2, "dispatch": 3}[step]:
+                raise ValueError("retained adoption unavailable")
+        return original(address)
+
+    monkeypatch.setattr(h, "retained_adoption", custody)
+    with pytest.raises(ValueError, match="retained adoption unavailable"):
+        h.execute()
+    assert observed and len(set(observed)) == 1 and h.log.stopped()
+    assert h.log.status()["event"] == "suspended"
+    assert not merge.sent and len(check.sent) == int(role == "executor")
+    assert len(list(port.folder.glob("*-denied-or-uncertain"))) == 1
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["verifier", "executor"])
 @pytest.mark.parametrize("fault", ["absent", "switched", "trial", "invalid"])
 def test_personal_dispatch_requires_its_production_installation(
     personal_pair: tuple[Harness, Port, Port],

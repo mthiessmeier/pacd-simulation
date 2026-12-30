@@ -17,7 +17,7 @@ from typing import Protocol
 
 from . import verify
 from .attest import canonical
-from .bootstrap import ACTIVATION, TrialCollector, commissioning, readback
+from .bootstrap import ACTIVATION, TrialCollector, application_expiry, commissioning, readback
 from .journal import Journal, _direct, _new
 from .rules import ATTESTED, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, Git, digest, oid
@@ -26,15 +26,17 @@ from .validation import _base_collection
 from .verify import hosted, subject, verify_packet
 
 
-class Services(Protocol):
+class AdoptionReader(Protocol):
+    def retained_adoption(self, address: str) -> str:
+        """Rehash the historical Git archive independently and return the verified scope."""
+        ...
+
+
+class Services(AdoptionReader, Protocol):
     """Authenticated RPCs, each with its own scope. No generic write or token API."""
 
     def bootstrap_witness(self, repository_id: int) -> str:
         """Read the completed reservation digest from independent owner custody."""
-        ...
-
-    def retained_adoption(self, address: str) -> str:
-        """Independently rehash the full historical Git archive and return the verified scope."""
         ...
 
     def current(self, pin: str) -> bool:
@@ -211,8 +213,10 @@ def _fresh_identity(
 ) -> None:
     previous: set[int] = set()
     if "personal" in trust.config():
-        original = wire(_artifact(trust, _adoption(trust, history[0]["record"]["source"])))
+        source = history[0]["record"]["source"]
+        original = wire(_artifact(trust, _adoption(trust, source)))
         _claim(previous, original[key], key)
+        _claim(previous, _trial_identity(trust, source)[key], key)
     for entry in history:
         if entry["event"] == event:
             _claim(previous, entry["record"][key], key)
@@ -355,11 +359,40 @@ def _adoption(trust: Trust, source: Object) -> str:
     return str(address)
 
 
+def _retained_scope(trust: Trust, reader: AdoptionReader, source: Object) -> None:
+    if "personal" in trust.config():
+        address = _adoption(trust, source)
+        adoption = wire(_artifact(trust, address))
+        request = wire(_artifact(trust, adoption["request"]))
+        scope = wire(_artifact(trust, request["observation"]))["scope"]
+        same(reader.retained_adoption(address), scope, "unverified retained adoption")
+
+
+def _trial_identity(trust: Trust, source: Object) -> Object:
+    """Read the exact trial identities covered by the verified commissioning packet."""
+    evidence = source["evidence"]
+
+    def stimulus(name: str) -> Object:
+        row = wire(_artifact(trust, evidence[name]["evidence"]))
+        return dict(row["result"]["stimulus"])
+
+    reviewed = stimulus("owner-merge")
+    return dict(
+        hosted=reviewed["hosted"],
+        review=reviewed["review"],
+        check=reviewed["evidence"]["check"],
+        alternate=stimulus("alternate-workflow")["run"],
+    )
+
+
 def _adoption_hosted(trust: Trust, source: Object, runs: set[int], jobs: set[int]) -> None:
     if "personal" in trust.config():
         adoption = wire(_artifact(trust, _adoption(trust, source)))
         _claim_hosted(adoption["pull_request"], runs, jobs)
         _claim_hosted(adoption["hosted"], runs, jobs)
+        trial = _trial_identity(trust, source)
+        _claim_hosted(trial["hosted"], runs, jobs)
+        _claim(runs, trial["alternate"], "hosted run or job")
 
 
 def _adoption_collection(trust: Trust, adoption: Object, canary: Object) -> None:
@@ -574,6 +607,9 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
                 nonces.add(original["challenge"]["nonce"])
                 _claim(reviews, original["review"], "review")
                 _claim(checks, original["check"], "check")
+                trial = _trial_identity(trust, source)
+                _claim(reviews, trial["review"], "review")
+                _claim(checks, trial["check"], "check")
             same(
                 record,
                 {
@@ -780,7 +816,43 @@ class Coordinator:
             )
             _replay(self.trust, [*history, intent])
             record = snapshot
+        if event == "canary-armed" and "personal" in self.trust.config():
+            guard = self._arm_guard(record, instant(utc))
+            return self.journal.append(history, event, utc, record, guard=guard)
         return self.journal.append(history, event, utc, record)
+
+    def _arm_guard(self, record: Object, verified_at: datetime) -> Callable[[], None]:
+        """Keep the verified window open through replay, durable writes and readback."""
+        source = record["source"]
+        request = wire(_artifact(self.trust, source["preparation"]))
+        admin = wire(_artifact(self.trust, record["admin"]))["payload"]
+        live = timedelta(seconds=POLICY["maximum_live_seconds"])
+        lifetime = timedelta(seconds=POLICY["maximum_receipt_seconds"])
+        deadline = min(
+            instant(application_expiry(self.trust, request)),
+            instant(admin["subject"]["requested"]) + live,
+            instant(admin["expires"]),
+            *(
+                instant(wire(_artifact(self.trust, key))["payload"]["expires"])
+                for key in record["receipts"].values()
+            ),
+            *(
+                instant(wire(_artifact(self.trust, claim["evidence"]))["observed_at"]) + lifetime
+                for claim in source["evidence"].values()
+            ),
+        )
+        previous = verified_at
+
+        def check() -> None:
+            nonlocal previous
+            _retained_scope(self.trust, self.services, source)
+            self._live()
+            now = self.clock()
+            stamp(now)
+            require(previous <= now < deadline, "expired personal commissioning")
+            previous = now
+
+        return check
 
     @contextmanager
     def _attempt(
@@ -793,6 +865,7 @@ class Coordinator:
             require(state in allowed, "out-of-sequence request")
             if history:
                 recover(self.trust, self.journal)
+                _retained_scope(self.trust, self.services, history[0]["record"]["source"])
                 same(self.journal.history(), history, "changed admission history")
             yield history
         except BaseException as exc:
@@ -847,21 +920,13 @@ class Coordinator:
             rehash(self.trust.vault, key)
         return inventory
 
-    def _check_history(self, source: Object) -> None:
-        if "personal" in self.trust.config():
-            address = _adoption(self.trust, source)
-            adoption = wire(_artifact(self.trust, address))
-            request = wire(_artifact(self.trust, adoption["request"]))
-            scope = wire(_artifact(self.trust, request["observation"]))["scope"]
-            same(self.services.retained_adoption(address), scope, "unverified retained adoption")
-
     def arm(self, source: Object, receipts: dict[str, bytes]) -> None:
         with self._attempt("commission", {"stage-one"}) as history:
             record = commissioning(self.trust, source, receipts, self.clock())
             if "personal" in self.trust.config():
                 adoption = wire(_artifact(self.trust, _adoption(self.trust, source)))
                 _adoption_collection(self.trust, adoption, record["canary"])
-            self._check_history(source)
+            _retained_scope(self.trust, self.services, source)
             same(
                 self.services.bootstrap_witness(REPOSITORY_ID),
                 source["completion"],
@@ -889,7 +954,7 @@ class Coordinator:
             )
             record["admin"] = hashlib.sha256(proof).hexdigest()
             rehash(self.trust.vault, record["admin"])
-            self._check_history(source)
+            _retained_scope(self.trust, self.services, source)
             self._live()
             self._append(history, "canary-armed", record)
 
@@ -960,6 +1025,7 @@ class Coordinator:
         self, history: list[Object], kind: str, record: Object
     ) -> tuple[list[Object], Object]:
         pending = self._append(history, kind, record)
+        _retained_scope(self.trust, self.services, pending[0]["record"]["source"])
         return pending, dict(
             epoch=self.trust.config()["epoch"],
             enrollment=self.trust.pin,

@@ -19,11 +19,13 @@ from typing import Protocol
 from .attest import canonical
 from .bootstrap import ACTIVATION, commissioning
 from .controller import (
+    AdoptionReader,
     _admin,
     _artifact,
     _bundle,
     _check_run,
     _checkpoint,
+    _retained_scope,
     _utc,
     permit_record,
     recover,
@@ -35,7 +37,7 @@ from .trust import TECHNICAL, Trust, instant, same, stamp, wire
 from .verify import subject, verify_packet
 
 
-class Observations(Protocol):
+class Observations(AdoptionReader, Protocol):
     """Independent real-time readers outside the coordinator and the PR."""
 
     def current(self, pin: str) -> bool: ...
@@ -149,6 +151,7 @@ class Effect:
         record = permit_record(self.trust, self.journal, permit, event=event, now=self.clock())
         history = self.journal.history()
         same(history[-1]["digest"], permit["reservation"], "stale journal")
+        _retained_scope(self.trust, self.reader, history[0]["record"]["source"])
         binding = record["binding"]
         spec = self.trust.config()
         require(self.reader.current(self.trust.pin) is True, "revoked installation")
@@ -196,6 +199,7 @@ class Effect:
     ) -> Iterator[tuple[datetime, datetime]]:
         reservation = permit["reservation"]
         binding = record["binding"]
+        source = self.journal.history()[0]["record"]["source"]
         grant = wire(canonical(self.app.grant(reservation)))
         spec = self.trust.config()
         same(
@@ -245,6 +249,7 @@ class Effect:
         # Recheck prior verified records after grant acquisition. The final
         # permit check below binds this observation to the still-current tip.
         recover(self.trust, self.journal)
+        _retained_scope(self.trust, self.reader, source)
         same(
             self.reader.canary(REPOSITORY_ID, role),
             witness,
@@ -266,6 +271,7 @@ class Effect:
             # Even the independent ticket service may have blocked while evidence
             # became unavailable. Fail closed with the ticket spent in that case.
             recover(self.trust, self.journal)
+            _retained_scope(self.trust, self.reader, source)
             same(
                 self.reader.canary(REPOSITORY_ID, role),
                 witness,

@@ -17,6 +17,7 @@ from .controller import (
     _bundle,
     _commission_session,
     _fresh_hosted,
+    _fresh_identity,
     _verified_collection,
     recover,
 )
@@ -169,6 +170,7 @@ def _canary(trust: Trust, git: Git, observation: Object, journal: Journal, tip: 
         ),
         "premature or reused owner challenge",
     )
+    _fresh_identity(trust, history, "challenge", "review", observation["review_id"])
     same(history, journal.history(), "changed prior canary journal")
     same(state, recover(trust, journal), "changed prior journal status")
 

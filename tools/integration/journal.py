@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -154,7 +155,15 @@ class Journal:
         require(first == names(self.ledger) == names(self.witness), "journal contention")
         return result
 
-    def append(self, history: list[Object], event: str, utc: str, record: Object) -> list[Object]:
+    def append(
+        self,
+        history: list[Object],
+        event: str,
+        utc: str,
+        record: Object,
+        *,
+        guard: Callable[[], None] | None = None,
+    ) -> list[Object]:
         require(canonical(history) == canonical(self.history()), "stale operation")
         _check(history[-1]["event"] if history else "stage-one", event)
         if event != "suspended":
@@ -173,6 +182,9 @@ class Journal:
         raw = canonical(link)
         require(len(raw) <= 4 * 1024 * 1024, "oversized operation")
         expected = hashlib.sha256(raw).hexdigest()
+        # A live admission may expire during history verification or durable I/O.
+        if guard is not None:
+            guard()
         _new(self.ledger / name, raw)
         _new(self.witness / name, (expected + "\n").encode("ascii"))
         actual = self.history()
@@ -180,6 +192,8 @@ class Journal:
             canonical(actual) == canonical([*history, {**link, "digest": expected}]),
             "operation readback drift",
         )
+        if guard is not None:
+            guard()
         return actual
 
     def status(self) -> Object:
