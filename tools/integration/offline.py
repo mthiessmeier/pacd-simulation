@@ -159,6 +159,8 @@ def _canary(trust: Trust, git: Git, observation: Object, journal: Journal, tip: 
         instant(history[-1]["utc"])
         < instant(session["observed_at"])
         <= instant(challenge["issued"])
+        and challenge["nonce"] != adoption["challenge"]["nonce"]
+        and observation["review_id"] != adoption["review"]
         and all(
             row["record"]["review"] != observation["review_id"]
             and row["record"]["challenge"]["nonce"] != challenge["nonce"]

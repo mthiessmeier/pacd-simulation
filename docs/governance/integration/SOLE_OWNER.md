@@ -8,8 +8,9 @@ existing PRs. The [standing boundary](../../../AGENTS.md#staged-integration-boot
 
 ## One owner checklist
 
-Complete the items in order. Hold the affected action on any failed prerequisite. A prior
-grant remains valid within its scope. No blanket approval is requested.
+Start with item 1. Wait for the isolated operator to present the evidence
+for each later decision. Keep prior grants within their original scope.
+A failed prerequisite stops the affected action. No blanket approval is requested.
 
 1. **Establish private custody.** Choose a protected administration environment
    outside development. Retain exclusive control of the owner account, account
@@ -17,9 +18,12 @@ grant remains valid within its scope. No blanket approval is requested.
    private registry and original evidence through a verified, read-only export
    and a separately protected current witness. Provide a clean runner that
    can exercise real directory symlinks without elevation for the frozen
-   negative test. Keep development out of owner
-   credential stores, browser sessions, connectors, signing keys and machine
-   administration. Confirm no new cost, publication or transfer of ownership.
+   negative test. Keep development out of owner credential stores, browser
+   sessions, connectors, signing keys and machine administration. Require
+   proof that the existing plan supports both rules in the private trial
+   repository within the existing cost boundary. If it does not, hold the
+   trial. No purchase, new public repository or transfer of ownership is
+   authorized here. See [GitHub ruleset availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
 2. **Authorize the identities in that environment.** Review the offline
    `personal-plan` and the independently reproduced package pins. Complete
    GitHub registration, installation consent and any interactive authentication
@@ -46,12 +50,12 @@ grant remains valid within its scope. No blanket approval is requested.
    and canary closeout, decide the withdrawn historical workflow separately
    from the routine engineering scope. Resolve the archived engineering note
    in `aa46a338` and `551374c6` as a separate historical matter. The
-   original history check rejects those two decision logs. Keep the refusals,
-   require independent archival review and a passing recheck before proceeding.
-   Confirm the exact candidate
-   under the standing engineering grant in the reserved route. Withhold any
-   new reserved effect for separate disposition. Preserve the original
-   scheduling release. Neither the old grant nor this checklist claims a lock.
+   original history check rejects those two decision logs. Keep the refusals
+   and require independent archival review and a passing recheck before
+   proceeding. Confirm the exact candidate under the standing engineering
+   grant in the reserved route. Reserve new effects for separate decisions.
+   Preserve the scheduling release. The operator must independently verify
+   exclusive custody before any operation.
    Leave automatic integration suspended after #51. If you later want to
    resume, decide a separately reviewed baseline transition that preserves
    the consumed canary, prior reservations and the complete journal.
@@ -122,13 +126,19 @@ Do not assume two repositories on one installation provide two grants.
 Start the owner's private trial repository at the reviewed #50 head, with
 its exact tree and workflow. Record the same trial PR, protected base,
 head, reviewer and trial installation through the strictly ordered denial,
-counted approval and withdrawal observations. The new production merge
-commit is measured later. Retain native records in separate custody.
+counted approval and withdrawal observations. Attempt both the owner and
+developer merges strictly after GitHub counts the latest-push approval and
+before withdrawal. Verify that the same tested preview, hosted run, jobs
+and App evidence check succeeded, no thread remains unresolved and the
+updater restriction refused each attempt. Retain distinct native events for
+the probe, review, recovery and denial observations. Record production
+observations only after the protected production readback.
 Authority and recovery independently witness four successive states. First
 record trial-only grants before the tests. After the trial restore, revoke
 them and prove complete removal. Then establish production-only grants on
-the original main. Finally verify those grants again on the actual adoption
-merge. Check all four installation IDs in each environment, App identities,
+the original main. Both production witnesses precede the #50 challenge.
+After the exact #50 authorization and integration, verify those grants again
+on the adoption merge. Check all four installation IDs in each environment, App identities,
 ordering, current permissions and freshness. Reconstruct the normalized
 witnesses from the retained native data under independent observation.
 Protect existing production access and recovery throughout any transition.
@@ -189,9 +199,14 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    suspended controller. Replay the complete canary journal through its
    verified closeout and explicit stop. Check both merge objects, ordered
    parents and trees in the mirror. Compare the exact commissioned adoption
-   record and canary authorization, including approval and check IDs. The
-   entire prior collection, including all parameter IDs, must match the signed
-   canary validation. Obtain new custody records after the witnessed stop.
+   record and canary authorization, including approval and check IDs. In
+   the adoption record retain the #50 preflight `request` digest, historical
+   `authorized_at`, `challenge`, complete hosted `pull_request` run and signed
+   `validation` receipt digest. Preserve the referenced artifacts. Replay the
+   original authorization at its witnessed time. Match the independently
+   collected canary baseline to every signed #50 test ID and the #51
+   baseline to every signed canary test ID. Obtain new custody records
+   after the witnessed stop.
    Reject reused hosted runs, jobs, review IDs or challenge nonces.
    The observation binds the exact PR and tested preview, independently
    acquired refs, custody, effective rules, approved review, successful
@@ -211,8 +226,11 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    effective change and restore the exact protected baseline. Verify nine
    reviewer and recovery witnesses. Administration, recovery, authority
    and failure sign the same request after the current session readback
-   and restoration. The production step adopts the exact
-   protected readback without installing weaker or duplicate rules.
+   and restoration. Check the enrolled package and source before reserving
+   any action. Stop at the earliest signature expiry, session deadline or
+   original trial grant deadline. Check again immediately before use. The
+   production step adopts the exact protected readback without installing
+   weaker or duplicate rules.
 
 ### Two reserved integrations
 
@@ -249,7 +267,14 @@ rows from their original Git inputs. Keep the owner snapshot, original
 criteria, 46 accepted rows, 293 outstanding requirements and all historical
 failures intact. Verify all seven views and rerun the complete contract.
 The `retired` decision covers only the archived, withdrawn workflow.
+The `archive` decision covers only the engineering note in the two rejected
+historical decision logs. Require a separate compatibility signature over
+the exact validation and review, both revisions, the original logged
+refusal, preserved decision and note hashes, unchanged approvals and a
+successful historical recheck. This design does not change the original
+acceptance list. Repeat the recheck independently on the live subject.
 The `routine` decision applies only to the bounded engineering effects.
+Require a separate owner and recovery signature pair for each matter.
 A new workflow or another reserved matter cannot travel on this route.
 An owner merge changes the base outside the controller. Keep the stop in
 force. This package provides no import of that new baseline. Resumption

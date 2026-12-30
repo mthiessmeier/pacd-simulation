@@ -167,7 +167,7 @@ class Harness:
             "mthiessmeier/isolated-trial" if "personal" in spec else "example/isolated-trial"
         )
         offset = 30 if "personal" in spec else 0
-        enrollment = trial_spec(trial) if "personal" in spec else None
+        enrollment = trial_spec(trial, spec["deployment"]["tree"]) if "personal" in spec else None
         identity: dict[str, Any] = {}
         if enrollment is not None:
             identity = enrollment["trial"]
@@ -237,7 +237,9 @@ class Harness:
                 principal=spec["people"]["recovery"],
                 before=snapshot("before", 53 if "personal" in spec else 60, trial_image),
                 changed=snapshot(
-                    "changed", 50, {**trial_image, "rulesets": details, "effective": effective}
+                    "changed",
+                    52 if "personal" in spec else 50,
+                    {**trial_image, "rulesets": details, "effective": effective},
                 ),
                 restored=snapshot("restored", 40, trial_image),
                 differences=[],
@@ -301,6 +303,8 @@ class Harness:
         people, apps = f.spec["people"], f.spec["apps"]
         trial = 888
         revision, tree = "5" * 40, "6" * 40
+        if "personal" in f.spec:
+            tree = f.spec["deployment"]["tree"]
         head, old = "4" * 40, "3" * 40
         canary = dict(
             number=81,
@@ -353,6 +357,9 @@ class Harness:
             trial_age = 75
 
         def record(name: str, actor: str, operation: str, target: int, **result: Any) -> None:
+            age = trial_age if target == trial else 15
+            if "personal" in f.spec:
+                age = {"owner-merge": 79, "developer-merge": 78}.get(name, age)
             claims[name] = dict(
                 outcome="pass",
                 observed=True,
@@ -361,9 +368,7 @@ class Harness:
                         inventory=trial_inventory if target == trial else inventory,
                         demonstration=name,
                         event=f.digest(name),
-                        observed_at=f.stamp(
-                            f.now - timedelta(seconds=trial_age if target == trial else 15)
-                        ),
+                        observed_at=f.stamp(f.now - timedelta(seconds=age)),
                         repository_id=target,
                         principal=(people | apps)[actor],
                         operation=operation,
@@ -488,6 +493,29 @@ class Harness:
             reason: str,
             **extra: Any,
         ) -> None:
+            if "personal" in f.spec and name in ("owner-merge", "developer-merge"):
+                run = f.run("pull_request", head, "f" * 40)
+                run.update(base=trial_main, tree="e" * 40, repository_id=trial, run=500)
+                for i, job in enumerate(run["jobs"], 1):
+                    job.update(run=500, id=500 + i)
+                stimulus.update(
+                    number=314,
+                    base=trial_main,
+                    tree="e" * 40,
+                    hosted=run,
+                    review=914,
+                    review_active=True,
+                    latest_push_approved=True,
+                    unresolved=0,
+                    evidence=dict(
+                        app=apps["verifier"],
+                        installation=TRIAL_INSTALLATIONS["verifier"],
+                        check=99,
+                        context=f.r.ATTESTED,
+                        head=head,
+                        conclusion="success",
+                    ),
+                )
             if "personal" in f.spec and actor in TRIAL_INSTALLATIONS:
                 extra["installation"] = TRIAL_INSTALLATIONS[actor]
             record(
@@ -654,7 +682,7 @@ class Harness:
                 subject=self.b.preparation(f.trust, request, reserved),
                 request=prepared,
                 reserved_at=f.stamp(reserved),
-                expires=f.stamp(f.now + timedelta(seconds=90)),
+                expires=f.stamp(f.now + timedelta(seconds=75 if "personal" in f.spec else 90)),
             )
         )
         subject = dict(

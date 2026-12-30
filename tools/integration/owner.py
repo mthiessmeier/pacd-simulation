@@ -30,7 +30,11 @@ from .verify import _attachment, hosted
 
 _MATTERS = {
     50: {"governance": "adopt-governance-and-trust", "workflow": "adopt-pinned-workflow"},
-    51: {"routine": "routine-engineering-only", "retired": "retain-retired-history-only"},
+    51: {
+        "routine": "routine-engineering-only",
+        "retired": "retain-retired-history-only",
+        "archive": "adjudicate-engineering-note-only",
+    },
 }
 _IDENTITIES = ("base", "head", "base_tree", "head_tree", "integration_tree", "parents")
 
@@ -480,7 +484,7 @@ def _technical(
 ) -> datetime:
     """Keep reserved effects explicit. Never pass these receipts to the automatic verifier."""
     controls = ("architecture", "failure", "authority") if binding["pr"] == 50 else ()
-    fields(keys, *TECHNICAL, *controls)
+    fields(keys, *TECHNICAL, *controls, *(["archive"] if binding["pr"] == 51 else []))
     people = trust.config()["people"]
     bodies, issued = {}, {}
     for role in TECHNICAL:
@@ -566,6 +570,37 @@ def _technical(
         )
     require(issued["classification"] >= issued["validation"], "classification predates validation")
     _verify_validation(trust, binding, bodies, issued, legacy)
+    if binding["pr"] == 51:
+        # Neither a general compatibility review nor the retired workflow
+        # disposition resolves the two original history refusals.
+        raw = _receipt(trust, keys["archive"])
+        archival = trust.receipt(
+            raw,
+            "compatibility",
+            dict(
+                action="review-archived-note",
+                subject=digest(binding),
+                validation=keys["validation"],
+                compatibility=keys["compatibility"],
+            ),
+            now,
+            maximum_age=POLICY["maximum_receipt_seconds"],
+            earliest=max(issued.values()),
+        )
+        same(
+            archival,
+            dict(
+                revisions=list(EARLY[51])[:2],
+                decisions="22453a03ec36a3742d078156233a3be3c9d2a556724d23fc94c14167d3799ba8",
+                additional_note="ad123add6cabff7f6ea2ed87a4383c385ed3222c2c4902de17110d07ec25d020",
+                original_refusal="unreviewed historical decision log",
+                retained=True,
+                changed_decisions=[],
+                recheck="pass",
+            ),
+            "unresolved historical refusal",
+        )
+        issued["archive"] = instant(wire(raw)["payload"]["issued"])
     for role in controls:
         raw = _receipt(trust, keys[role])
         body = trust.receipt(
@@ -657,6 +692,7 @@ def preflight(trust: Trust, request: Object, now: datetime) -> Object:
             "live-git-and-github",
             "independent-review-and-custody",
             "live-evidence-check",
+            *(["independent-historical-recheck"] if binding["pr"] == 51 else []),
             "one-time-owner-reservation",
             "post-merge-verification",
         ],

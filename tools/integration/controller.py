@@ -22,6 +22,7 @@ from .journal import Journal, _direct, _new
 from .rules import ATTESTED, REPOSITORY, REPOSITORY_ID, Object, number, require
 from .scope import POLICY, Git, digest, oid
 from .trust import TECHNICAL, Trust, fields, instant, rehash, same, stamp, wire
+from .validation import _base_collection
 from .verify import hosted, subject, verify_packet
 
 
@@ -352,7 +353,26 @@ def _adoption(trust: Trust, source: Object) -> str:
 
 def _adoption_hosted(trust: Trust, source: Object, runs: set[int], jobs: set[int]) -> None:
     if "personal" in trust.config():
-        _claim_hosted(wire(_artifact(trust, _adoption(trust, source)))["hosted"], runs, jobs)
+        adoption = wire(_artifact(trust, _adoption(trust, source)))
+        _claim_hosted(adoption["pull_request"], runs, jobs)
+        _claim_hosted(adoption["hosted"], runs, jobs)
+
+
+def _adoption_collection(trust: Trust, adoption: Object, canary: Object) -> None:
+    """Recollect on the adopted merge, matching every approved parameterized node."""
+    validator = wire(_artifact(trust, adoption["validation"]))["payload"]
+    archive = wire(_artifact(trust, validator["details"]["gate_log"]))
+    (gate,) = (row for row in archive["entries"] if row["name"] == "test-collection")
+    scope = dict(
+        base=adoption["main"],
+        base_tree=adoption["tree"],
+        inventory=validator["subject"]["inventory"],
+    )
+    same(
+        _base_collection(trust, canary["base_collection"], scope),
+        gate["result"],
+        "adoption collection changed",
+    )
 
 
 def _fresh_hosted(trust: Trust, history: list[Object], run: Object) -> None:
@@ -454,6 +474,9 @@ def _eligible_window(trust: Trust, history: list[Object], observed: Object, mode
     reference = observed["base_collection"]
     if mode == "canary":
         same(reference, history[0]["record"]["canary"]["base_collection"], "unapproved baseline")
+        if "personal" in trust.config():
+            original = wire(_artifact(trust, _adoption(trust, history[0]["record"]["source"])))
+            same(observed["base_tree"], original["tree"], "wrong adopted tree")
     else:
         first = next((e for e in history if e["event"] == "verified"), None)
         require(
@@ -543,6 +566,8 @@ def _replay(trust: Trust, history: list[Object]) -> Object:
             _adoption_hosted(trust, source, runs, jobs)
             if "personal" in trust.config():
                 original = wire(_artifact(trust, _adoption(trust, source)))
+                _adoption_collection(trust, original, start["canary"])
+                nonces.add(original["challenge"]["nonce"])
                 _claim(reviews, original["review"], "review")
                 _claim(checks, original["check"], "check")
             same(
@@ -821,6 +846,9 @@ class Coordinator:
     def arm(self, source: Object, receipts: dict[str, bytes]) -> None:
         with self._attempt("commission", {"stage-one"}) as history:
             record = commissioning(self.trust, source, receipts, self.clock())
+            if "personal" in self.trust.config():
+                adoption = wire(_artifact(self.trust, _adoption(self.trust, source)))
+                _adoption_collection(self.trust, adoption, record["canary"])
             same(
                 self.services.bootstrap_witness(REPOSITORY_ID),
                 source["completion"],
@@ -879,6 +907,12 @@ class Coordinator:
                 base=base,
                 epoch=spec["epoch"],
             )
+            if "personal" in spec:
+                original = wire(
+                    _artifact(self.trust, _adoption(self.trust, history[0]["record"]["source"]))
+                )
+                used.append(original["challenge"])
+            require(all(c["nonce"] != challenge["nonce"] for c in used), "reused challenge")
             binding = subject(self.trust, self.git, observed, challenge)
             scope = verify.inspect_change(self.git, base, head, pin=spec["policy"])
             same(

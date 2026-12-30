@@ -3,14 +3,17 @@
 import importlib
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .integration_fixtures import Fixture, Store
+
+if TYPE_CHECKING:
+    from .test_integration_owner import OwnerWorld
 
 TRIAL_INSTALLATIONS = dict(review=801, recovery=802, verifier=803, executor=804)
 
 
-def trial_spec(trial: int) -> dict[str, Any]:
+def trial_spec(trial: int, tree: str = "6" * 40) -> dict[str, Any]:
     """Synthetic trial-only pins. No Trust, production installations or rulesets."""
     rules = importlib.import_module("integration.rules")
     scope = importlib.import_module("integration.scope")
@@ -28,7 +31,7 @@ def trial_spec(trial: int) -> dict[str, Any]:
             number=314,
             base_ref=rules.MAIN,
             base="5" * 40,
-            tree="6" * 40,
+            tree=tree,
             head="4" * 40,
             policy=scope.POLICY_HASH,
             workflow=scope.POLICY["workflow_sha256"],
@@ -148,7 +151,8 @@ def past(f: Fixture) -> dict[str, Any]:
 
 
 def session(f: Fixture, stage: str, target: str) -> str:
-    proof = importlib.import_module("integration.continuity").handoff(past(f))
+    history = f.t.wire((f.vault / f.spec["personal"]["handoff"]).read_bytes())
+    proof = importlib.import_module("integration.continuity").handoff(history)
     post = []
 
     def result(pr: int, base: str, head: str, tree: str, main: str, run: int) -> str:
@@ -168,6 +172,20 @@ def session(f: Fixture, stage: str, target: str) -> str:
             tested_tree=tree,
             hosted=hosted,
         )
+        if pr == 50:
+            assert isinstance(f.git, PersonalStore) and f.git.owner is not None
+            owner = f.git.owner
+            if f.git.approved is None:
+                f.git.approved = f.store(owner.request())
+            request = f.t.wire((f.vault / f.git.approved).read_bytes())
+            observation = f.t.wire((f.vault / request["observation"]).read_bytes())
+            record.update(
+                request=f.git.approved,
+                authorized_at=f.stamp(owner.now),
+                challenge=observation["challenge"],
+                pull_request=observation["hosted"],
+                validation=request["receipts"]["validation"],
+            )
         receipt = f.store(
             dict(
                 repository_id=f.r.REPOSITORY_ID,
@@ -207,7 +225,10 @@ def session(f: Fixture, stage: str, target: str) -> str:
             )
         )
         if stage == "owner-51":
-            post.append(result(88, adopted, "3" * 40, f.observation["base_tree"], f.base, 910))
+            # A generic canary fixture still points at the pre-canary tree.
+            # The reserved-PR fixture already supplies its actual post-canary base.
+            tree = f.tree if f.observation["number"] == 81 else f.observation["base_tree"]
+            post.append(result(88, adopted, "3" * 40, tree, f.base, 910))
     return f.store(
         dict(
             **proof,
@@ -225,7 +246,7 @@ def session(f: Fixture, stage: str, target: str) -> str:
                 k: f.store(
                     dict(
                         kind=k,
-                        tip=f.digest(k),
+                        tip=f.digest([stage, k]),
                         repository_id=f.r.REPOSITORY_ID,
                         enrollment=f.trust.pin,
                         handoff=proof["handoff"],
@@ -239,7 +260,9 @@ def session(f: Fixture, stage: str, target: str) -> str:
                 )
                 for k in ("coordination", "registry", "reservation")
             },
-            observed_at=f.stamp(f.now - timedelta(seconds=45 if stage == "commission" else 30)),
+            observed_at=f.stamp(f.now - timedelta(seconds=45))
+            if stage == "commission"
+            else f.challenge["issued"],
             operations=[],
             unresolved=[],
             post=post,
@@ -249,6 +272,8 @@ def session(f: Fixture, stage: str, target: str) -> str:
 
 class PersonalStore(Store):
     adoption: dict[str, str]
+    owner: "OwnerWorld | None" = None
+    approved: str | None = None
 
     def read(self, *args: str) -> bytes:
         if self.adoption:
@@ -262,14 +287,10 @@ class PersonalStore(Store):
         return super().read(*args)
 
 
-def enable_personal(f: Fixture) -> None:
+def enable_personal(
+    f: Fixture, *, rule_ids: tuple[int, int] = (101, 102), include_adoption: bool = True
+) -> None:
     git = PersonalStore(f.git.binary, f.git.source)
-    f.git = git
-    git.adoption = dict(
-        base=f.s.POLICY["workflow_predecessor"]["base"],
-        head=f.spec["deployment"]["revision"],
-        tree=f.spec["deployment"]["tree"],
-    )
     f.spec["personal"] = dict(
         version="personal-v1",
         handoff=f.store(past(f)),
@@ -279,7 +300,7 @@ def enable_personal(f: Fixture) -> None:
         recovery_installation=702,
         verifier_installation=703,
         executor_installation=704,
-        rules=[101, 102],
+        rules=list(rule_ids),
         domains={
             role: f.store(
                 dict(
@@ -300,8 +321,6 @@ def enable_personal(f: Fixture) -> None:
             for role, principal in (f.spec["people"] | f.spec["apps"]).items()
         },
     )
-    f.trust = f.enroll()
-    f.observation["custody"] = importlib.import_module("integration.bootstrap").custody(f.spec)
     f.observation["review_origin"] = dict(
         app=71,
         installation=701,
@@ -316,6 +335,22 @@ def enable_personal(f: Fixture) -> None:
         latest_push=True,
         dismissed=False,
     )
+    if include_adoption:
+        from .test_integration_owner import OwnerWorld
+
+        git.owner = OwnerWorld.adoption(f)
+        f.spec["deployment"]["tree"] = git.owner.tree
+    f.git = git
+    git.adoption = dict(
+        base=f.s.POLICY["workflow_predecessor"]["base"],
+        head=f.spec["deployment"]["revision"],
+        tree=f.spec["deployment"]["tree"],
+    )
+    f.trust = f.enroll()
+    f.scope["base_tree"] = f.observation["base_tree"] = f.spec["deployment"]["tree"]
+    f.collect_base()
+    f.store(f.scope)
+    f.observation["custody"] = importlib.import_module("integration.bootstrap").custody(f.spec)
     f.binding = f.subject()
     f.store(f.observation)
 
@@ -407,7 +442,9 @@ def personal_evidence(
     rows: dict[str, str] = {}
 
     def event(case: str, role: str, operation: str, **result: Any) -> None:
-        observed = f.now - timedelta(seconds=78 - len(rows))
+        # Leave time for both denials under the counted approval.
+        age = {"review-missing": 81, "review-counted": 80}.get(case, 78 - len(rows))
+        observed = f.now - timedelta(seconds=age)
         rows[case] = f.store(
             dict(
                 event=f.digest(case),

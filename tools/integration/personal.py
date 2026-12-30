@@ -361,6 +361,7 @@ def _grant_history(
     base = POLICY["workflow_predecessor"]["base"]
     observed = instant(session["observed_at"])
     steps = fields(proof["grants"], "trial", "removed", "production", "adopted")
+    adoption = _artifact(trust, session["post"][0])
     earliest_probe = min(
         instant(_artifact(trust, pin)["observed_at"]) for pin in probe["observations"].values()
     )
@@ -459,6 +460,13 @@ def _grant_history(
                 executable=trust.ssh,
             )
             last = max(last, issued)
+        if stage == "production":
+            require(
+                last < instant(adoption["challenge"]["issued"]),
+                "adoption before protected production",
+            )
+        if stage == "adopted":
+            require(instant(adoption["authorized_at"]) < when, "adopted grant before authorization")
         previous = key
     return observed
 

@@ -26,6 +26,160 @@ def personal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
     return f
 
 
+@pytest.mark.negative
+@pytest.mark.parametrize("actor", ["owner-merge", "developer-merge"])
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("before", "outside counted review"),
+        ("at-count", "outside counted review"),
+        ("at-withdrawal", "outside counted review"),
+        ("after", "outside counted review"),
+        ("other-review", "wrong commissioning observation"),
+        ("other-check", "wrong commissioning observation"),
+        ("other-pr", "wrong commissioning observation"),
+        ("inactive", "wrong commissioning observation"),
+        ("skipped", "stale or skipped job"),
+        ("unresolved", "wrong commissioning observation"),
+        ("other-run", "inconsistent reviewed trial"),
+        ("other-repository", "untrusted or unsuccessful hosted run"),
+    ],
+)
+def test_update_denial_needs_same_live_review_and_all_checks(
+    personal: Fixture, actor: str, fault: str, reason: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    claim = h.source["evidence"][actor]
+    doc = read(f, claim["evidence"])
+    item = doc["result"]["stimulus"]
+    ages = {"before": 81, "at-count": 80, "at-withdrawal": 76, "after": 75}
+    if fault in ages:
+        doc["observed_at"] = f.stamp(f.now - timedelta(seconds=ages[fault]))
+    elif fault == "other-review":
+        item["review"] += 1
+    elif fault == "other-check":
+        item["evidence"]["check"] += 1
+    elif fault == "other-pr":
+        item["number"] += 1
+    elif fault == "inactive":
+        item["review_active"] = False
+    elif fault == "skipped":
+        item["hosted"]["jobs"][0]["skips"] = 1
+    elif fault == "unresolved":
+        item["unresolved"] = 1
+    elif fault == "other-run":
+        item["hosted"]["tested"] = "3" * 40
+    else:
+        item["hosted"]["repository_id"] = f.r.REPOSITORY_ID
+    claim["evidence"] = f.store(doc)
+    with pytest.raises(ValueError, match=reason):
+        h.b._demonstrations(f.trust, h.source, f.now, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["probe", "decision", "premature"])
+def test_distinct_production_observations_after_readback(personal: Fixture, fault: str) -> None:
+    f = personal
+    h = Harness(f)
+    req = read(f, h.source["preparation"])
+    claim = h.source["evidence"]["app-scope"]
+    doc = read(f, claim["evidence"])
+    reason = "stale or repeated demonstration"
+    if fault == "premature":
+        doc["observed_at"] = f.stamp(f.now - timedelta(seconds=75))
+        reason = "premature production observation"
+    else:
+        proof = read(f, req["personal_evidence"])
+        probe = read(f, req["probe"])
+        key = (
+            probe["observations"]["complete"]
+            if fault == "probe"
+            else proof["evidence"]["review-counted"]
+        )
+        doc["event"] = read(f, key)["event"]
+    claim["evidence"] = f.store(doc)
+    with pytest.raises(ValueError, match=reason):
+        h.b._demonstrations(f.trust, h.source, f.now, f.now)
+    assert not h.calls
+
+
+@pytest.mark.parametrize("elapsed", [119, 120, 121])
+def test_reservation_stops_at_first_custody_deadline(
+    personal: Fixture, tmp_path: Path, elapsed: int
+) -> None:
+    f = personal
+    h = Harness(f)
+    req = read(f, h.source["preparation"])
+    proof = read(f, req["personal_evidence"])
+    observed = f.t.instant(read(f, proof["continuity"])["observed_at"])
+    expiry = observed + timedelta(seconds=120)
+    assert h.b.application_expiry(f.trust, req) == f.stamp(expiry)
+    start = expiry - timedelta(seconds=1)
+    clocks = iter((start, start, observed + timedelta(seconds=elapsed)))
+    root = tmp_path / "synthetic-reservations"
+    root.mkdir()
+    reservations = importlib.import_module("integration.service").Reservations(root)
+    ready = root / f"{f.r.REPOSITORY_ID}-ready"
+
+    def reserve() -> str:
+        return str(
+            reservations.reserve_bootstrap(
+                f.trust, req, lambda: read(f, req["backup"]), lambda: next(clocks), git=f.git
+            )
+        )
+
+    if elapsed < 120:
+        key = reserve()
+        assert ready.read_text() == key
+        assert read(f, key)["expires"] == f.stamp(expiry)
+    else:
+        with pytest.raises(ValueError, match="expired bootstrap permit"):
+            reserve()
+        assert not ready.exists()
+        assert (root / f"{f.r.REPOSITORY_ID}-attempted").exists()
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [("identity", "wrong authenticated package identity"), ("manifest", "foreign source manifest")],
+)
+def test_mismatched_deployment_never_reserves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, reason: str
+) -> None:
+    f = Fixture(tmp_path, monkeypatch)
+    deployment = f.spec["deployment"]
+    altered = read(f, deployment[field])
+    if field == "manifest":
+        altered["revision"] = "9" * 40
+    else:
+        altered["archive_sha256"] = f.digest("another package")
+    deployment[field] = f.store(altered)
+    enable_personal(f)
+    root = tmp_path / "synthetic-reservations"
+    root.mkdir()
+    reservations = importlib.import_module("integration.service").Reservations(root)
+    captured: list[str] = []
+
+    class Trial(Harness):
+        def preparation(self, trial: int) -> str:
+            key = super().preparation(trial)
+            captured.append(key)
+            return key
+
+    with pytest.raises(ValueError, match=reason):
+        Trial(f)
+    req = read(f, captured[0])
+    with pytest.raises(ValueError, match=reason):
+        reservations.reserve_bootstrap(
+            f.trust, req, lambda: pytest.fail("settings read"), lambda: f.now, git=f.git
+        )
+    assert not list(root.iterdir())
+
+
 def test_trial_collector_needs_no_production_enrollment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -678,6 +832,8 @@ def test_counted_review_requires_one_ordered_trial_pr(
         ("removed", "recovery", "wrong installation readback"),
         ("removed", "one-party", "unexpected evidence fields"),
         ("production", "before", "invalid installation chronology"),
+        ("production", "late-grant", "adoption before protected production"),
+        ("adopted", "premature-grant", "adopted grant before authorization"),
         ("production", "chain", "wrong installation readback"),
         ("production", "shared", "wrong installation readback"),
         ("production", "unsealed", "wrong installation readback"),
@@ -705,6 +861,11 @@ def test_sequential_grant_history_cannot_skip_revocation(
         row["apps"]["recovery"] = 98
     elif fault == "collector":
         result["collector"] = f.digest("different collector")
+    elif fault in ("late-grant", "premature-grant"):
+        adoption = read(f, read(f, proof["continuity"])["post"][0])
+        row["observed_at"] = (
+            adoption["challenge"]["issued"] if stage == "production" else adoption["authorized_at"]
+        )
     elif fault in ("late", "premature", "before"):
         age = {"trial": 85, "removed": 71, "production": 67, "adopted": 43}[stage]
         row["observed_at"] = f.stamp(f.now - timedelta(seconds=age))
@@ -813,3 +974,176 @@ def test_trial_must_be_feasible_before_adoption(personal: Fixture, fault: str, r
     with pytest.raises(ValueError, match=reason):
         h.b.preparation(f.trust, request, f.now)
     assert not h.calls
+
+
+@pytest.mark.negative
+def test_canary_cannot_shorten_approved_adoption_collection(personal: Fixture) -> None:
+    f = personal
+    baseline = read(f, f.observation["base_collection"])
+    nodes = baseline["result"]
+    nodes.remove(next(node for node in nodes if node.endswith("[b]")))
+    baseline["transcript"]["stdout"] = (
+        "\n".join(nodes) + f"\n{len(nodes)} tests collected in 1.00s\n"
+    )
+    # Commissioning and usefulness approvals now cover the same shortened
+    # native transcript. The original validator still observed every parameter.
+    f.observation["base_collection"] = f.store(baseline)
+    h = Harness(f)
+    with pytest.raises(ValueError, match="adoption collection changed"):
+        h.coordinator.arm(h.source, h.setup)
+    assert h.log.stopped() and not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["run", "job", "nonce"])
+def test_canary_cannot_reuse_approved_adoption_evidence(
+    personal: Fixture, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    h.coordinator.arm(h.source, h.setup)
+    adoption = read(f, h.c._adoption(f.trust, h.source))
+    original, current = adoption["pull_request"], f.observation["hosted"]
+    if fault == "run":
+        current["run"] = original["run"]
+        for job in current["jobs"]:
+            job["run"] = current["run"]
+    elif fault == "job":
+        current["jobs"][0]["id"] = original["jobs"][0]["id"]
+    else:
+        monkeypatch.setattr(h.c.secrets, "token_hex", lambda _: adoption["challenge"]["nonce"])
+    with pytest.raises(ValueError, match="reused hosted run or job|reused challenge"):
+        h.coordinator.challenge(81)
+    assert h.log.stopped() and not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["validator", "governance", "workflow", "run", "nonce"])
+def test_adoption_requires_original_signed_approval(personal: Fixture, fault: str) -> None:
+    f = personal
+    h = Harness(f)
+    session = h.c._commission_session(f.trust, h.source)
+    original = read(f, session["post"][0])
+    checker = importlib.import_module("integration.continuity")._authorized_adoption
+    observed = f.t.instant(session["observed_at"])
+    checker(f.trust, original, observed)
+    if fault == "run":
+        original["pull_request"]["jobs"][0]["id"] += 50
+    elif fault == "nonce":
+        original["challenge"]["nonce"] = f.digest("different adoption")
+    else:
+        request = read(f, original["request"])
+        if fault == "validator":
+            receipt = read(f, original["validation"])
+            receipt["signature"] = "invalid"
+            request["receipts"]["validation"] = original["validation"] = f.store(receipt)
+        else:
+            decisions = request["decisions"][fault]
+            decisions["recovery"] = decisions["administration"]
+        original["request"] = f.store(request)
+    with pytest.raises(ValueError, match="different authorized adoption|unapproved test receipt"):
+        checker(f.trust, original, observed)
+    assert not h.calls
+
+
+def test_commission_replays_the_complete_owner_packet_at_its_original_time(
+    personal: Fixture,
+) -> None:
+    from .integration_personal_fixtures import session
+
+    f = personal
+    head = f.spec["deployment"]["revision"]
+    current = read(f, session(f, "commission", head))
+    archived = read(f, current["post"][0])
+    request = read(f, archived["request"])
+    approved = f.t.instant(archived["authorized_at"])
+    assert read(f, session(f, "commission", head))["post"] == current["post"]
+    assert f.now - timedelta(seconds=60) < f.t.instant(archived["challenge"]["issued"])
+    assert approved < f.now - timedelta(seconds=49)
+    owner = importlib.import_module("integration.owner")
+    historical = owner.preflight(f.trust, request, approved)
+    assert historical["pr"] == 50 and historical["authority_granted"] is False
+    assert historical["subject"] == f.digest(read(f, archived["validation"])["payload"]["subject"])
+    with pytest.raises(ValueError, match="stale attestation"):
+        owner.preflight(f.trust, request, approved + timedelta(seconds=180))
+    verify = importlib.import_module("integration.continuity")._authorized_adoption
+    verify(f.trust, archived, f.t.instant(current["observed_at"]))
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("subset", "unexpected evidence fields"),
+        ("draft", "ineligible owner candidate"),
+        ("preview", "wrong prospective merge"),
+        ("history", "unreviewed historical prefix"),
+        ("classification", "unresolved reserved scope"),
+        ("challenge", "stale owner challenge"),
+        ("custody", "stale or reused coordination"),
+    ],
+)
+def test_commission_rejects_signed_packets_that_fail_owner_preflight(
+    personal: Fixture, fault: str, reason: str
+) -> None:
+    from .integration_personal_fixtures import PersonalStore, session
+
+    f = personal
+    assert isinstance(f.git, PersonalStore) and f.git.owner is not None
+    candidate = f.git.owner
+    current = read(f, session(f, "commission", candidate.head))
+    archived = read(f, current["post"][0])
+    if fault == "subset":
+        del candidate.observation["draft"]
+    elif fault == "draft":
+        candidate.observation["draft"] = True
+    elif fault == "preview":
+        candidate.observation["preview"] = f.save("another merge")
+    elif fault == "history":
+        candidate.scope["early_history"] = {}
+        candidate.binding["scope"] = candidate.observation["scope"] = f.store(candidate.scope)
+    elif fault in ("challenge", "custody"):
+        # Isolate a one-second pre-enrollment observation or challenge.
+        issued = f.t.instant(candidate.challenge["issued"])
+        candidate.spec["activated_after"] = f.stamp(
+            issued + timedelta(seconds=int(fault == "challenge"))
+        )
+        candidate.trust = candidate.enroll()
+        candidate.binding["enrollment"] = candidate.trust.pin
+        row = read(f, session(candidate, "owner-50", candidate.head))
+        if fault == "custody":
+            row["observed_at"] = f.stamp(issued - timedelta(seconds=1))
+        candidate.observation["continuity"] = f.store(row)
+    candidate.binding["observation"] = f.store(candidate.observation)
+    bodies = candidate.proofs()
+    if fault == "classification":
+        bodies["classification"]["effects"]["integration-or-validation"] = False
+    # Issue fresh synthetic signatures over the changed inputs, including both
+    # decisions. An invalid digest alone would not exercise the preflight rules.
+    request = candidate.request(bodies)
+    archived.update(request=f.store(request), validation=request["receipts"]["validation"])
+    verify = importlib.import_module("integration.continuity")._authorized_adoption
+    with pytest.raises(ValueError, match=reason):
+        candidate.owner.preflight(candidate.trust, request, candidate.now)
+    with pytest.raises(ValueError, match=reason):
+        verify(candidate.trust, archived, f.t.instant(current["observed_at"]))
+
+
+@pytest.mark.negative
+def test_commission_refuses_recursive_owner_packet_before_preflight(
+    personal: Fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .integration_personal_fixtures import session
+
+    f = personal
+    current = read(f, session(f, "commission", f.spec["deployment"]["revision"]))
+    archived = read(f, current["post"][0])
+    request = read(f, archived["request"])
+    data = read(f, request["observation"])
+    request["observation"] = f.store(dict(data, number=51))
+    archived.update(pr=51, request=f.store(request))
+    owner = importlib.import_module("integration.owner")
+    monkeypatch.setattr(owner, "preflight", lambda *_: pytest.fail("recursive preflight"))
+    verify = importlib.import_module("integration.continuity")._authorized_adoption
+    with pytest.raises(ValueError, match="not an adoption packet"):
+        verify(f.trust, archived, f.t.instant(current["observed_at"]))

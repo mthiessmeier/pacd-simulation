@@ -39,6 +39,9 @@ def test_closed_handoff_does_not_create_an_owner(profile: Fixture) -> None:
         "same",
         "held",
         "authority",
+        "release-authority",
+        "release-flag-type",
+        "closing-time",
         "suspended",
         "late",
         "release",
@@ -61,6 +64,12 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         end["ownership"] = "PR50"
     if fault == "authority":
         ack["authority_granted"] = True
+    if fault == "release-authority":
+        released["authority_granted"] = True
+    if fault == "release-flag-type":
+        released["authority_granted"] = 0
+    if fault == "closing-time":
+        end["acknowledged_release_utc"] = end["utc"]
     if fault == "suspended":
         end["integration_suspended"] = False
     if fault == "late":
@@ -85,6 +94,74 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         data["governance"].pop()
     with pytest.raises(ValueError):
         importlib.import_module("integration.continuity").handoff(data)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("integration_operations", ["merge"]),
+        ("ownership", "PR51"),
+        ("exclusive_control", "held"),
+        ("authority_granted", True),
+        ("acknowledged_release_utc", "2030-01-01T00:00:00Z"),
+        ("acknowledged_release_digest", "0" * 64),
+        ("pr51_record_chain_complete", False),
+        ("registry_checkpoint_digest", "0" * 64),
+        ("main", "0" * 40),
+        ("public_main", "0" * 40),
+    ],
+)
+def test_resealed_intervening_handoff(profile: Fixture, field: str, replacement: Any) -> None:
+    c = importlib.import_module("integration.continuity")
+    data = past(profile)
+    ack, closed = data["governance"]
+    suspended = dict(
+        ack,
+        sequence=2,
+        utc=profile.stamp(profile.now - timedelta(days=30) + timedelta(seconds=5)),
+        previous_sha256=ack["sha256"],
+        ownership="NONE",
+        exclusive_control="relinquishing-on-close",
+        status="pr50-suspended-no-administration",
+    )
+    data["governance"].insert(1, suspended)
+    closed["sequence"] = 3
+    # The retained closure omits this field. The suspension still binds the release.
+    del closed["acknowledged_release_utc"]
+
+    def reseal() -> None:
+        del suspended["sha256"], closed["sha256"]
+        suspended["sha256"] = profile.digest(suspended)
+        closed["previous_sha256"] = suspended["sha256"]
+        closed["sha256"] = profile.digest(closed)
+
+    reseal()
+    assert c.handoff(data)["closed"] == closed["sha256"]
+    suspended[field] = replacement
+    reseal()
+    with pytest.raises(ValueError):
+        c.handoff(data)
+
+
+@pytest.mark.negative
+def test_owner_preflight_rejects_pre_enrollment_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, 50)
+    f.spec["activated_after"] = f.challenge["issued"]
+    f.trust = f.enroll()
+    f.observation["custody"] = importlib.import_module("integration.bootstrap").custody(f.spec)
+    key = session(f, "owner-50", f.head)
+    f.observation["continuity"] = key
+    f.binding, f.legacy = f.owner._subject(f.trust, f.store(f.observation), f.now)
+    assert f.owner.preflight(f.trust, f.request(), f.now)["authority_granted"] is False
+    early = f.stamp(f.t.instant(f.spec["activated_after"]) - timedelta(seconds=5))
+    f.observation["continuity"] = f.store(dict(read(f, key), observed_at=early))
+    f.binding["observation"] = f.store(f.observation)
+    request = f.request()
+    with pytest.raises(ValueError, match="stale or reused coordination"):
+        f.owner.preflight(f.trust, request, f.now)
 
 
 @pytest.mark.negative
@@ -370,6 +447,13 @@ def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fix
         verify(f.trust, git, observe(closed), h.log, closed)
     with pytest.raises(ValueError, match="reused hosted"):
         verify(f.trust, git, dict(obs, hosted=f.observation["hosted"]), h.log, closed)
+    original = first["pull_request"]
+    for reused in (
+        dict(obs["hosted"], run=original["run"]),
+        dict(obs["hosted"], jobs=original["jobs"]),
+    ):
+        with pytest.raises(ValueError, match="reused hosted"):
+            verify(f.trust, git, dict(obs, hosted=reused), h.log, closed)
     with pytest.raises(ValueError, match="previously verified collection"):
         dropped = f.store(dict(result=tests[:-1]))
         verify(f.trust, git, dict(obs, base_collection=dropped), h.log, closed)
@@ -382,6 +466,7 @@ def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fix
         verify(f.trust, git, observe(verified), h.log, closed)
     for change in (
         dict(review_id=approval["review"]),
+        dict(challenge=dict(obs["challenge"], nonce=first["challenge"]["nonce"])),
         dict(challenge=dict(obs["challenge"], nonce=approval["challenge"]["nonce"])),
         dict(challenge=dict(obs["challenge"], issued=f.stamp(f.now))),
     ):

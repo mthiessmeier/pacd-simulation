@@ -21,10 +21,36 @@ Document = dict[str, Any]
 class OwnerWorld(Fixture):
     def __init__(self, tmp_path: Path, patch: pytest.MonkeyPatch, number: int):
         super().__init__(tmp_path, patch)
-        enable_personal(self)
+        enable_personal(self, rule_ids=(100, 101), include_adoption=number == 51)
+        self._candidate(number)
+
+    @classmethod
+    def adoption(cls, fixture: Fixture) -> "OwnerWorld":
+        """Build the #50 inputs before the canary adds its first test module."""
+        owner = cls.__new__(cls)
+        # Share the existing synthetic vault and signature oracle. Keep the
+        # historical candidate independent of the later editable PR inputs.
+        owner.__dict__.update(vars(fixture))
+        owner.spec = copy.deepcopy(fixture.spec)
+        owner.scope = copy.deepcopy(fixture.scope)
+        owner.observation = copy.deepcopy(fixture.observation)
+        owner.now = fixture.now - timedelta(seconds=51)
+        owner.head = owner.spec["deployment"]["revision"]
+        owner.challenge = dict(
+            fixture.challenge,
+            head=owner.head,
+            issued=fixture.stamp(fixture.now - timedelta(seconds=59)),
+            nonce=fixture.digest("governance challenge"),
+        )
+        owner.scope["head"] = owner.head
+        owner.scope["changes"][0].update(commit=owner.head, commit_sha256=owner.digest(owner.head))
+        owner.observation.update(head=owner.head, reviewed=owner.head, review_id=3050)
+        owner.observation["review_origin"].update(commit=owner.head, review_id=3050)
+        owner._candidate(50, historical=True)
+        return owner
+
+    def _candidate(self, number: int, *, historical: bool = False) -> None:
         self.owner = importlib.import_module("integration.owner")
-        self.spec["personal"]["rules"] = [100, 101]
-        self.trust = self.enroll()
         policy = self.s.POLICY
         self.old = policy["workflow_predecessor"]
         if number == 50:
@@ -32,6 +58,11 @@ class OwnerWorld(Fixture):
         self.challenge.update(mode="owner-preflight", number=number, base=self.base)
         branch = "stage-one-queue" if number == 50 else "quality-and-recovery"
         details, effective = rules(self.r)
+        identities = dict(zip((100, 101), self.spec["personal"]["rules"], strict=True))
+        for row in details:
+            row["id"] = identities[row["id"]]
+        for row in effective:
+            row["ruleset_id"] = identities[row["ruleset_id"]]
         self.observation.update(
             number=number,
             author=self.r.OWNER,
@@ -62,7 +93,7 @@ class OwnerWorld(Fixture):
             side_images={},
             early_history=self.owner.EARLY[number],
         )
-        self.inventories(number)
+        self.inventories(number, historical=historical)
         if number == 50:
             self.spec["deployment"] = self.deployment(self.head, self.tree, self.spec["archive"])
             domains = self.spec["personal"]["domains"]
@@ -79,6 +110,11 @@ class OwnerWorld(Fixture):
         self.observation.update(
             merge_commit=preview, hosted=self.run("pull_request", self.head, preview)
         )
+        if historical:
+            hosted = self.observation["hosted"]
+            hosted["run"] = 880
+            for i, job in enumerate(hosted["jobs"], 1):
+                job.update(run=880, id=880 + i)
         self.observation["scope"] = self.store(self.scope)
         self.binding, self.legacy = self.owner._subject(
             self.trust, self.store(self.observation), self.now
@@ -89,7 +125,7 @@ class OwnerWorld(Fixture):
         self.observation["preview"] = self.save(raw)
         return hashlib.sha1(b"commit %d\0" % len(raw) + raw.encode()).hexdigest()
 
-    def inventories(self, number: int) -> None:
+    def inventories(self, number: int, *, historical: bool = False) -> None:
         inventory = self.scope["inventory"]
         criteria = self.s.POLICY["criterion_integrity"]
         row = criteria["versions"][-1]
@@ -109,12 +145,22 @@ class OwnerWorld(Fixture):
         inventory["line_counts"][workflow] = len(self.git.workflow.splitlines())
         change = self.scope["changes"][0]
         test = change["path"]
-        source = "def test_a():\n    assert True\n"
+        if historical:
+            # The canary introduces test_a.py. The prior reviewed deployment
+            # instead adds a helper with no collected cases.
+            del inventory["tests"][test], inventory["line_counts"][test], paths[test]
+            test = change["path"] = "tests/unit/adoption_fixture.py"
+            source = "def helper():\n    return True\n"
+        else:
+            source = "def test_a():\n    assert True\n"
         if number == 51:
             source += "def test_new():\n    assert True\n"
         change["sha256"] = self.save(source)
         identity = hashlib.sha1(b"blob %d\0" % len(source) + source.encode()).hexdigest()
-        paths[test][1] = inventory["tests"][test]["blob"] = change["after"] = identity
+        paths[test] = ["100644", identity]
+        change["after"] = identity
+        if not historical:
+            inventory["tests"][test]["blob"] = identity
         inventory["line_counts"][test] = len(source.splitlines())
         inventory["inputs"] = self.store(paths)
         self.tree = self.owner._tree_id(paths)
@@ -123,9 +169,11 @@ class OwnerWorld(Fixture):
         base_tests = copy.deepcopy(inventory["tests"])
         change["tree"] = self.tree
         if number == 50:
-            # A new test and exactly the pinned workflow transition.
+            # One new Python file and exactly the pinned workflow transition.
             self.collect_base()
-            del paths[test], base_tests[test]
+            del paths[test]
+            if not historical:
+                del base_tests[test]
             intermediate = self.owner._tree_id(paths)
             old = self.git.workflow.replace(
                 b"    branches: ['**']\n"
@@ -206,10 +254,34 @@ class OwnerWorld(Fixture):
                     )
                 )
                 keys[role] = self.save(self.sign(role, self.binding, dict(review=review)).decode())
+        else:
+            subject = dict(
+                action="review-archived-note",
+                subject=self.digest(self.binding),
+                validation=keys["validation"],
+                compatibility=keys["compatibility"],
+            )
+            historical = dict(
+                revisions=[
+                    "aa46a338c9b148f8f9d4c25ab8889b9718bf0866",
+                    "551374c667e96ac923b22b79bcf0d882d83fe3a8",
+                ],
+                decisions="22453a03ec36a3742d078156233a3be3c9d2a556724d23fc94c14167d3799ba8",
+                additional_note="ad123add6cabff7f6ea2ed87a4383c385ed3222c2c4902de17110d07ec25d020",
+                original_refusal="unreviewed historical decision log",
+                retained=True,
+                changed_decisions=[],
+                recheck="pass",
+            )
+            keys["archive"] = self.save(self.sign("compatibility", subject, historical).decode())
         matters = (
             {"governance": "adopt-governance-and-trust", "workflow": "adopt-pinned-workflow"}
             if self.binding["pr"] == 50
-            else {"routine": "routine-engineering-only", "retired": "retain-retired-history-only"}
+            else {
+                "routine": "routine-engineering-only",
+                "retired": "retain-retired-history-only",
+                "archive": "adjudicate-engineering-note-only",
+            }
         )
         decisions: Document = {}
         for matter, decision in matters.items():
@@ -281,6 +353,7 @@ def test_owner_replays_private_evidence_but_never_grants_authority(
             "live-git-and-github",
             "independent-review-and-custody",
             "live-evidence-check",
+            *(["independent-historical-recheck"] if number == 51 else []),
             "one-time-owner-reservation",
             "post-merge-verification",
         ],
@@ -599,6 +672,44 @@ def test_routine_requires_every_original_case_and_no_reserved_matter(
         f.owner.preflight(f.trust, request, f.now)
 
 
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault", ["decision", "borrowed", "review", "recheck", "changed", "missing", "note", "refusal"]
+)
+def test_engineering_archive_has_its_own_decision_and_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, 51)
+    request = f.request()
+    decisions = request["decisions"]
+    receipts = request["receipts"]
+    expected = None
+    if fault == "decision":
+        del decisions["archive"]
+    elif fault == "borrowed":
+        decisions["archive"]["recovery"] = decisions["retired"]["recovery"]
+        expected = "substituted evidence"
+    elif fault == "review":
+        del receipts["archive"]
+    else:
+        payload = read(f, receipts["archive"])["payload"]
+        details = payload["details"]
+        if fault == "recheck":
+            details["recheck"] = "inconclusive"
+        elif fault == "changed":
+            details["changed_decisions"] = ["approval"]
+        elif fault == "missing":
+            details["revisions"].pop()
+        elif fault == "refusal":
+            details["retained"] = False
+        else:
+            details["additional_note"] = f.digest("different")
+        receipts["archive"] = f.save(f.sign("compatibility", payload["subject"], details).decode())
+        expected = "unresolved historical refusal"
+    with pytest.raises(ValueError, match=expected):
+        f.owner.preflight(f.trust, request, f.now)
+
+
 class EditedFinding(OwnerWorld):
     """The same fingerprint was observed on a path touched by this owner PR."""
 
@@ -692,6 +803,7 @@ def test_owner_capture_rejects_unverified_inputs(
         "base",
         "history",
         "omitted",
+        "stale",
         "ledger-base",
         "ledger-input",
         "ledger-history-base",
@@ -807,6 +919,9 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
     )
     if fault == "snapshot":
         current[snapshot][1] = f.head
+    if fault == "stale":
+        changes[:] = [row for row in changes if row["path"] != ledger]
+        change("status/ACCEPTANCE_QUEUE.csv", f.tree, f.digest("changed view"))
     if fault == "omitted":
         changes[:] = [dict(path="README.md")]
         current = copy.deepcopy(base)

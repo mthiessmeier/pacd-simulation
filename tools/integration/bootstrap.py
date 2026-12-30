@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .continuity import trial_hosted
 from .personal import (
     check_trial_repository,
     installation_state,
@@ -353,6 +354,8 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
     """Verify the owner and recovery receipts before reserving any settings operation."""
     spec = trust.config()
     personal = "personal" in spec
+    if personal:
+        _deployment(trust, spec["deployment"], spec)
     fields(
         request,
         "main",
@@ -553,7 +556,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     _deployment(trust, source, spec)
     inventory = _document(trust, source["inventory"])
     trial = inventory.get("trial_repository_id", 0)
-    head, old = inventory.get("trial_head"), inventory.get("prior_revision")
+    head, old = inventory.get("trial_head", ""), inventory.get("prior_revision", "")
     require(number(trial) and trial != REPOSITORY_ID, "missing isolated trial repository")
     require(
         oid(head) and oid(old) and len({head, old, source["main"]}) == 3,
@@ -805,6 +808,15 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     # receipt follow reservation and precede all commissioning signatures.
     verify_completion(trust, source, request, signed)
     applied = _document(trust, source["evidence"]["protected-readback"]["evidence"])
+    reviewed_run: Object | None = None
+    if installations:
+        # Each claimed effect needs its own event, even across evidence groups.
+        personal = _document(trust, request["personal_evidence"])
+        probe = _document(trust, request["probe"])
+        for key in (*personal["evidence"].values(), *probe["observations"].values()):
+            recorded = _document(trust, key)["event"]
+            require(sha(recorded) and recorded not in events, "reused personal trial event")
+            events.add(recorded)
     for name, claim in source["evidence"].items():
         doc = _document(trust, claim["evidence"])
         when = instant(doc.get("observed_at", ""))
@@ -818,6 +830,8 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         )
         events.add(event)
         target = REPOSITORY_ID
+        if installations and name not in scenarios:
+            require(when >= instant(applied["observed_at"]), "premature production observation")
         if name == "protected-readback":
             actor, operation = "administration", "read-main-rules"
             result = fields(doc.get("result"), "rulesets", "effective", "custody", "workflow")
@@ -850,6 +864,51 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
                 )
                 stimulus = dict(
                     **stimulus, workflow=path, workflow_sha256=fingerprint, run=attempt["run"]
+                )
+            if installations and name in ("owner-merge", "developer-merge"):
+                approved = _document(trust, personal["evidence"]["review-counted"])
+                withdrawn = _document(trust, personal["evidence"]["review-withdrawn"])
+                require(
+                    instant(approved["observed_at"]) < when < instant(withdrawn["observed_at"]),
+                    "update denial outside counted review",
+                )
+                observed = fields(
+                    doc["result"]["stimulus"],
+                    *stimulus,
+                    "number",
+                    "base",
+                    "tree",
+                    "hosted",
+                    "review",
+                    "review_active",
+                    "latest_push_approved",
+                    "unresolved",
+                    "evidence",
+                )
+                tree = observed["tree"]
+                require(oid(tree) and tree != trial_identity["tree"], "invalid reviewed trial tree")
+                trial_hosted(observed["hosted"], trial, head=head, tree=tree, base=trial_main)
+                if reviewed_run is not None:
+                    same(observed["hosted"], reviewed_run, "inconsistent reviewed trial")
+                reviewed_run = observed["hosted"]
+                stimulus = dict(
+                    **stimulus,
+                    number=trial_identity["number"],
+                    base=trial_main,
+                    tree=tree,
+                    hosted=observed["hosted"],
+                    review=personal["review_id"],
+                    review_active=True,
+                    latest_push_approved=True,
+                    unresolved=0,
+                    evidence=dict(
+                        app=apps["verifier"],
+                        installation=installations["verifier"],
+                        check=probe["check"],
+                        context=ATTESTED,
+                        head=head,
+                        conclusion="success",
+                    ),
                 )
             result = dict(
                 head=head,
@@ -891,6 +950,18 @@ def application_expiry(trust: Trust, request: Object) -> str:
         instant(wire(_receipt(trust, key))["payload"]["expires"])
         for key in fields(request["approvals"], *_preparation_roles(trust.config())).values()
     ]
+    if "personal" in trust.config():
+        proof = _document(trust, request["personal_evidence"])
+        session = _document(trust, proof["continuity"])
+        first = _document(trust, proof["grants"]["trial"])
+        grant = _document(trust, first["observation"])
+        deadlines.extend(
+            [
+                instant(session["observed_at"]) + timedelta(seconds=POLICY["maximum_live_seconds"]),
+                instant(grant["observed_at"])
+                + timedelta(seconds=POLICY["maximum_receipt_seconds"]),
+            ]
+        )
     return stamp(min(deadlines))
 
 

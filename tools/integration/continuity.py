@@ -15,6 +15,16 @@ from .validation import _read
 
 def hosted(run: Object, *, event: str, head: str, tree: str, base: str) -> None:
     """Check the entire trusted run, including integration checkout and job identities."""
+    _hosted(run, REPOSITORY_ID, event=event, head=head, tree=tree, base=base)
+
+
+def trial_hosted(run: Object, trial: int, *, head: str, tree: str, base: str) -> None:
+    """Only the separate non-production trial can use this reader."""
+    require(number(trial) and trial != REPOSITORY_ID, "invalid trial repository")
+    _hosted(run, trial, event="pull_request", head=head, tree=tree, base=base)
+
+
+def _hosted(run: Object, repository: int, *, event: str, head: str, tree: str, base: str) -> None:
     fields(
         run,
         "workflow",
@@ -37,7 +47,7 @@ def hosted(run: Object, *, event: str, head: str, tree: str, base: str) -> None:
         and number(run["attempt"])
         and run["event"] == event
         and run["app"] == ACTIONS
-        and run["repository_id"] == REPOSITORY_ID
+        and run["repository_id"] == repository
         and run["workflow"] == POLICY["workflow"]
         and run["workflow_sha256"] == POLICY["workflow_sha256"]
         and run["status"] == "completed"
@@ -107,37 +117,54 @@ def handoff(proof: Object) -> Object:
     acknowledged = [row for row in gov[:-1] if row.get("status") == "pr50-handoff-acknowledged"]
     require(len(acknowledged) == 1, "ambiguous acknowledgement")
     ack = acknowledged[0]
+    window = gov[ack["sequence"] - 1 :]
     require(
         release["ownership"] == "INTEGRATION_OWNERSHIP_RELEASED"
         and release["activation"] == "PR50_ACTIVATION_WINDOW_AVAILABLE"
+        # The historical release predates the explicit authority flag.
+        and release.get("authority_granted", False) is False
         and release["release_utc"] == release["utc"]
         and release["head"] == release["pr51_head"]
         and ack["acknowledged_release_utc"] == release["utc"]
         and ack["ownership"] == "PR50"
         and ack["exclusive_control"] == "held"
+        and closed["status"] == "delivered-stage-one"
         and closed["ownership"] == "NONE"
         and closed["exclusive_control"] == "closed"
         and closed["integration_suspended"] is True
         and instant(release["utc"]) <= instant(ack["utc"]) < instant(closed["utc"]),
         "incomplete release or closure",
     )
-    for row in (ack, closed):
+    # The retained handoff relinquished control before the closing checkpoint.
+    # No resumption or transfer of ownership is valid inside this window.
+    for row in window[1:-1]:
         require(
-            row["acknowledged_release_digest"] == release["sha256"]
-            and row["pr51_observed_tip"] == release["registry_tip"]
-            and row["pr51_record_chain_complete"] is True
-            and row["head"] == release["pr50_head"]
-            and row["authority_granted"] is False,
+            row.get("status") == "pr50-suspended-no-administration"
+            and row.get("ownership") == "NONE"
+            and row.get("exclusive_control") == "relinquishing-on-close"
+            and row.get("registry_tip") == ack["registry_tip"]
+            and row.get("acknowledged_release_utc") == release["utc"],
+            "inconsistent intervening handoff",
+        )
+    for row in window:
+        require(
+            row.get("acknowledged_release_digest") == release["sha256"]
+            and row.get("acknowledged_release_utc", release["utc"]) == release["utc"]
+            and row.get("pr51_observed_tip") == release["registry_tip"]
+            and row.get("pr51_record_chain_complete") is True
+            and row.get("head") == release["pr50_head"]
+            and row.get("authority_granted") is False,
             "wrong handoff acknowledgement",
         )
-    for row in (release, ack, closed):
+    for row in (release, *window):
         require(
-            sha(row["registry_tip"])
-            and row["registry_checkpoint_digest"] == row["registry_tip"]
-            and row["integration_operations"] == []
-            and row["main"] == POLICY["workflow_predecessor"]["base"]
-            and row["pr51_head"] == "a96ebacb82d91dad9cb783e33e5537635344aa45"
-            and row["pr50_head"] == "227ab8d399f9104bcbf5ff0ce8ba52faee1242c3",
+            sha(row.get("registry_tip"))
+            and row.get("registry_checkpoint_digest") == row["registry_tip"]
+            and row.get("integration_operations") == []
+            and row.get("main") == POLICY["workflow_predecessor"]["base"]
+            and row.get("public_main", row["main"]) == row["main"]
+            and row.get("pr51_head") == "a96ebacb82d91dad9cb783e33e5537635344aa45"
+            and row.get("pr50_head") == "227ab8d399f9104bcbf5ff0ce8ba52faee1242c3",
             "unverified historical checkpoint",
         )
     return dict(
@@ -149,7 +176,48 @@ def handoff(proof: Object) -> Object:
     )
 
 
-def _post(record: Object, base: str, main: str) -> None:
+def _authorized_adoption(trust: Trust, record: Object, observed: datetime) -> None:
+    """Replay the complete owner packet at its original decision time without granting authority."""
+    # The owner verifier calls continuity for its initial scheduling snapshot.
+    # Only owner-50 has an empty post history. Reject other packets before reentry.
+    from .owner import preflight
+
+    request = fields(wire(_read(trust, record["request"])), "observation", "receipts", "decisions")
+    data = wire(_read(trust, request["observation"]))
+    require(number(data.get("number")) and data["number"] == 50, "not an adoption packet")
+    approved = instant(record["authorized_at"])
+    require(approved < observed, "invalid adoption approval window")
+    result = preflight(trust, request, approved)
+    same(
+        [result[k] for k in ("mode", "action", "pr", "authority_granted", "retry")],
+        ["offline", "owner-preflight", 50, False, False],
+        "wrong historical preflight",
+    )
+    run = record["pull_request"]
+    require(type(run) is dict and "tested" in run, "different authorized adoption")
+    expected = dict(
+        repository_id=REPOSITORY_ID,
+        number=record["pr"],
+        base=record["base"],
+        head=record["head"],
+        head_tree=record["tree"],
+        integration_tree=record["tree"],
+        parents=record["parents"],
+        merge_commit=run["tested"],
+        hosted=run,
+        review_id=record["review"],
+        challenge=record["challenge"],
+    )
+    same({k: data[k] for k in expected}, expected, "different authorized adoption")
+    same(record["validation"], request["receipts"]["validation"], "different adoption validator")
+    require(
+        run["run"] != record["hosted"]["run"]
+        and {j["id"] for j in run["jobs"]}.isdisjoint(j["id"] for j in record["hosted"]["jobs"]),
+        "reused adoption hosted run or job",
+    )
+
+
+def _post(record: Object, base: str, main: str, *, adoption: bool = False) -> None:
     fields(
         record,
         "base",
@@ -163,6 +231,11 @@ def _post(record: Object, base: str, main: str) -> None:
         "pr",
         "review",
         "check",
+        *(
+            ("request", "authorized_at", "challenge", "pull_request", "validation")
+            if adoption
+            else ()
+        ),
     )
     head, tree = record["head"], record["tree"]
     require(
@@ -193,6 +266,7 @@ def continuity(
     observed = instant(row["observed_at"])
     require(
         instant(proof["closed_at"]) < observed <= now
+        and instant(spec["activated_after"]) <= observed
         and (now - observed).total_seconds() < POLICY["maximum_live_seconds"]
         and all(sha(k) for k in active.values())
         and len(set(active.values())) == 3
@@ -271,13 +345,14 @@ def continuity(
         "missing adoption or canary",
     )
     adoption = wire(_read(trust, post[0]))
-    _post(adoption, predecessor, adoption["main"])
+    _post(adoption, predecessor, adoption["main"], adoption=True)
     require(
         adoption["pr"] == 50
         and adoption["head"] == spec["deployment"]["revision"]
         and adoption["tree"] == spec["deployment"]["tree"],
         "unadopted deployment",
     )
+    _authorized_adoption(trust, adoption, observed)
     for index, pin in enumerate(post):
         summary = wire(_read(trust, pin))
         if index:
@@ -292,6 +367,10 @@ def continuity(
                 and target
                 not in (predecessor, adoption["head"], adoption["main"], adoption["tree"])
                 and summary["hosted"]["run"] != adoption["hosted"]["run"]
+                and summary["hosted"]["run"] != adoption["pull_request"]["run"]
+                and not {j["id"] for j in summary["hosted"]["jobs"]}.intersection(
+                    j["id"] for j in adoption["pull_request"]["jobs"]
+                )
                 and not {j["id"] for j in summary["hosted"]["jobs"]}.intersection(
                     j["id"] for j in adoption["hosted"]["jobs"]
                 ),
