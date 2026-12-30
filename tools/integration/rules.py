@@ -108,6 +108,12 @@ def verify_rules(
     verifier: int, executor: int, details: list[Object], effective: list[Object]
 ) -> tuple[int, int]:
     """Check the full two-ruleset response and all pages of rules for main."""
+    return _verify_repository(verifier, executor, details, effective, REPOSITORY)
+
+
+def _verify_repository(
+    verifier: int, executor: int, details: list[Object], effective: list[Object], repository: str
+) -> tuple[int, int]:
     expected = render(verifier, executor)
     require(
         type(details) is list and len(details) == 2 and type(effective) is list,
@@ -132,7 +138,7 @@ def verify_rules(
         identity = item.get("id")
         require(
             number(identity)
-            and item.get("source") == REPOSITORY
+            and item.get("source") == repository
             and item.get("source_type") == "Repository",
             "wrong repository rules",
         )
@@ -147,7 +153,7 @@ def verify_rules(
                 {
                     **rule,
                     "ruleset_id": identity,
-                    "ruleset_source": REPOSITORY,
+                    "ruleset_source": repository,
                     "ruleset_source_type": "Repository",
                 }
             )

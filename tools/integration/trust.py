@@ -20,8 +20,8 @@ from .scope import POLICY, POLICY_HASH, oid, sha
 
 # Distinct users and distinct keys are required in addition to App separation.
 TECHNICAL = tuple(POLICY["review_roles"])
-SIGNERS = (*TECHNICAL, "administration", "architecture", "authority")
-PEOPLE = (*SIGNERS, "developer", "github_reviewer", "recovery")
+SIGNERS = (*TECHNICAL, "administration", "architecture", "authority", "failure", "recovery")
+PEOPLE = (*SIGNERS, "developer", "github_reviewer")
 APPLICATIONS = ("executor", "verifier")
 MAX_BYTES = 4 * 1024 * 1024
 

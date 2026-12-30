@@ -162,7 +162,7 @@ class Fixture:
             "apps": {"verifier": 10, "executor": 11},
             "activated_after": "2030-01-01T00:00:00Z",
             "first_pr": 80,
-            "people": dict(zip(self.t.PEOPLE, range(100, 110), strict=True)),
+            "people": dict(zip(self.t.PEOPLE, range(100, 100 + len(self.t.PEOPLE)), strict=True)),
             "keys": {role: self.key(i) for i, role in enumerate(self.t.SIGNERS, 1)},
         }
         self.spec["people"]["administration"] = self.r.OWNER
@@ -318,6 +318,9 @@ class Fixture:
     def receipts(self) -> dict[str, bytes]:
         return self.issue()
 
+    def session(self, run: dict[str, Any]) -> str:
+        return str(self.digest({k: v for k, v in run.items() if k != "finished"}))
+
     def store(self, obj: object) -> str:
         return self.save(self.canonical(obj).decode("ascii"))
 
@@ -349,7 +352,7 @@ class Fixture:
         )
         baseline = self.store(
             dict(
-                session=self.digest(run),
+                session=self.session(run),
                 base=subject["base"],
                 tree=subject["base_tree"],
                 invocation=invocation,
@@ -476,7 +479,7 @@ class Fixture:
             checkout=self.digest([role, subject, "checkout"]),
             environment=self.digest([role, subject, "environment"]),
             interpreter=self.digest("python"),
-            cache=self.digest("cache"),
+            cache=self.digest("cache-" + role),
             packages=inventory["packages"].copy(),
         )
         path = "src/pacd_sim/guard.py"
@@ -625,7 +628,7 @@ class Fixture:
                 out = self.canonical(
                     dict(
                         invocation=invocation,
-                        session=self.digest(run),
+                        session=self.session(run),
                         principal=self.spec["people"][role],
                         observed_at=run["finished"],
                         result=results[name],
@@ -705,7 +708,7 @@ class Fixture:
                 out = self.completed(name, len(results[name]["passed"]))
             row = dict(
                 name=name,
-                session=self.digest(run),
+                session=self.session(run),
                 invocation=invocation,
                 exit=3 if name == "reportability-denial" else 0,
                 transcript=dict(stdout=out, stderr=err),
@@ -736,6 +739,7 @@ class Fixture:
             "offline",
             "rules",
             "scope",
+            "service",
             "trust",
             "validation",
             "verify",

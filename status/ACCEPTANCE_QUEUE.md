@@ -2,7 +2,7 @@
 
 [Owner](OWNER_ACTIONS.md) · [Queue](ACCEPTANCE_QUEUE.md) · [Progress](REQUIREMENTS_PROGRESS.md) · [Campaigns](CAMPAIGN_INDEX.md) · [PRs](INTEGRATION_STATUS.md) · [Controls](CONTROL_ASSURANCE.md)
 
-Observed 2026-12-22 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
+Observed 2026-12-30 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
 
 Of **339 governed requirements**, **46** are accepted on main and **0** are owner accepted pending integration. That leaves **293** without formal acceptance. **5** are recommended for a new owner decision.
 

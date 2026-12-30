@@ -1,0 +1,372 @@
+"""Exercise protected interfaces without credentials, network or real effects."""
+
+import copy
+import importlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .integration_fixtures import Fixture
+from .test_integration_controller import Harness
+from .test_integration_validation import entry, read, replace
+
+Document = dict[str, Any]
+
+
+@pytest.fixture
+def sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    return Harness(Fixture(tmp_path, monkeypatch))
+
+
+def evaluate(h: Harness) -> Document:
+    f = h.f
+    service = importlib.import_module("integration.service")
+    request = f.canonical(
+        dict(
+            enrollment=f.trust.pin,
+            challenge_tip=h.log.status()["tip"],
+            receipts={role: f.hash(value) for role, value in h.proofs.items()},
+        )
+    )
+    result: Document = json.loads(
+        service.EvidenceService(f.trust, h.log, f.git, h, lambda: f.now).evaluate(request)
+    )
+    return result
+
+
+def test_independent_evidence_service_cannot_grant_authority(sample: Harness) -> None:
+    h = sample
+    h.prepare()
+    before = h.log.status()
+    result = evaluate(h)
+    assert result["authority_granted"] is False
+    assert result["packet"] == h.f.digest({r: h.f.hash(v) for r, v in h.proofs.items()})
+    assert not h.calls and h.log.status() == before
+    h.coordinator.publish(h.proofs)
+    with pytest.raises(ValueError, match="consumed challenge"):
+        evaluate(h)
+    assert h.calls == ["publish"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["validation", "behavior", "compatibility"])
+@pytest.mark.parametrize(
+    "gate", ["full-regression", "branch-coverage", "secret-scan", "all-files-scan"]
+)
+@pytest.mark.parametrize("fault", ["failed", "incomplete"])
+def test_hosted_success_never_replaces_observed_execution(
+    sample: Harness, role: str, gate: str, fault: str
+) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    assert all(job["conclusion"] == "success" for job in f.observation["hosted"]["jobs"])
+    binding = h.log.history()[-1]["record"]["binding"]
+    bodies = f.for_binding(binding)
+    proof = bodies[role] if role == "validation" else bodies[role]["rerun"]
+    row = entry(f, proof, gate)
+    if fault == "failed":
+        row["exit"] = 1
+    elif gate.endswith("scan"):
+        row["transcript"]["stdout"] = "{}"
+    elif gate == "branch-coverage":
+        row["result"]["report"] = f.save("truncated")
+    else:
+        row["result"]["passed"].pop()
+    replace(f, proof, gate, row)
+    # Reissue all four receipts. Even the signed summary still says pass.
+    f.attachments(binding, bodies)
+    h.proofs = {r: h.archive(f.sign(r, binding, b)) for r, b in bodies.items()}
+    with pytest.raises(ValueError):
+        evaluate(h)
+    with pytest.raises(ValueError):
+        h.coordinator.publish(h.proofs)
+    assert not h.calls and h.log.status()["event"] == "suspended"
+
+
+def test_capture_reconstructs_the_observed_run_and_keeps_adverse_evidence(sample: Harness) -> None:
+    f = sample.f
+    service = importlib.import_module("integration.service")
+    proof = f.bodies["validation"]
+    raw = read(f, proof["gate_log"])["entries"]
+    metadata = {k: v for k, v in proof.items() if k not in {"gates", "gate_log"}}
+    events = [f.canonical(dict(record=r, status="pass", skips=0, exceptions=[])) for r in raw]
+    assert service.capture(f.trust, f.binding, metadata, events, f.now) == proof
+    for failure in (events[:-1], list(reversed(events)), events + [events[0]]):
+        with pytest.raises(ValueError):
+            service.capture(f.trust, f.binding, metadata, failure, f.now)
+    for change in (dict(skips=1), dict(status="cancelled"), dict(exceptions=["waiver"])):
+        bad = f.canonical({**json.loads(events[0]), **change})
+        with pytest.raises(ValueError):
+            service.capture(f.trust, f.binding, metadata, [bad, *events[1:]], f.now)
+        assert (f.vault / f.hash(bad)).read_bytes() == bad
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["revoked", "ref", "approval", "time", "base", "conflict"])
+def test_service_denies_changed_authority(
+    sample: Harness, fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    if fault == "revoked":
+        answers = iter([True, False])
+        monkeypatch.setattr(h, "current", lambda pin: next(answers))
+    elif fault == "ref":
+        snapshots = iter([copy.deepcopy(f.observation), dict(f.observation, head="8" * 40)])
+        monkeypatch.setattr(h, "observe", lambda pr: next(snapshots))
+    elif fault == "approval":
+        f.observation["last_push_approved"] = False
+    elif fault == "time":
+        f.now += timedelta(seconds=90)
+    elif fault == "base":
+        f.observation["base"] = "9" * 40
+    else:
+        h.checks = [dict(name=f.r.ATTESTED, conclusion="success")]
+    with pytest.raises(ValueError):
+        evaluate(h)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "role", ["architecture", "behavior", "compatibility", "failure", "authority", "administration"]
+)
+def test_commission_needs_each_separate_review(sample: Harness, role: str) -> None:
+    del sample.setup[role]
+    with pytest.raises(ValueError):
+        sample.prepare()
+    assert not sample.calls
+
+
+def test_repository_slots_have_a_single_winner(sample: Harness) -> None:
+    f = sample.f
+    folder = f.root / "independent"
+    folder.mkdir()
+    service = importlib.import_module("integration.service")
+    key = f.digest("reservation")
+    repo = f.r.REPOSITORY_ID
+
+    def claim(i: int) -> bool:
+        result: bool = service.Reservations(folder).claim_dispatch(
+            repo, "executor", key, f.digest(i)
+        )
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(claim, [1, 2]))
+    assert attempts.count(True) == 1
+    fresh = service.Reservations(folder)
+    assert fresh.dispatch(repo, "executor", key) == f.digest(1 + attempts.index(True))
+    assert fresh.claim_canary(repo, "executor", key)
+    assert not fresh.claim_canary(repo, "executor", f.digest("another"))
+    assert fresh.canary(repo, "executor") == key
+    with pytest.raises(ValueError):
+        fresh.claim_dispatch(repo, "executor", "canary", key)
+    with pytest.raises(ValueError):
+        fresh.claim_canary(repo, "developer", key)
+
+
+def test_owner_bootstrap_consumed_even_after_readback_race(sample: Harness) -> None:
+    f = sample.f
+    folder = f.root / "owner-witness"
+    folder.mkdir()
+    service = importlib.import_module("integration.service")
+    reservations = service.Reservations(folder)
+    request = read(f, sample.source["preparation"])
+    original = read(f, request["backup"])
+    answers = iter([original, dict(original, main=f.head)])
+    with pytest.raises(ValueError, match="settings changed at reservation"):
+        reservations.reserve_bootstrap(f.trust, request, lambda: next(answers), lambda: f.now)
+    with pytest.raises(FileExistsError):
+        reservations.reserve_bootstrap(f.trust, request, lambda: original, lambda: f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "fault", ["approval", "recovery", "changed", "restored", "evidence", "trial"]
+)
+def test_reject_unproved_preparation(sample: Harness, fault: str) -> None:
+    f = sample.f
+    request = read(f, sample.source["preparation"])
+    if fault in ("approval", "recovery"):
+        del request["approvals"]["administration" if fault == "approval" else "recovery"]
+    elif fault in ("changed", "restored"):
+        rollback = read(f, request["rollback"])
+        rollback[fault] = request["backup"]
+        request["rollback"] = f.store(rollback)
+    elif fault == "evidence":
+        request["probe"] = f.store(dict(read(f, request["probe"]), incomplete="success"))
+    else:
+        request["trial"] = f.r.REPOSITORY_ID
+    with pytest.raises(ValueError):
+        sample.b.preparation(f.trust, request, f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("state", ["merged", "unmerged", "drift", "unknown", "stale-tip"])
+def test_interrupted_merge_reconciles_without_retry(sample: Harness, state: str) -> None:
+    h, f = sample, sample.f
+    h.issue()
+    h.fail = "interrupt"
+    with pytest.raises(KeyboardInterrupt):
+        h.coordinator.integrate(h.proofs)
+    before = h.log.status()
+    tip = before["tip"]
+    observation = h.after
+    if state == "unmerged":
+        observation = dict(
+            repository_id=f.r.REPOSITORY_ID,
+            pr=81,
+            head=f.head,
+            main=f.base,
+            merged=False,
+            merge_commit=None,
+        )
+    if state == "unknown":
+        observation = {}
+    service = importlib.import_module("integration.service")
+    if state in ("drift", "stale-tip"):
+        answers = iter([observation, dict(observation, main=f.base)])
+        with pytest.raises(ValueError):
+            service.reconcile(
+                f.trust,
+                h.log,
+                tip if state == "drift" else f.digest("stale"),
+                lambda pr: next(answers),
+            )
+    else:
+        outcome = service.reconcile(f.trust, h.log, tip, lambda pr: observation)
+        assert outcome["outcome"] == ("unresolved" if state == "unknown" else "observed-" + state)
+        assert not outcome["retry"] and not outcome["authority_granted"]
+    assert h.log.status() == before and h.calls == ["publish", "merge"]
+
+
+@pytest.mark.negative
+def test_routine_route_excludes_existing_open_pr(sample: Harness) -> None:
+    h = sample
+    h.execute()
+    h.coordinator.finish()
+    h.f.observation.update(number=82, base=h.integrated_sha, head="7" * 40)
+    with pytest.raises(ValueError, match="opened after verified canary"):
+        h.coordinator.challenge(82)
+    assert h.log.status()["event"] == "suspended"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("number", [50, 51])
+def test_neither_existing_pr_can_be_enrolled(sample: Harness, number: int) -> None:
+    f = sample.f
+    f.spec["first_pr"] = number
+    with pytest.raises(ValueError, match="invalid trust scope"):
+        f.enroll().config()
+
+
+def test_owner_completion_requires_both_witnesses(sample: Harness) -> None:
+    h, f = sample, sample.f
+    service = importlib.import_module("integration.service")
+    folder = f.root / "owner-store"
+    folder.mkdir()
+    store = service.Reservations(folder)
+    request = read(f, h.source["preparation"])
+    backup = read(f, request["backup"])
+    with pytest.raises(ValueError, match="invalid journal object"):
+        store.complete_bootstrap(f.trust, h.source, f.now)
+    assert (
+        store.reserve_bootstrap(
+            f.trust, request, lambda: backup, lambda: f.now - timedelta(seconds=25)
+        )
+        == read(f, h.source["completion"])["reservation"]
+    )
+    store.complete_bootstrap(f.trust, h.source, f.now)
+    assert store.bootstrap_witness(f.r.REPOSITORY_ID) == h.witness
+    with pytest.raises(FileExistsError):
+        store.complete_bootstrap(f.trust, h.source, f.now)
+    h.witness = f.digest("another application")
+    with pytest.raises(ValueError, match="bootstrap witness"):
+        h.prepare()
+    assert not h.calls
+
+
+@pytest.mark.negative
+def test_owner_trial_must_change_effective_protection(sample: Harness) -> None:
+    f = sample.f
+    request = read(f, sample.source["preparation"])
+    rollback = read(f, request["rollback"])
+    changed = read(f, rollback["changed"])
+    changed["image"]["effective"] = []
+    rollback["changed"] = f.store(changed)
+    request["rollback"] = f.store(rollback)
+    with pytest.raises(ValueError, match="no effective change"):
+        sample.b.preparation(f.trust, request, f.now)
+
+
+@pytest.mark.negative
+def test_ambiguous_outcome_requires_distinct_hosted_results(sample: Harness) -> None:
+    h, f = sample, sample.f
+    h.issue()
+    h.fail = "interrupt"
+    with pytest.raises(KeyboardInterrupt):
+        h.coordinator.integrate(h.proofs)
+    h.after["hosted"]["jobs"][0]["id"] = f.observation["hosted"]["jobs"][0]["id"]
+    with pytest.raises(ValueError, match="reused hosted"):
+        importlib.import_module("integration.service").reconcile(
+            f.trust, h.log, h.log.status()["tip"], h.integrated
+        )
+    assert h.calls == ["publish", "merge"]
+
+
+def test_offline_command_rechecks_the_witnessed_tip(sample: Harness) -> None:
+    h, f = sample, sample.f
+    h.prepare()
+    module = importlib.import_module("integration.offline")
+    enrollment = f.root / "enrollment"
+    enrollment.write_bytes(f.trust.raw)
+    args = [
+        f.trust.archive_sha256,
+        "recover",
+        str(enrollment),
+        f.trust.pin,
+        str(f.ssh),
+        str(f.vault),
+        str(h.log.ledger),
+        str(h.log.witness),
+    ]
+    state = json.loads(module._audit(*args, h.log.status()["tip"]))
+    assert state["event"] == "challenge" and not state["authority_granted"] and not state["retry"]
+    with pytest.raises(ValueError, match="unexpected recovery checkpoint"):
+        module._audit(*args, f.trust.pin)
+    assert not h.calls
+
+
+def test_producer_session_can_be_known_before_completion(sample: Harness) -> None:
+    f = sample.f
+    module = importlib.import_module("integration.validation")
+    run = f.bodies["validation"]["run"]
+    session = module.session_id({k: v for k, v in run.items() if k != "finished"})
+    assert module.session_id(run) == session
+    for key in (
+        "role",
+        "subject",
+        "started",
+        "checkout",
+        "environment",
+        "interpreter",
+        "cache",
+        "packages",
+    ):
+        assert module.session_id({**run, key: None}) != session
+
+
+@pytest.mark.negative
+def test_critical_gap_cannot_be_waived_by_risk_text(sample: Harness) -> None:
+    f = sample.f
+    records = f.bodies["validation"]["coverage"]["dispositions"]
+    item = next(v for v in records.values() if v["safety_critical"])
+    item.update(disposition="risk-assessed", challenge=None)
+    f.receipts = f.issue()
+    with pytest.raises(ValueError, match="critical gap"):
+        f.verify()

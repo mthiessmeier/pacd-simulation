@@ -144,6 +144,30 @@ def test_inspect_real_git(
         result: dict[str, Any] = scope.inspect_change(snapshot, b, h, pin=pin)
         return result
 
+    # A proposal is audited separately. Its predecessor cannot satisfy active admission.
+    old = b"name: prior\n"
+    prior = commit({**original, workflow: ("100644", old)})
+    transition = commit(original, prior)
+    projected = commit(added, transition)
+    with monkeypatch.context() as isolated:
+        isolated.setitem(
+            scope.POLICY,
+            "workflow_predecessor",
+            dict(base=prior, sha256=hashlib.sha256(old).hexdigest()),
+        )
+        report = scope.transition(snapshot, prior, projected, pin=scope.POLICY_HASH)
+        assert report["authority_granted"] is False and report["owner_disposition_required"]
+        assert report["change"] == transition
+        with pytest.raises(ValueError, match="unrecognized workflow"):
+            inspect(projected, prior)
+        hidden = commit({**original, workflow: ("100644", b"name: unexpected\n")}, prior)
+        reverted = commit({**original, workflow: ("100644", old)}, transition)
+        extra = commit({**original, ".github/workflows/extra.yml": ("100644", old)}, prior)
+        for parent in (hidden, reverted, extra):
+            with pytest.raises(ValueError):
+                scope.transition(snapshot, prior, commit(original, parent), pin=scope.POLICY_HASH)
+        with pytest.raises(ValueError):
+            scope.transition(snapshot, prior, projected, pin="f" * 64)
     result = inspect(head)
     inv = result["inventory"]
     assert inv["lock"] == hashlib.sha256(original["uv.lock"][1]).hexdigest()

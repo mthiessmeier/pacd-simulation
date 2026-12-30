@@ -109,6 +109,105 @@ class Harness:
             )
         )
 
+    def preparation(self, trial: int) -> str:
+        f = self.f
+        spec = f.spec
+        backup = f.store(
+            dict(
+                repository_id=f.r.REPOSITORY_ID,
+                main=f.base,
+                ref=f.r.MAIN,
+                rulesets=[],
+                effective=[],
+                actors=[f.r.OWNER],
+                settings=dict(allow_merge_commit=True),
+            )
+        )
+        trial_image = dict(
+            repository_id=trial,
+            main=f.base,
+            ref=f.r.MAIN,
+            rulesets=[],
+            effective=[],
+            actors=[f.r.OWNER],
+            settings=dict(allow_merge_commit=True),
+        )
+        trial_name = "example/isolated-trial"
+        details, effective = self.rules()
+        for row in details:
+            row["source"] = trial_name
+        for row in effective:
+            row["ruleset_source"] = trial_name
+
+        def snapshot(stage: str, age: int, image: dict[str, Any]) -> str:
+            return str(
+                f.store(
+                    dict(
+                        stage=stage,
+                        repository=trial_name,
+                        observed_at=f.stamp(f.now - timedelta(seconds=age)),
+                        image=image,
+                    )
+                )
+            )
+
+        rollback = f.store(
+            dict(
+                repository_id=trial,
+                repository=trial_name,
+                principal=spec["people"]["recovery"],
+                before=snapshot("before", 60, trial_image),
+                changed=snapshot(
+                    "changed", 50, {**trial_image, "rulesets": details, "effective": effective}
+                ),
+                restored=snapshot("restored", 40, trial_image),
+                differences=[],
+                access=True,
+            )
+        )
+        probe = f.store(
+            dict(
+                repository_id=trial,
+                head="4" * 40,
+                check=99,
+                observed_at=f.stamp(f.now - timedelta(seconds=55)),
+                app=10,
+                context=f.r.ATTESTED,
+                policy=f.s.POLICY_HASH,
+                archive=spec["archive"],
+                complete="success",
+                failed="denied",
+                incomplete="denied",
+                replay="denied",
+                required=False,
+            )
+        )
+        request = dict(main=f.base, trial=trial, backup=backup, rollback=rollback, probe=probe)
+        subject = dict(
+            kind="bootstrap-preparation",
+            repository_id=f.r.REPOSITORY_ID,
+            deployment=spec["deployment"],
+            policy=f.s.POLICY_HASH,
+            enrollment=f.trust.pin,
+            workflow=f.s.POLICY["workflow_sha256"],
+            apps=spec["apps"],
+            **request,
+        )
+        approvals = {
+            role: f.hash(
+                self.archive(
+                    f.sign(
+                        role,
+                        subject,
+                        dict(approved=True, isolated=True, one_time=True),
+                        issued=f.stamp(f.now - timedelta(seconds=30)),
+                    )
+                )
+            )
+            for role in ("administration", "recovery")
+        }
+        return str(f.store(dict(**request, approvals=approvals)))
+
     def commission_source(self) -> dict[str, Any]:
         f = self.f
         people, apps = f.spec["people"], f.spec["apps"]
@@ -181,7 +280,7 @@ class Harness:
         )
         record(
             "failure-behavior",
-            "architecture",
+            "failure",
             "review-failure-paths",
             repo,
             interruption="suspended",
@@ -343,6 +442,35 @@ class Harness:
             resume=False,
         )
         assert set(claims) == set(f.s.POLICY["activation_proofs"])
+        prepared = self.preparation(trial)
+        request = f.t.wire((f.vault / prepared).read_bytes())
+        reserved = f.now - timedelta(seconds=25)
+        reservation = f.store(
+            dict(
+                subject=self.b.preparation(f.trust, request, reserved),
+                request=prepared,
+                reserved_at=f.stamp(reserved),
+            )
+        )
+        settings, active = self.rules()
+        subject = dict(
+            kind="bootstrap-complete",
+            reservation=reservation,
+            enrollment=f.trust.pin,
+            repository_id=repo,
+            main=f.base,
+            workflow=f.s.POLICY["workflow_sha256"],
+            readback=f.digest(dict(rulesets=settings, effective=active)),
+        )
+        receipt = self.archive(
+            f.sign(
+                "recovery",
+                subject,
+                dict(applied_once=True, isolated=True, uncertain=False),
+                issued=f.stamp(f.now - timedelta(seconds=20)),
+            )
+        )
+        self.witness = f.store(dict(reservation=reservation, receipt=f.hash(receipt)))
         return dict(
             revision=revision,
             tree=tree,
@@ -350,7 +478,13 @@ class Harness:
             main=f.base,
             canary=canary,
             evidence=claims,
+            preparation=prepared,
+            completion=self.witness,
         )
+
+    def bootstrap_witness(self, repository_id: int) -> str:
+        assert repository_id == self.f.r.REPOSITORY_ID
+        return str(self.witness)
 
     def rules(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         f = self.f
@@ -547,6 +681,8 @@ def test_one_canary_then_routine_only_after_post_merge(h: Harness) -> None:
     assert history[-1]["record"]["mode"] == "canary"
     assert history[-1]["record"]["recovery"]["baseline"] == h.integrated_sha
     f = h.f
+    f.now += timedelta(seconds=2)
+    f.observation["opened"] = f.stamp(f.now - timedelta(seconds=1))
     f.base = h.integrated_sha
     f.head = "6" * 40
     f.tree = "7" * 40

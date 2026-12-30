@@ -11,6 +11,7 @@ from .rules import (
     REPOSITORY,
     REPOSITORY_ID,
     Object,
+    _verify_repository,
     number,
     require,
     verify_rules,
@@ -18,7 +19,7 @@ from .rules import (
 from .scope import POLICY, POLICY_HASH, digest, oid, sha
 from .trust import MAX_BYTES, Trust, fields, instant, rehash, same, wire
 
-ACTIVATION = ("architecture", "authority", "administration")
+ACTIVATION = ("architecture", "behavior", "compatibility", "failure", "authority", "administration")
 
 
 def _document(trust: Trust, key: str) -> Object:
@@ -55,6 +56,7 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
         "offline",
         "rules",
         "scope",
+        "service",
         "trust",
         "validation",
         "verify",
@@ -84,6 +86,143 @@ def _deployment(trust: Trust, source: Object, spec: Object) -> None:
         ),
         "wrong authenticated package identity",
     )
+
+
+def preparation(trust: Trust, request: Object, now: datetime) -> str:
+    """Verify the owner and recovery receipts before reserving any settings operation."""
+    spec = trust.config()
+    fields(request, "main", "trial", "backup", "rollback", "probe", "approvals")
+    trial = request["trial"]
+    require(
+        spec["epoch"] == 1 and oid(request["main"]) and number(trial) and trial != REPOSITORY_ID,
+        "unapproved bootstrap target",
+    )
+    backup = _document(trust, request["backup"])
+    fields(backup, "repository_id", "main", "ref", "rulesets", "effective", "settings", "actors")
+    same(
+        [backup["repository_id"], backup["main"], backup["ref"]],
+        [REPOSITORY_ID, request["main"], MAIN],
+        "wrong settings snapshot",
+    )
+    require(
+        all(type(backup[k]) is list for k in ("rulesets", "effective", "actors"))
+        and bool(backup["actors"])
+        and type(backup["settings"]) is dict
+        and bool(backup["settings"]),
+        "incomplete settings snapshot",
+    )
+    rollback = _document(trust, request["rollback"])
+    trial_name = rollback["repository"]
+    require(
+        isinstance(trial_name, str)
+        and trial_name.count("/") == 1
+        and all(
+            component and component.isascii() and component.isprintable()
+            for component in trial_name.split("/")
+        )
+        and trial_name.casefold() != REPOSITORY.casefold(),
+        "wrong trial repository",
+    )
+    trial_image = {**backup, "repository_id": trial}
+    before, changed, restored = (
+        _document(trust, rollback[stage]) for stage in ("before", "changed", "restored")
+    )
+    order = []
+    for label, snapshot in zip(
+        ("before", "changed", "restored"), (before, changed, restored), strict=True
+    ):
+        fields(snapshot, "stage", "observed_at", "repository", "image")
+        same([snapshot["stage"], snapshot["repository"]], [label, trial_name], "trial substitution")
+        order.append(instant(snapshot["observed_at"]))
+    require(
+        instant(spec["activated_after"]) <= order[0] < order[1] < order[2] <= now,
+        "invalid rollback chronology",
+    )
+    same(before["image"], trial_image, "different trial baseline")
+    same(restored["image"], trial_image, "failed trial restoration")
+    image = changed["image"]
+    details, effective = image["rulesets"], image["effective"]
+    require(effective != trial_image["effective"], "no effective change")
+    same(
+        image,
+        {**trial_image, "rulesets": details, "effective": effective},
+        "incorrect trial configuration",
+    )
+    _verify_repository(
+        spec["apps"]["verifier"], spec["apps"]["executor"], details, effective, trial_name
+    )
+    same(
+        rollback,
+        dict(
+            repository_id=trial,
+            repository=trial_name,
+            principal=spec["people"]["recovery"],
+            before=digest(before),
+            changed=digest(changed),
+            restored=digest(restored),
+            differences=[],
+            access=True,
+        ),
+        "rollback or recovery access unproven",
+    )
+    probe = _document(trust, request["probe"])
+    require(
+        number(probe["check"])
+        and oid(probe["head"])
+        and instant(spec["activated_after"]) <= instant(probe["observed_at"]) < order[1],
+        "missing verifier trial",
+    )
+    same(
+        probe,
+        dict(
+            repository_id=trial,
+            head=probe["head"],
+            observed_at=probe["observed_at"],
+            check=probe["check"],
+            app=spec["apps"]["verifier"],
+            context=ATTESTED,
+            policy=POLICY_HASH,
+            archive=trust.archive_sha256,
+            complete="success",
+            failed="denied",
+            incomplete="denied",
+            replay="denied",
+            required=False,
+        ),
+        "unverified evidence service",
+    )
+    subject = dict(
+        kind="bootstrap-preparation",
+        repository_id=REPOSITORY_ID,
+        deployment=spec["deployment"],
+        policy=POLICY_HASH,
+        enrollment=trust.pin,
+        workflow=POLICY["workflow_sha256"],
+        apps=spec["apps"],
+        **{k: v for k, v in request.items() if k != "approvals"},
+    )
+    for role, key in fields(request["approvals"], "administration", "recovery").items():
+        raw = _receipt(trust, key)
+        details = trust.receipt(
+            raw,
+            role,
+            subject,
+            now,
+            maximum_age=POLICY["maximum_receipt_seconds"],
+            earliest=order[2],
+        )
+        same(
+            details, dict(approved=True, isolated=True, one_time=True), "missing owner disposition"
+        )
+    return digest(subject)
+
+
+def _receipt(trust: Trust, key: str) -> bytes:
+    rehash(trust.vault, key)
+    with (trust.vault / key).open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    require(digest(wire(raw)) == key, "approval changed")
+    return raw
 
 
 def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetime) -> None:
@@ -122,6 +261,8 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         ),
         "wrong commissioning installation",
     )
+    request = _document(trust, source["preparation"])
+    same([request["main"], request["trial"]], [source["main"], trial], "preflight drift")
     # Keep the expected actor independent of both the submitting signer and the
     # supplied observation. An unprivileged user's denial cannot prove a rule
     # also holds for the executor.
@@ -145,7 +286,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             ),
         ),
         "failure-behavior": (
-            "architecture",
+            "failure",
             "review-failure-paths",
             dict(interruption="suspended", retries=0, recovery="read-only", unresolved=[]),
         ),
@@ -243,9 +384,11 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     }
     fields(source["evidence"], *expected, *scenarios, "protected-readback")
     events: set[str] = set()
+    first_observation = signed
     for name, claim in source["evidence"].items():
         doc = _document(trust, claim["evidence"])
         when = instant(doc.get("observed_at", ""))
+        first_observation = min(first_observation, when)
         event = doc.get("event", "")
         require(
             instant(spec["activated_after"]) <= when <= signed
@@ -299,12 +442,65 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             ),
             "wrong commissioning observation",
         )
+    same(_document(trust, request["probe"])["head"], head, "different verifier trial")
+    verify_completion(trust, source, request, first_observation)
+
+
+def verify_completion(trust: Trust, source: Object, request: Object, when: datetime) -> None:
+    """An approved plan cannot stand in for an observed, completed settings application."""
+    spec = trust.config()
+    completion = _document(trust, source["completion"])
+    reservation = _document(trust, completion["reservation"])
+    reserved_at = instant(reservation["reserved_at"])
+    require(
+        0 <= (when - reserved_at).total_seconds() < POLICY["maximum_receipt_seconds"],
+        "stale or late reservation",
+    )
+    pin = preparation(trust, request, reserved_at)
+    same(
+        reservation,
+        dict(subject=pin, request=digest(request), reserved_at=reservation["reserved_at"]),
+        "wrong bootstrap reservation",
+    )
+    fields(completion, "reservation", "receipt")
+    observation = _document(trust, source["evidence"]["protected-readback"]["evidence"])
+    rules = fields(observation["result"], "rulesets", "effective")
+    verify_rules(
+        spec["apps"]["verifier"], spec["apps"]["executor"], rules["rulesets"], rules["effective"]
+    )
+    details = trust.receipt(
+        _receipt(trust, completion["receipt"]),
+        "recovery",
+        dict(
+            kind="bootstrap-complete",
+            reservation=digest(reservation),
+            enrollment=trust.pin,
+            repository_id=REPOSITORY_ID,
+            main=request["main"],
+            workflow=POLICY["workflow_sha256"],
+            readback=digest(observation["result"]),
+        ),
+        when,
+        maximum_age=POLICY["maximum_receipt_seconds"],
+        earliest=reserved_at,
+    )
+    same(details, dict(applied_once=True, isolated=True, uncertain=False), "unconfirmed bootstrap")
 
 
 def context(trust: Trust, source: Object) -> Object:
     """All reviewers countersign the same installation and negative test inventory."""
     spec = trust.config()
-    fields(source, "revision", "tree", "evidence", "inventory", "canary", "main")
+    fields(
+        source,
+        "revision",
+        "tree",
+        "evidence",
+        "inventory",
+        "canary",
+        "main",
+        "preparation",
+        "completion",
+    )
     require(all(oid(source[k]) for k in ("revision", "tree", "main")), "missing bootstrap identity")
     rehash(trust.vault, source["inventory"])
     checks = fields(source["evidence"], *POLICY["activation_proofs"])
@@ -380,7 +576,19 @@ def commissioning(
     require(len(reports) == len(ACTIVATION), "duplicated activation report")
     _demonstrations(trust, source, now, min(issued))
     rehash(trust.vault, subject["activation"])
-    return dict(scope=subject, canary=source["canary"], reports=sorted(reports))
+    observed = _document(trust, source["evidence"]["protected-readback"]["evidence"])["result"]
+    ids = verify_rules(
+        spec["apps"]["verifier"],
+        spec["apps"]["executor"],
+        observed["rulesets"],
+        observed["effective"],
+    )
+    return dict(
+        scope=subject,
+        canary=source["canary"],
+        reports=sorted(reports),
+        commissioned_rules=list(ids),
+    )
 
 
 def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tuple[int, int]:

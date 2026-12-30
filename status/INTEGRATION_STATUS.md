@@ -2,7 +2,7 @@
 
 [Owner](OWNER_ACTIONS.md) · [Queue](ACCEPTANCE_QUEUE.md) · [Progress](REQUIREMENTS_PROGRESS.md) · [Campaigns](CAMPAIGN_INDEX.md) · [PRs](INTEGRATION_STATUS.md) · [Controls](CONTROL_ASSURANCE.md)
 
-Observed 2026-12-22 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
+Observed 2026-12-30 · main `9a67f63373a7` · CPU-only synthetic NON_REPORTABLE_DIAGNOSTIC
 
 **Stage 1 · continuous delivery only.** The list reflects a dated readback.
 Recheck all live refs before acting. No historical PR receives automatic
@@ -10,8 +10,8 @@ merge authority. Published candidate checks are separate from approvals.
 
 | PR | Scope | Head | Recorded base | Status |
 | --- | --- | --- | --- | --- |
-| [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) | Observation quality and guarded recovery on #49 | `c60bfae37e56` | `9a67f63373a7` | Both hosted jobs passed on preview da2acf6d in run 51028857897. Exact-head local lock, audit, formatting, lint, hooks, typing, static, detector adjudication, boundary and regeneration checks passed. The first full gate hit a reused scratch directory; an unchanged five-shard complete regression is in progress. Independent exact-head review in progress. The retained twelve retry-parent contradictions and positive controls passed on this revision; the final receipt is pending. |
-| [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50) | Dedicated owner queue and integration bootstrap | `f6c97627bce3` | `9a67f63373a7` | Draft governance repair pins unversioned decision background. Focused criterion, history and reconciliation checks passed. The private scanner context and new exact-head independent review remain unresolved. |
+| [#51](https://github.com/mthiessmeier/pacd-simulation/pull/51) | Observation quality and guarded recovery on #49 | `c60bfae37e56` | `9a67f63373a7` | Both hosted jobs passed on preview da2acf6d in run 51028857897. The first full gate hit an occupied scratch directory. The replacement run collected 1,783 cases and stopped after six policy-retry failures. All six failed again in isolation. Full regression and branch coverage remain incomplete. The two bounded technical reviews passed on this head. Neither resolves the regression failure or supplies a GitHub approval. |
+| [#50](https://github.com/mthiessmeier/pacd-simulation/pull/50) | Dedicated owner queue and integration bootstrap | `acc0fed6dad4` | `9a67f63373a7` | Both jobs passed on preview 3a955110 in run 51032104596. No GitHub approval or evidence check. Earlier detector refusal retained for independent review. Owner disposition is required for governance and workflow adoption. |
 | [#43](https://github.com/mthiessmeier/pacd-simulation/pull/43) | Measure development-seed sensitivity for paired coordination outcomes | `41b9fffb96bf` | `9ca4a794fb32` | Hold separately. Preserve v2 enrollment, mixed-definition withholding, retries and failure provenance. Revalidate any port on current main. |
 | [#24](https://github.com/mthiessmeier/pacd-simulation/pull/24) | Refresh public demonstration and progress through merged PR #22 | `821103eacb57` | `31c1645ee28a` | Check the replacement diagnostic walkthrough and historical evidence before closure. |
 | [#11](https://github.com/mthiessmeier/pacd-simulation/pull/11) | docs: preserve original scope and add Codex continuation package | `2191b41304aa` | `df3329546909` | Preserve original handoff and source material for offline recovery. Verify custody before retirement. |

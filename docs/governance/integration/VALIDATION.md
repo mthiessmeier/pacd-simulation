@@ -66,7 +66,11 @@ package versions. The signed proof identifies one private canonical JSON
 `gate_log` by SHA-256. Its `entries` array follows `mandatory_gates` in policy
 order. Each named entry also has its own signed digest. It binds the run digest,
 actual argument vector or enrolled protected operation, exit, both output
-streams and structured result. The protected service retains the underlying
+streams and structured result. The session digest covers every run field except
+`finished`. An observer can calculate it when the run begins. Each issuer signs
+the entire run including `finished`, the session identity and all observed
+outcomes. Reusing a cache, checkout or environment across roles is a refusal.
+The protected service retains the underlying
 observations privately and makes them available during replay. A signed pass
 or an exit of zero alone cannot establish that a gate ran.
 
@@ -121,13 +125,16 @@ tree, policy, epoch, enrollment, archive, principals, Apps and proposed canary.
 Identify the isolated equivalent trial repository, candidate and distinct
 prior revision. Keep trial mutations away from the project repository.
 
-The three commissioning issuers independently bind their role, enrolled
+The six commissioning issuers independently bind their role, enrolled
 principal and common subject to the complete map of demonstration digests,
 with no unresolved or skipped work. Each of the 23 digests must resolve to a
 canonical observation naming the inventory, demonstration, unique event,
 timestamp, target repository, acting principal, operation and typed result.
 The observation must follow enrollment, fall within the receipt age limit
-and exist before any of the three approvals. Verify these records again at
+and exist before all six approvals. Architecture, behavior, compatibility,
+failure, authority and administration are separate roles. Preparation also
+requires independent owner administration and recovery signatures. See the
+[service and recovery procedure](SERVICE.md) for ordering and custody. Verify these records again at
 their original commissioning time during recovery.
 
 For denials, compare the attempted inputs and observed refusal with the
@@ -203,7 +210,8 @@ Keep the exact coverage JSON separately by digest. Use repository-relative
 paths and identify gaps as `path:line`, `path:excluded:line` or
 `path:origin->destination`. Negative destinations denote function exits. Record
 a safety classification and a concrete risk assessment for every gap. A focused
-challenge must identify a passing test in this run. Both independent reviewers
+challenge must identify a passing test in this run. A safety-critical gap
+requires a focused challenge even when it also has a risk assessment. Both independent reviewers
 must examine the assessments. Coverage is diagnostic. No percentage target or
 exception can replace a disposition or resolve a blocking finding.
 

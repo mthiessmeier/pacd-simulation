@@ -711,7 +711,7 @@ def test_audit_cannot_drop_locked_transitive_dependency(f: Fixture) -> None:
     del proof["run"]["packages"]["pip"]
     archive = read(f, proof["gate_log"])
     for row in archive["entries"]:
-        row["session"] = f.digest(proof["run"])
+        row["session"] = f.session(proof["run"])
         if row["name"] == "frozen-reconstruction":
             del row["result"]["packages"]["pip"]
         if row["name"] == "vulnerability-audit":

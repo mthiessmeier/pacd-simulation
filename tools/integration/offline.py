@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
+from datetime import UTC, datetime
 from importlib.resources import files
+from pathlib import Path
 
 from .attest import canonical
+from .controller import _bundle, recover
+from .journal import Journal, _bytes, _direct
 from .rules import MAIN, REPOSITORY, REPOSITORY_ID, render, require, verify_rules
-from .scope import POLICY, POLICY_BYTES, POLICY_HASH
-from .trust import MAX_BYTES, fields, wire
+from .scope import POLICY, POLICY_BYTES, POLICY_HASH, Git, digest, sha, transition
+from .trust import MAX_BYTES, TECHNICAL, Trust, fields, same, wire
+from .verify import verify_packet
 
 
 def _identity(archive_sha256: str) -> bytes:
@@ -57,6 +62,66 @@ def _compare(verifier: int, executor: int) -> bytes:
     return canonical({"mode": "offline", "comparison": "match", "ruleset_ids": list(ids)})
 
 
+def _transition(binary: str, expected: str, store: str, base: str, head: str, pin: str) -> bytes:
+    program = Path(binary)
+    require(
+        sha(expected)
+        and program.is_absolute()
+        and not program.anchor.startswith(("//", "\\\\"))
+        and program.resolve(strict=True) == program
+        and program.name.casefold() in {"git", "git.exe"}
+        and hashlib.sha256(program.read_bytes()).hexdigest() == expected,
+        "untrusted Git",
+    )
+    database = Path(store)
+    _direct(database)
+    require(not database.anchor.startswith(("//", "\\\\")), "network store")
+    return canonical(transition(Git(program, database), base, head, pin=pin))
+
+
+def _audit(
+    archive: str,
+    action: str,
+    enrollment: str,
+    pin: str,
+    ssh: str,
+    vault: str,
+    ledger: str,
+    witness: str,
+    tip: str,
+) -> bytes:
+    paths = [Path(p) for p in (enrollment, ssh, vault, ledger, witness)]
+    require(
+        sha(pin)
+        and sha(tip)
+        and all(p.is_absolute() and not p.anchor.startswith(("//", "\\\\")) for p in paths),
+        "missing independent pins or local storage",
+    )
+    spec, verifier, storage, events, anchor = paths
+    trust = Trust(_bytes(spec), pin, archive, verifier, storage)
+    journal = Journal(events, anchor, pin)
+    state = recover(trust, journal)
+    same(state["tip"], tip, "unexpected recovery checkpoint")
+    result = dict(
+        mode="offline",
+        event=state["event"],
+        sequence=state["sequence"],
+        tip=tip,
+        authority_granted=False,
+        retry=False,
+    )
+    if action == "packet":
+        require(state["event"] == "challenge", "no pending challenge")
+        row = journal.history()[-1]
+        same(row["digest"], tip, "moved challenge")
+        binding = row["record"]["binding"]
+        keys = wire(sys.stdin.buffer.read(MAX_BYTES + 1))
+        proof = verify_packet(trust, binding, _bundle(trust, keys, TECHNICAL), datetime.now(UTC))
+        result.update(subject=digest(binding), packet=proof)
+    same(recover(trust, journal), state, "recovery state changed")
+    return canonical(result)
+
+
 def main(archive_sha256: str, arguments: list[str]) -> None:
     """Output only the requested data or a fixed refusal, never raw input errors."""
     try:
@@ -68,10 +133,35 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
                 data = POLICY_BYTES
             case ["render", verifier, executor]:
                 data = canonical(render(_app(verifier), _app(executor)))
+            case ["transition", binary, expected, store, base, head, pin]:
+                data = _transition(binary, expected, store, base, head, pin)
+            case [
+                ("recover" | "packet") as action,
+                enrollment,
+                pin,
+                ssh,
+                vault,
+                ledger,
+                anchor,
+                tip,
+            ]:
+                data = _audit(
+                    archive_sha256, action, enrollment, pin, ssh, vault, ledger, anchor, tip
+                )
             case ["readback", verifier, executor]:
                 data = _compare(_app(verifier), _app(executor))
             case _:
                 raise ValueError("unknown command")
         sys.stdout.buffer.write(data)
-    except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        RuntimeError,
+        IndexError,
+        OverflowError,
+        StopIteration,
+    ):
         raise SystemExit("offline diagnostic refused") from None

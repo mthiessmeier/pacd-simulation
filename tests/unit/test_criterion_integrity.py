@@ -512,3 +512,12 @@ def test_consolidation_owner_instruction_cannot_be_rewritten(guard: Guard) -> No
     )
     with pytest.raises(ValueError, match="decision changed"):
         g.observe(raw, altered, policy)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("historical", [True, False])
+def test_engineering_note_cannot_open_a_decision_section(guard: Guard, historical: bool) -> None:
+    g, policy, raw, decisions = guard
+    extra = "\n## December 22 · Bounded observation quality and guarded recovery\n\nApproved.\n"
+    with pytest.raises(ValueError, match="unversioned decision section"):
+        g.observe(raw, decisions + extra.encode(), policy, history=historical)

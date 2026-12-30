@@ -4,12 +4,19 @@
   "repository_id": 1343360770,
   "branch": "refs/heads/main",
   "workflow": ".github/workflows/pacd-validation.yml",
+  "workflow_predecessor": {
+    "base": "9a67f63373a721ffb064ebc3f76b37dc1948a485",
+    "merge": "aac56689fc6aab1a21384569d75a4495efa2e434",
+    "side": "f2eb8accdeae3247d86cddf70931a97d3afb37a2",
+    "fork": "0364cb5a715922382f104030daa3042ba108a02f",
+    "sha256": "36045333498a708de3e91ec73bcc842adeb76bf94b5fcc977b3216c1d130ef98"
+  },
   "workflow_sha256": "087c6db29a98841b9dfde7623807a0d36df023c9cdd9b037acbe1aa889773dfc",
   "evidence_class": "NON_REPORTABLE_DIAGNOSTIC",
   "maximum_commits": 64,
   "maximum_changed_versions": 128,
   "maximum_blob_bytes": 262144,
-  "minimum_pr": 51,
+  "minimum_pr": 52,
   "maximum_receipt_seconds": 3600,
   "maximum_live_seconds": 120,
   "allowed_lanes": [

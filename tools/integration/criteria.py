@@ -163,6 +163,12 @@ def _decisions(
     current_background = not history or current >= 3
     if not current_background:
         background.add("Engineering review")
+        # The historical #51 v2 projection has an additional engineering note.
+        # Match the entire reviewed decision file. Keep every decision check below.
+        if current == 2 and hashlib.sha256(text.encode("utf-8")).hexdigest() == (
+            "589372ec6be67c990eabbaaad46345072251a8f6b835fea46dc95a152f204ab6"
+        ):
+            background.add("December 22 · Bounded observation quality and guarded recovery")
     authorized = {
         *(_heading(name) for name in background),
         *(_heading(v["heading"]) for v in versions if v["heading"]),

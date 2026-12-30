@@ -236,6 +236,11 @@ def _transcript(name: str, record: Object) -> None:
         _pytest_progress(name, lines[:-1], len(record["result"]["passed"]))
 
 
+def session_id(run: Object) -> str:
+    """Start-time commitment. The issuer signs the entire completed run including finish."""
+    return digest({k: v for k, v in run.items() if k != "finished"})
+
+
 def _gates(trust: Trust, proof: Object, session: str) -> Object:
     """Each private transcript names its exact command or protected read-only operation."""
     gates = fields(proof["gates"], *POLICY["mandatory_gates"])
@@ -959,6 +964,7 @@ def _coverage(
         require(type(decision["safety_critical"]) is bool, "unclassified gap")
         _detail(decision["risk"])
         if decision["disposition"] == "risk-assessed":
+            require(not decision["safety_critical"], "critical gap requires a focused challenge")
             require(decision["challenge"] is None, "ambiguous gap assessment")
         else:
             require(
@@ -1007,7 +1013,7 @@ def _repeat(
     for key in ("checkout", "environment", "interpreter", "cache"):
         value = run[key]
         require(sha(value) and len(set(value)) > 1, "missing execution identity")
-        if key in ("checkout", "environment"):
+        if key in ("checkout", "environment", "cache"):
             require(value not in used, "shared review environment")
             used.add(value)
     fields(
@@ -1019,7 +1025,7 @@ def _repeat(
         "dispositions",
         "utc_offset_minutes",
     )
-    records = _gates(trust, proof, digest(run))
+    records = _gates(trust, proof, session_id(run))
     results = {name: record["result"] for name, record in records.items()}
     _reconstruction(binding, run, results)
     scans = _assurance(trust, records, binding, run)

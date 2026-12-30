@@ -232,6 +232,77 @@ def inventory(git: Git, tree: dict[str, tuple[bytes, str]]) -> Object:
     )
 
 
+def _workflow(git: Git, revision: str) -> str:
+    files = git.tree(revision)
+    workflow = POLICY["workflow"]
+    require(
+        [p for p in files if p.casefold().startswith(".github/workflows/")] == [workflow]
+        and files[workflow][0] == b"100644",
+        "unexpected workflow inventory",
+    )
+    return hashlib.sha256(git.blob(files[workflow][1])).hexdigest()
+
+
+def transition(git: Git, base: str, head: str, *, pin: str) -> Object:
+    """Audit a single proposed workflow transition. Never an automated eligibility route."""
+    prior = POLICY["workflow_predecessor"]
+    require(
+        pin == POLICY_HASH
+        and base == prior["base"]
+        and oid(head)
+        and git.read("rev-parse", "--is-bare-repository").strip() == b"true"
+        and git.read("rev-parse", "--is-shallow-repository").strip() == b"false",
+        "untrusted transition inputs",
+    )
+    active = POLICY["workflow_sha256"]
+    require(_workflow(git, base) == prior["sha256"] != active, "unexpected predecessor")
+    cursor = head
+    history: list[tuple[str, str]] = []
+    while cursor != base:
+        require(len(history) < POLICY["maximum_commits"], "unexpected workflow ancestry")
+        obj = git.read("cat-file", "commit", cursor).split(b"\n\n", 1)[0]
+        parents = [
+            line[7:].decode("ascii") for line in obj.splitlines() if line.startswith(b"parent ")
+        ]
+        history.append((cursor, _workflow(git, cursor)))
+        if cursor == prior.get("merge"):
+            # The public proposal merged main into a single pinned governance commit.
+            # Inspect both sides. Other merges require a new independent policy.
+            side = prior["side"]
+            fork = prior["fork"]
+            headers = git.read("cat-file", "commit", side).split(b"\n\n", 1)[0]
+            require(
+                parents == [side, base]
+                and [s[7:].decode() for s in headers.splitlines() if s.startswith(b"parent ")]
+                == [fork]
+                and git.read("merge-base", base, side).decode().strip() == fork
+                and _workflow(git, fork) == _workflow(git, side) == prior["sha256"],
+                "unexpected workflow ancestry",
+            )
+            cursor = base
+        else:
+            require(len(parents) == 1 and oid(parents[0]), "ambiguous workflow history")
+            cursor = parents[0]
+    current = prior["sha256"]
+    changed = None
+    for revision, observed in reversed(history):
+        if observed != current:
+            require(changed is None and observed == active, "unexpected workflow revision")
+            changed, current = revision, observed
+    require(changed is not None, "workflow transition missing")
+    return dict(
+        base=base,
+        head=head,
+        change=changed,
+        workflow=POLICY["workflow"],
+        predecessor=prior["sha256"],
+        proposed=active,
+        policy=pin,
+        owner_disposition_required=True,
+        authority_granted=False,
+    )
+
+
 def inspect_change(git: Git, base: str, head: str, *, pin: str) -> Object:
     """Bind every commit, tree, path, mode and old/new object to one review scope.
 
@@ -269,11 +340,7 @@ def inspect_change(git: Git, base: str, head: str, *, pin: str) -> Object:
     base_tree = git.read("rev-parse", "--verify", base + "^{tree}").decode("ascii").strip()
     require(oid(base_tree), "invalid base tree")
     original = git.tree(base_tree)
-    wf = original.get(POLICY["workflow"])
-    require(
-        wf is not None and hashlib.sha256(git.blob(wf[1])).hexdigest() == POLICY["workflow_sha256"],
-        "unrecognized workflow",
-    )
+    require(_workflow(git, base_tree) == POLICY["workflow_sha256"], "unrecognized workflow")
     prior = original
     changes: list[Object] = []
     lanes = set()

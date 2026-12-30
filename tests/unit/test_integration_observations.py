@@ -170,7 +170,7 @@ def test_protected_capture_is_per_run(f: Fixture, case: str) -> None:
     capture = f.t.wire(row["transcript"]["stdout"].encode())
     match case:
         case "session":
-            capture["session"] = f.digest(f.bodies["behavior"]["rerun"]["run"])
+            capture["session"] = f.session(f.bodies["behavior"]["rerun"]["run"])
         case "issuer":
             capture["principal"] = f.spec["people"]["developer"]
         case "time":

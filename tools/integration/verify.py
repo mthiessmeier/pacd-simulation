@@ -91,6 +91,26 @@ def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> O
         and hashlib.sha256(git.binary.read_bytes()).hexdigest() == spec["git"],
         "untrusted Git executable",
     )
+    same(
+        [observation[k] for k in ("number", "head", "base")],
+        [challenge[k] for k in ("number", "head", "base")],
+        "challenge no longer current",
+    )
+    scope = inspect_change(git, observation["base"], observation["head"], pin=spec["policy"])
+    binding = replay_subject(trust, observation, challenge, scope)
+    data = observation
+    preview = git.read("cat-file", "commit", data["merge_commit"]).split(b"\n\n", 1)[0].decode()
+    require(
+        [x[7:] for x in preview.splitlines() if x.startswith("parent ")] == scope["parents"]
+        and [x[5:] for x in preview.splitlines() if x.startswith("tree ")] == [scope["head_tree"]],
+        "wrong preview object",
+    )
+    return binding
+
+
+def replay_subject(trust: Trust, observation: Object, challenge: Object, scope: Object) -> Object:
+    """Reproduce a witnessed decision without accessing live services or executing a checkout."""
+    spec = trust.config()
     fields(challenge, "nonce", "issued", "epoch", "mode", "number", "head", "base")
     same(challenge["epoch"], spec["epoch"], "revoked epoch")
     require(
@@ -194,8 +214,7 @@ def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> O
         },
         "excessive access",
     )
-    scope = inspect_change(git, data["base"], data["head"], pin=spec["policy"])
-    for key in ("head_tree", "base_tree", "integration_tree", "parents"):
+    for key in ("head", "base", "head_tree", "base_tree", "integration_tree", "parents"):
         same(data[key], scope[key], "unreviewed integration tree")
     hosted(
         data["hosted"],
@@ -207,12 +226,6 @@ def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> O
     require(
         oid(data["merge_commit"]) and data["merge_commit"] == data["hosted"]["tested"],
         "tested merge mismatch",
-    )
-    preview = git.read("cat-file", "commit", data["merge_commit"]).split(b"\n\n", 1)[0].decode()
-    require(
-        [x[7:] for x in preview.splitlines() if x.startswith("parent ")] == scope["parents"]
-        and [x[5:] for x in preview.splitlines() if x.startswith("tree ")] == [scope["head_tree"]],
-        "wrong preview object",
     )
     if challenge["mode"] == "canary":
         require(

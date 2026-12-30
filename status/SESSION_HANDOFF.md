@@ -1,5 +1,17 @@
 # Autonomous implementation handoff
 
+## Integration safeguards · December 30, 2026
+
+Stage 1 continues. The private campaign registry and the draft PR bind
+the exact candidate and subsequent checks. The seven owner views describe
+the recorded public revisions. Preserve the separate owner decisions on
+governance and workflow adoption. The existing drafts cannot be the canary.
+Read [the operator procedure](../docs/governance/integration/SERVICE.md)
+before considering any transition. An absent release, a failed gate or
+uncertain evidence leaves the affected action blocked. Recheck both refs,
+the full history and the evidence on any change. No research disposition
+or simulator change accompanies this update.
+
 ## Standing integration and active engineering · December 22, 2026
 
 The owner lifted the December 1 pause for a bounded local campaign. Its reviewed

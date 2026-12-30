@@ -329,6 +329,8 @@ def test_routine_requires_witnessed_canary(pair: tuple[Harness, Port, Port], tam
     f = h.f
     old = h.integrated_sha
     h.integrated_sha = "2" * 40
+    f.now += timedelta(seconds=2)
+    f.observation["opened"] = f.stamp(f.now - timedelta(seconds=1))
     f.base = old
     f.head = "6" * 40
     f.tree = "7" * 40

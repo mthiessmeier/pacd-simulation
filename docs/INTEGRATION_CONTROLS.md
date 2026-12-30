@@ -28,7 +28,9 @@ Capture actual main, parentage, tested tree, post-merge checks, audit evidence
 and recovery. If every check passes, the protected executor may integrate
 eligible changes under Stage 4. On failure suspend and reverify.
 
-See [control assurance](../status/CONTROL_ASSURANCE.md) for current gaps.
+See [control assurance](../status/CONTROL_ASSURANCE.md) for current gaps and
+[the operator procedure](governance/integration/SERVICE.md) for the
+single-use bootstrap, service isolation and read-only reconciliation.
 The owner retains all decisions listed in §6. The conditional authorization
 does not apply retrospectively to pending PRs.
 

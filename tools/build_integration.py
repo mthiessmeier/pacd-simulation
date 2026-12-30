@@ -32,6 +32,7 @@ MEMBERS = (
     "policy-v1.json",
     "rules.py",
     "scope.py",
+    "service.py",
     "trust.py",
     "validation.py",
     "verify.py",

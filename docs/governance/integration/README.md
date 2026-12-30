@@ -6,7 +6,8 @@ prior zero-review drafts are historical inputs. Do not activate them.
 No current control is proven by the historical evidence below.
 
 Use the current [scope rules](ROUTING.md), [validation requirements](VALIDATION.md),
-[requirements integrity procedure](CRITERIA.md) and [protected deployment](PACKAGE.md).
+[requirements integrity procedure](CRITERIA.md), [protected deployment](PACKAGE.md)
+and [service and recovery procedure](SERVICE.md).
 The current templates require one fresh review, three trusted checks and no
 validation bypass. During automation only the controlled executor may update
 main through a PR. The owner controls that service and separate recovery.

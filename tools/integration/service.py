@@ -1,0 +1,277 @@
+"""Protected installation interfaces. No transport credentials or candidate execution."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+from .attest import canonical
+from .bootstrap import preparation, verify_completion
+from .controller import (
+    _artifact,
+    _bundle,
+    _checkpoint,
+    _fresh_hosted,
+    _post_state,
+    _retain,
+    _witness,
+    recover,
+)
+from .journal import Journal, _bytes, _direct, _new
+from .rules import REPOSITORY_ID, Object, require
+from .scope import POLICY, Git, digest, oid, sha
+from .trust import APPLICATIONS, TECHNICAL, Trust, fields, same, stamp, wire
+from .validation import _repeat
+from .verify import subject, verify_packet
+
+
+class Reader(Protocol):
+    """Read through an independently installed, authenticated observer."""
+
+    def current(self, pin: str) -> bool: ...
+    def observe(self, pr: int) -> Object: ...
+    def check(self, head: str) -> list[Object]: ...
+
+
+def capture(
+    trust: Trust, binding: Object, run_proof: Object, events: list[bytes], now: datetime
+) -> Object:
+    """Retain observed outcomes and validate a complete unsigned run before signing.
+
+    The protected observer supplies one canonical envelope per actual operation.
+    Retain failures before validation. Neither the candidate nor this service signs.
+    """
+    trust.config()
+    metadata = fields(run_proof, "class", "cpu_only", "isolated", "run", "regression", "coverage")
+    role = metadata["run"]["role"]
+    require(role in ("validation", "behavior", "compatibility"), "wrong producer")
+    references = [_retain(trust, wire(raw)) for raw in events]
+    require(len(set(references)) == len(references), "repeated observation")
+    index: Object = {}
+    entries = []
+    for name, key in zip(POLICY["mandatory_gates"], references, strict=True):
+        item = fields(wire(_artifact(trust, key)), "record", "status", "skips", "exceptions")
+        record = item["record"]
+        entries.append(record)
+        index[name] = dict(
+            status=item["status"],
+            artifact=digest(record),
+            skips=item["skips"],
+            exceptions=item["exceptions"],
+        )
+    result = dict(**metadata, gate_log=_retain(trust, dict(entries=entries)), gates=index)
+    _repeat(trust, binding, result, role, set(), now)
+    return result
+
+
+@dataclass(frozen=True)
+class EvidenceService:
+    """Stateless read-only check before a coordinator may reserve publication.
+
+    A request selects an existing challenge and four private receipt digests only. The
+    response is diagnostic. Only the separately installed CheckApp can post a check.
+    """
+
+    trust: Trust
+    journal: Journal
+    git: Git
+    reader: Reader
+    clock: Callable[[], datetime]
+
+    def evaluate(self, raw: bytes) -> bytes:
+        request = fields(wire(raw), "enrollment", "challenge_tip", "receipts")
+        trust = self.trust
+        require(
+            request["enrollment"] == trust.pin and self.reader.current(trust.pin) is True,
+            "revoked or foreign enrollment",
+        )
+        state = recover(trust, self.journal)
+        require(
+            state["event"] == "challenge" and state["tip"] == request["challenge_tip"],
+            "stale or consumed challenge",
+        )
+        row = self.journal.history()[-1]
+        same(row["digest"], state["tip"], "moved challenge")
+        binding = row["record"]["binding"]
+        _checkpoint(trust, binding)
+        actual = self.reader.observe(binding["pr"])
+        same(subject(trust, self.git, actual, binding["challenge"]), binding, "stale evidence")
+        packets = _bundle(trust, request["receipts"], TECHNICAL)
+        proof = verify_packet(trust, binding, packets, self.clock())
+        same(self.reader.check(binding["head"]), [], "occupied check context")
+        same(
+            digest(self.reader.observe(binding["pr"])), binding["observation"], "changed candidate"
+        )
+        require(self.reader.current(trust.pin) is True, "revoked during verification")
+        same(self.journal.status()["tip"], state["tip"], "moved journal")
+        same(verify_packet(trust, binding, packets, self.clock()), proof, "changed evidence")
+        require(self.reader.current(trust.pin) is True, "revoked before result")
+        same(self.journal.status()["tip"], state["tip"], "moved journal")
+        return canonical(dict(subject=digest(binding), packet=proof, authority_granted=False))
+
+
+@dataclass(frozen=True)
+class Reservations:
+    """Create-only witness for the independent reader, outside either App spool.
+
+    An installation must provide a single protected namespace for the repository
+    across all enrollments. A missing store must never be initialized on demand.
+    """
+
+    root: Path
+
+    def reserve_bootstrap(
+        self,
+        trust: Trust,
+        request: Object,
+        current_settings: Callable[[], Object],
+        clock: Callable[[], datetime],
+    ) -> str:
+        """Owner installation only. Consume once, even if application never completes."""
+        _direct(self.root)
+        require(
+            self.root != trust.vault
+            and self.root not in trust.vault.parents
+            and trust.vault not in self.root.parents,
+            "shared reservation storage",
+        )
+        now = clock()
+        subject_digest = preparation(trust, request, now)
+        same(digest(current_settings()), request["backup"], "settings changed after backup")
+        marker = self.root / f"{REPOSITORY_ID}-bootstrap"
+        payload = canonical(
+            dict(subject=subject_digest, request=digest(request), reserved_at=stamp(now))
+        )
+        _new(marker, payload)
+        same(digest(current_settings()), request["backup"], "settings changed at reservation")
+        same(preparation(trust, request, clock()), subject_digest, "preparation changed")
+        require(_bytes(marker) == payload, "lost bootstrap witness")
+        key = _retain(trust, wire(payload))
+        _new(self.root / f"{REPOSITORY_ID}-ready", key.encode("ascii"))
+        return key
+
+    def complete_bootstrap(self, trust: Trust, source: Object, now: datetime) -> None:
+        """Publish the independent completion record once. A partial write stops commissioning."""
+        _direct(self.root)
+        request = wire(_artifact(trust, source["preparation"]))
+        completion = wire(_artifact(trust, source["completion"]))
+        marker = self.root / f"{REPOSITORY_ID}-bootstrap"
+        require(
+            _bytes(marker) == _artifact(trust, completion["reservation"]), "missing reservation"
+        )
+        require(
+            _bytes(self.root / f"{REPOSITORY_ID}-ready")
+            == completion["reservation"].encode("ascii"),
+            "interrupted bootstrap reservation",
+        )
+        verify_completion(trust, source, request, now)
+        _new(self.root / f"{REPOSITORY_ID}-completed", canonical(completion))
+
+    def bootstrap_witness(self, repository_id: int) -> str:
+        _direct(self.root)
+        require(repository_id == REPOSITORY_ID, "wrong repository")
+        completion = wire(_bytes(self.root / f"{repository_id}-completed"))
+        marker = wire(_bytes(self.root / f"{repository_id}-bootstrap"))
+        same(digest(marker), completion["reservation"], "bootstrap witness drift")
+        require(
+            _bytes(self.root / f"{repository_id}-ready") == digest(marker).encode("ascii"),
+            "incomplete owner witness",
+        )
+        return digest(completion)
+
+    def _path(self, repository_id: int, role: str, slot: str) -> Path:
+        _direct(self.root)
+        require(
+            repository_id == REPOSITORY_ID
+            and role in APPLICATIONS
+            and (slot == "canary" or sha(slot)),
+            "invalid witness key",
+        )
+        return self.root / f"{repository_id}-{role}-{slot}"
+
+    def _claim(self, repository_id: int, role: str, slot: str, marker: str) -> bool:
+        require(sha(marker), "invalid reservation")
+        path = self._path(repository_id, role, slot)
+        try:
+            _new(path, marker.encode("ascii"))
+        except FileExistsError:
+            return False
+        return True
+
+    def _read(self, repository_id: int, role: str, slot: str) -> str:
+        value = _bytes(self._path(repository_id, role, slot)).decode("ascii")
+        require(sha(value), "invalid stored witness")
+        return value
+
+    def claim_canary(self, repository_id: int, role: str, marker: str) -> bool:
+        return self._claim(repository_id, role, "canary", marker)
+
+    def canary(self, repository_id: int, role: str) -> str:
+        return self._read(repository_id, role, "canary")
+
+    def claim_dispatch(self, repository_id: int, role: str, reservation: str, marker: str) -> bool:
+        require(sha(reservation), "invalid dispatch")
+        return self._claim(repository_id, role, reservation, marker)
+
+    def dispatch(self, repository_id: int, role: str, reservation: str) -> str:
+        require(sha(reservation), "invalid dispatch")
+        return self._read(repository_id, role, reservation)
+
+
+def reconcile(trust: Trust, journal: Journal, tip: str, read: Callable[[int], Object]) -> Object:
+    """Read-only reconciliation after a possibly effective merge. No retry or stage change."""
+    state = recover(trust, journal)
+    require(
+        state["tip"] == tip
+        and state["event"] in {"merging", "post-check", "recording", "suspended"},
+        "unexpected recovery state",
+    )
+    history = journal.history()
+    require(history[-1]["digest"] == tip, "history drift")
+    # Only inspect the last candidate. Never reuse an earlier successful merge.
+    start = max((i for i, entry in enumerate(history) if entry["event"] == "challenge"), default=-1)
+    require(start >= 0, "no candidate")
+    pending = history[start:]
+    require(
+        any(e["event"] == "merging" for e in pending)
+        and all(e["event"] != "verified" for e in pending),
+        "no unresolved merge",
+    )
+    binding = pending[0]["record"]["binding"]
+    after = read(binding["pr"])
+    require(isinstance(after, dict), "unavailable readback")
+    result = "unresolved"
+    if after.get("merged") is True:
+        integrated = after["merge_commit"]
+        require(oid(integrated) and integrated not in binding["parents"], "ambiguous merge")
+        recorded = [e["record"]["integrated"] for e in pending if e["event"] == "post-check"]
+        require(not recorded or recorded == [integrated], "different merge")
+        _post_state(after, binding, integrated)
+        _fresh_hosted(trust, history[: start + 1], after["hosted"])
+        for event in pending:
+            if event["event"] == "recording":
+                same(event["record"]["after"], digest(after), "recorded observation changed")
+        _witness(trust, after)
+        result = "observed-merged"
+    elif after.get("merged") is False:
+        same(
+            after,
+            dict(
+                repository_id=REPOSITORY_ID,
+                pr=binding["pr"],
+                head=binding["head"],
+                main=binding["base"],
+                merged=False,
+                merge_commit=None,
+            ),
+            "unresolved references",
+        )
+        require(not any(e["event"] == "post-check" for e in pending), "contradictory merge")
+        result = "observed-unmerged"
+    snapshot = digest(after)
+    same(snapshot, digest(read(binding["pr"])), "inconsistent merge observations")
+    same(recover(trust, journal), state, "recovery changed")
+    return dict(tip=tip, observation=snapshot, outcome=result, retry=False, authority_granted=False)
