@@ -1,5 +1,6 @@
 """A tiny reconciled graph exercises the reserved history reader without live refs."""
 
+import hashlib
 import importlib
 from pathlib import Path
 from types import ModuleType
@@ -138,3 +139,45 @@ def test_refresh_keeps_the_released_delta_and_main(
         ValueError, match="unexpected refreshed|unreviewed engineering|changed retained"
     ):
         verify(prior, released, protected, joined, set())
+
+
+@pytest.mark.parametrize(
+    "fault", ["control", "archive", "edge", "early-commit", "commit", "identity", "conflict"]
+)
+def test_retained_source_reader_reopens_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = Fixture(tmp_path, monkeypatch)
+    inspector = importlib.import_module("integration.inspection")
+
+    def identity(kind: str, body: str) -> str:
+        return hashlib.sha1(f"{kind} {len(body)}\0{body}".encode()).hexdigest()
+
+    first = "early synthetic commit"
+    last = "synthetic feature commit"
+    early = identity("commit", first)
+    head = identity("commit", last)
+    blob = "synthetic content"
+    version = dict(sha256=f.save(blob), blob=identity("blob", blob))
+    if fault == "identity":
+        version["blob"] = "4" * 40
+    archive = f.store(
+        dict(commit_sha256=f.save(first), edges={"3" * 40: [dict(before=None, after=version)]})
+    )
+    changes = [dict(commit=head, commit_sha256=f.save(last))]
+    scope = dict(early_history={early: archive}, changes=changes)
+    if fault == "control":
+        inspector.retained_history(f.trust, scope)
+        return
+    if fault == "conflict":
+        changes.append(dict(commit=head, commit_sha256=f.save(first)))
+    elif fault != "identity":
+        key = {
+            "archive": archive,
+            "early-commit": f.save(first),
+            "commit": f.save(last),
+            "edge": f.save(blob),
+        }[fault]
+        (f.vault / key).write_bytes(b"substituted synthetic bytes")
+    with pytest.raises(ValueError):
+        inspector.retained_history(f.trust, scope)

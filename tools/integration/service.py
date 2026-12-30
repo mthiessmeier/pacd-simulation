@@ -20,6 +20,7 @@ from .bootstrap import (
     verify_completion,
 )
 from .controller import (
+    _adoption,
     _artifact,
     _bundle,
     _checkpoint,
@@ -29,7 +30,7 @@ from .controller import (
     _witness,
     recover,
 )
-from .inspection import verify_integration
+from .inspection import retained_adoption, verify_integration
 from .journal import Journal, _bytes, _direct, _new
 from .owner import _subject as _owner_subject
 from .rules import ATTESTED, MAIN, REPOSITORY_ID, Object, number, require
@@ -166,6 +167,11 @@ class EvidenceService:
     reader: Reader
     clock: Callable[[], datetime]
 
+    def retained_adoption(self, address: str) -> str:
+        """Return a historical scope only after re-reading the custodian's vault."""
+        require(self.reader.current(self.trust.pin) is True, "revoked deployment")
+        return retained_adoption(self.trust, address)
+
     def evaluate(self, raw: bytes) -> bytes:
         request = fields(wire(raw), "enrollment", "challenge_tip", "receipts")
         trust = self.trust
@@ -179,7 +185,10 @@ class EvidenceService:
             state["event"] == "challenge" and state["tip"] == request["challenge_tip"],
             "stale or consumed challenge",
         )
-        row = self.journal.history()[-1]
+        history = self.journal.history()
+        if "personal" in trust.config():
+            self.retained_adoption(_adoption(trust, history[0]["record"]["source"]))
+        row = history[-1]
         same(row["digest"], state["tip"], "moved challenge")
         binding = row["record"]["binding"]
         _checkpoint(trust, binding)

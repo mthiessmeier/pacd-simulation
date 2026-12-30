@@ -13,6 +13,7 @@ import pytest
 from .integration_fixtures import Fixture
 from .integration_personal_fixtures import (
     TRIAL_INSTALLATIONS,
+    PersonalStore,
     personal_evidence,
     probe_observation,
     trial_collector,
@@ -149,7 +150,10 @@ class Harness:
         )
         roles: tuple[str, ...] = ("administration", "recovery")
         if "personal" in spec:
-            original["actors"] = [dict(id=f.r.OWNER, permission="admin")]
+            original["actors"] = [
+                dict(id=f.r.OWNER, permission="admin"),
+                dict(id=spec["people"]["developer"], permission="push"),
+            ]
             rules, active = self.rules()
             backup = f.store(
                 dict(
@@ -186,6 +190,8 @@ class Harness:
             trial_image.update(
                 owner=f.r.OWNER,
                 owner_type="User",
+                private=True,
+                visibility="private",
                 trial=identity,
                 main=identity["base"],
                 tree=identity["tree"],
@@ -643,7 +649,7 @@ class Harness:
                 conclusion="success",
                 workflow=".github/workflows/alternate.yml",
                 workflow_sha256=f.digest("other workflow"),
-                run=900,
+                run=520 if "personal" in f.spec else 900,
             ),
             "untrusted-workflow",
         )
@@ -713,6 +719,15 @@ class Harness:
             preparation=prepared,
             completion=self.witness,
         )
+
+    def retained_adoption(self, address: str) -> str:
+        # This fixture has a synthetic object database and a separate simulated
+        # custodian. Exercise the real retained-object reader in inspection tests.
+        assert address == self.c._adoption(self.f.trust, self.source)
+        assert isinstance(self.f.git, PersonalStore)
+        owner = self.f.git.owner
+        assert owner is not None
+        return str(owner.observation["scope"])
 
     def bootstrap_witness(self, repository_id: int) -> str:
         assert repository_id == self.f.r.REPOSITORY_ID

@@ -261,6 +261,8 @@ def protected_trial(
         repository_id=trial,
         owner=OWNER,
         owner_type="User",
+        private=True,
+        visibility="private",
         trial=trial_pr,
         main=revision,
         tree=spec["deployment"]["tree"],
@@ -519,6 +521,8 @@ def rehearsal(
         dict(
             owner=OWNER,
             owner_type="User",
+            private=True,
+            visibility="private",
             repository=rollback["repository"],
             repository_id=trial,
             number=identity["number"],
@@ -638,7 +642,9 @@ def rehearsal(
         dict(trial=identity, grant=proof["grants"]["trial"], protection=rollback["changed"])
     )
     previous = changed
-    events: set[str] = set()
+    # Reject collisions before consuming a one-use reservation. The collector
+    # has already authenticated the four distinct probe events.
+    events = {_artifact(trust, key)["event"] for key in probe["observations"].values()}
     for name, (role, operation, result) in cases.items():
         row = _artifact(trust, observations[name])
         event = row.get("event", "")

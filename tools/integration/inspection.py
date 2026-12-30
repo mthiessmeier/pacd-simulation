@@ -386,6 +386,53 @@ def verify_integration(git: Git, record: Object) -> None:
     )
 
 
+def retained_history(trust: Trust, scope: Object) -> None:
+    """Reopen raw commits and all early edge blobs after the PR refs have moved."""
+    commits: dict[str, str] = {}
+    for change in scope["changes"]:
+        key = change["commit_sha256"]
+        same(commits.setdefault(change["commit"], key), key, "inconsistent retained commit")
+    for commit, address in scope["early_history"].items():
+        archive = wire(_read(trust, address))
+        key = archive["commit_sha256"]
+        same(commits.setdefault(commit, key), key, "inconsistent retained archive")
+        for edge in archive["edges"].values():
+            for change in edge:
+                for version in (change["before"], change["after"]):
+                    if version is not None:
+                        raw = _read(trust, version["sha256"])
+                        same(
+                            hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest(),
+                            version["blob"],
+                            "wrong retained edge",
+                        )
+    for commit, key in commits.items():
+        content = _read(trust, key)
+        same(
+            hashlib.sha1(b"commit %d\0" % len(content) + content).hexdigest(),
+            commit,
+            "wrong retained commit",
+        )
+
+
+def retained_adoption(trust: Trust, address: str) -> str:
+    """Independent custody check on the signed #50 packet, without consulting new refs."""
+    adoption = wire(_read(trust, address))
+    request = wire(_read(trust, adoption["request"]))
+    observation = wire(_read(trust, request["observation"]))
+    require(adoption["pr"] == observation["number"] == 50, "wrong retained PR")
+    scope = wire(_read(trust, observation["scope"]))
+    same(scope["early_history"], EARLY[50], "wrong retained prefix")
+    same(
+        [scope["head"], scope["head_tree"]],
+        [adoption["head"], adoption["tree"]],
+        "wrong retained subject",
+    )
+    require(bool(scope["changes"]), "empty adoption history")
+    retained_history(trust, scope)
+    return str(observation["scope"])
+
+
 def compare(git: Git, observation: Object, trust: Trust) -> None:
     """Rebuild the entire witnessed scope. No private ref or checkout override."""
     pr = observation["number"]

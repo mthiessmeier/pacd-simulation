@@ -33,6 +33,10 @@ class Services(Protocol):
         """Read the completed reservation digest from independent owner custody."""
         ...
 
+    def retained_adoption(self, address: str) -> str:
+        """Independently rehash the full historical Git archive and return the verified scope."""
+        ...
+
     def current(self, pin: str) -> bool:
         """Independent real-time revocation and installation integrity check."""
         ...
@@ -843,12 +847,21 @@ class Coordinator:
             rehash(self.trust.vault, key)
         return inventory
 
+    def _check_history(self, source: Object) -> None:
+        if "personal" in self.trust.config():
+            address = _adoption(self.trust, source)
+            adoption = wire(_artifact(self.trust, address))
+            request = wire(_artifact(self.trust, adoption["request"]))
+            scope = wire(_artifact(self.trust, request["observation"]))["scope"]
+            same(self.services.retained_adoption(address), scope, "unverified retained adoption")
+
     def arm(self, source: Object, receipts: dict[str, bytes]) -> None:
         with self._attempt("commission", {"stage-one"}) as history:
             record = commissioning(self.trust, source, receipts, self.clock())
             if "personal" in self.trust.config():
                 adoption = wire(_artifact(self.trust, _adoption(self.trust, source)))
                 _adoption_collection(self.trust, adoption, record["canary"])
+            self._check_history(source)
             same(
                 self.services.bootstrap_witness(REPOSITORY_ID),
                 source["completion"],
@@ -876,6 +889,7 @@ class Coordinator:
             )
             record["admin"] = hashlib.sha256(proof).hexdigest()
             rehash(self.trust.vault, record["admin"])
+            self._check_history(source)
             self._live()
             self._append(history, "canary-armed", record)
 

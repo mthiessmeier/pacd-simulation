@@ -213,6 +213,10 @@ def test_trial_collector_needs_no_production_enrollment(
     [
         "pin",
         "production",
+        "public",
+        "internal",
+        "unspecified",
+        "boolean-alias",
         "rules",
         "unknown",
         "missing",
@@ -238,6 +242,14 @@ def test_trial_collector_rejects_wrong_scope_before_observing(
     trial = enrollment["trial"]
     if fault == "production":
         trial["repository_id"] = service.REPOSITORY_ID
+    elif fault == "public":
+        trial.update(visibility="public", private=False)
+    elif fault == "internal":
+        trial["visibility"] = "internal"
+    elif fault == "unspecified":
+        del trial["visibility"]
+    elif fault == "boolean-alias":
+        trial["private"] = 1
     elif fault == "rules":
         enrollment["rules"] = [101, 102]
     elif fault == "unknown":
@@ -466,6 +478,9 @@ def test_clear_review_provenance(personal: Fixture, key: str, value: Any) -> Non
     [
         "review",
         "non-owner",
+        "authority-writer",
+        "unknown-writer",
+        "missing-writer",
         "owner",
         "scope",
         "alias",
@@ -487,6 +502,14 @@ def test_personal_bootstrap_cannot_infer_admin_or_scope(personal: Fixture, fault
         p["reviewer"]["permissions"]["contents"] = "write"
     elif fault == "non-owner":
         saved["actors"].append(dict(id=8888, permission="admin"))
+    elif fault.endswith("-writer"):
+        if fault == "missing-writer":
+            saved["actors"] = [dict(id=f.r.OWNER, permission="admin")]
+        else:
+            actor = 8888 if fault == "unknown-writer" else f.spec["people"]["authority"]
+            saved["actors"].append(dict(id=actor, permission="push"))
+        with pytest.raises(ValueError, match="unexpected or missing personal writer"):
+            h.b._baseline(saved, f.spec)
     elif fault == "owner":
         saved["actors"] = []
     elif fault == "scope":
@@ -577,6 +600,10 @@ def test_lost_custody_suspends_live_publish(personal: Fixture) -> None:
 @pytest.mark.parametrize(
     ("stage", "fault", "reason"),
     [
+        ("before", "public", "different protected trial baseline"),
+        ("changed", "public", "wrong protected trial delta"),
+        ("restored", "public", "failed protected trial restoration"),
+        ("before", "missing-writer", "different protected trial baseline"),
         ("before", "stripped", "incomplete rules readback"),
         ("before", "extra-target", "different protected trial baseline"),
         ("before", "privileged-grant", "different protected trial baseline"),
@@ -605,6 +632,10 @@ def test_protected_trial_allows_only_the_reviewed_delta(
     item = read(f, rollback[stage])
     image = item["image"]
     match fault:
+        case "public":
+            image.update(visibility="public", private=False)
+        case "missing-writer":
+            image["actors"] = [dict(id=f.r.OWNER, permission="admin")]
         case "stripped":
             image.update(rulesets=[], effective=[])
         case "production-rule":
@@ -1147,3 +1178,134 @@ def test_commission_refuses_recursive_owner_packet_before_preflight(
     verify = importlib.import_module("integration.continuity")._authorized_adoption
     with pytest.raises(ValueError, match="not an adoption packet"):
         verify(f.trust, archived, f.t.instant(current["observed_at"]))
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_custodian_rechecks_adoption_before_arm(personal: Fixture, attempt: int) -> None:
+    class Unavailable(Harness):
+        checked = 0
+
+        def retained_adoption(self, address: str) -> str:
+            self.checked += 1
+            result = super().retained_adoption(address)
+            return self.f.digest("substituted scope") if self.checked == attempt else result
+
+    h = Unavailable(personal)
+    with pytest.raises(ValueError, match="unverified retained adoption"):
+        h.coordinator.arm(h.source, h.setup)
+    assert h.log.stopped() and h.checked == attempt and not h.calls
+
+
+@pytest.mark.parametrize("age", [3599, 3600, 3606])
+def test_original_grant_must_still_cover_arm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: int
+) -> None:
+    class Earlier(Fixture):
+        def store(self, obj: object) -> str:
+            if isinstance(obj, dict):
+                if (
+                    obj.get("kind") == "personal-installation-readback"
+                    and obj.get("stage") == "trial"
+                ):
+                    obj = dict(obj, observed_at=self.stamp(self.now - timedelta(seconds=age)))
+                elif "reserved_at" in obj and "subject" in obj:
+                    obj = dict(obj, expires=self.stamp(self.now + timedelta(seconds=3600 - age)))
+            return super().store(obj)
+
+    f = Earlier(tmp_path, monkeypatch)
+    enable_personal(f)
+    h = Harness(f)
+    if age < 3600:
+        h.coordinator.arm(h.source, h.setup)
+        assert h.log.status()["event"] == "canary-armed"
+    else:
+        with pytest.raises(ValueError, match="expired personal commissioning"):
+            h.coordinator.arm(h.source, h.setup)
+        assert h.log.stopped()
+    assert not h.calls
+
+
+@pytest.mark.negative
+def test_personal_reused_probe_never_consumes_reservation(
+    personal: Fixture, tmp_path: Path
+) -> None:
+    f = personal
+    h = Harness(f)
+    req = read(f, h.source["preparation"])
+    proof = read(f, req["personal_evidence"])
+    probe = read(f, req["probe"])
+    event = read(f, probe["observations"]["complete"])["event"]
+    case = "review-counted"
+    original = read(f, proof["evidence"][case])
+    proof["evidence"][case] = f.store(dict(original, event=event))
+    req["personal_evidence"] = f.store(proof)
+    root = tmp_path / "early-collision"
+    root.mkdir()
+    reservations = importlib.import_module("integration.service").Reservations(root)
+    with pytest.raises(ValueError, match="stale or repeated personal observation"):
+        reservations.reserve_bootstrap(
+            f.trust, req, lambda: pytest.fail("settings read"), lambda: f.now, git=f.git
+        )
+    assert not list(root.iterdir()) and not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("collision", "reason"),
+    [
+        ("alternate", "reused trial workflow run"),
+        ("adoption", "reused trial workflow run"),
+        ("push", "reused trial hosted job"),
+        ("tree", "ambiguous trial preview"),
+    ],
+)
+def test_separate_trial_workflow_identities(personal: Fixture, collision: str, reason: str) -> None:
+    f = personal
+    h = Harness(f)
+    evidence = h.source["evidence"]
+    for name in ("owner-merge", "developer-merge"):
+        claim = evidence[name]
+        doc = read(f, claim["evidence"])
+        item = doc["result"]["stimulus"]
+        hosted = item["hosted"]
+        if collision == "tree":
+            hosted["tested"] = item["tree"]
+        elif collision == "push":
+            hosted["jobs"][0]["id"] = 901
+        else:
+            run = (
+                880
+                if collision == "adoption"
+                else read(f, evidence["alternate-workflow"]["evidence"])["result"]["stimulus"][
+                    "run"
+                ]
+            )
+            hosted["run"] = run
+            for job in hosted["jobs"]:
+                job["run"] = run
+        claim["evidence"] = f.store(doc)
+    with pytest.raises(ValueError, match=reason):
+        h.b._demonstrations(f.trust, h.source, f.now, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("profile", ["personal", "original"])
+def test_classifier_cannot_precede_signed_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    f = Fixture(tmp_path, monkeypatch)
+    if profile == "personal":
+        enable_personal(f)
+    keys = f.issue()
+    assert f.v.verify_packet(f.trust, f.binding, keys, f.now)
+    signed = f.t.instant(f.t.wire(keys["validation"])["payload"]["issued"])
+    keys["classification"] = f.sign(
+        "classification",
+        f.binding,
+        f.bodies["classification"],
+        issued=f.stamp(signed - timedelta(seconds=1)),
+    )
+    with pytest.raises(ValueError, match="classification predates validation"):
+        f.v.verify_packet(f.trust, f.binding, keys, f.now)

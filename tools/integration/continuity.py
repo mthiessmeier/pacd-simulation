@@ -22,6 +22,7 @@ def trial_hosted(run: Object, trial: int, *, head: str, tree: str, base: str) ->
     """Only the separate non-production trial can use this reader."""
     require(number(trial) and trial != REPOSITORY_ID, "invalid trial repository")
     _hosted(run, trial, event="pull_request", head=head, tree=tree, base=base)
+    require(len({base, head, tree, run["tested"]}) == 4, "ambiguous trial preview")
 
 
 def _hosted(run: Object, repository: int, *, event: str, head: str, tree: str, base: str) -> None:
@@ -123,6 +124,9 @@ def handoff(proof: Object) -> Object:
         and release["activation"] == "PR50_ACTIVATION_WINDOW_AVAILABLE"
         # The historical release predates the explicit authority flag.
         and release.get("authority_granted", False) is False
+        and release.get("exclusive_control", "closed") == "closed"
+        and release.get("holder") is None
+        and release.get("exclusive", False) is False
         and release["release_utc"] == release["utc"]
         and release["head"] == release["pr51_head"]
         and ack["acknowledged_release_utc"] == release["utc"]
@@ -176,7 +180,7 @@ def handoff(proof: Object) -> Object:
     )
 
 
-def _authorized_adoption(trust: Trust, record: Object, observed: datetime) -> None:
+def _authorized_adoption(trust: Trust, record: Object, observed: datetime) -> set[str]:
     """Replay the complete owner packet at its original decision time without granting authority."""
     # The owner verifier calls continuity for its initial scheduling snapshot.
     # Only owner-50 has an empty post history. Reject other packets before reentry.
@@ -215,6 +219,8 @@ def _authorized_adoption(trust: Trust, record: Object, observed: datetime) -> No
         and {j["id"] for j in run["jobs"]}.isdisjoint(j["id"] for j in record["hosted"]["jobs"]),
         "reused adoption hosted run or job",
     )
+    original = wire(_read(trust, data["continuity"]))["current"]
+    return set(original.values()) | {wire(_read(trust, key))["tip"] for key in original.values()}
 
 
 def _post(record: Object, base: str, main: str, *, adoption: bool = False) -> None:
@@ -352,7 +358,9 @@ def continuity(
         and adoption["tree"] == spec["deployment"]["tree"],
         "unadopted deployment",
     )
-    _authorized_adoption(trust, adoption, observed)
+    prior = _authorized_adoption(trust, adoption, observed)
+    require(prior.isdisjoint(used), "reused original owner custody")
+    used.update(prior)
     for index, pin in enumerate(post):
         summary = wire(_read(trust, pin))
         if index:

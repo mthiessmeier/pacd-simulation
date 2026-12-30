@@ -332,6 +332,8 @@ def test_trial_collector_needs_only_prior_installations(package: Package, tmp_pa
     trial = dict(
         owner=3705277,
         owner_type="User",
+        visibility="private",
+        private=True,
         repository="mthiessmeier/isolated-trial",
         repository_id=10001,
         number=44,

@@ -382,6 +382,7 @@ def verify_packet(trust: Trust, binding: Object, receipts: dict[str, bytes], now
         rehash(trust.vault, body["artifact"])
         reports.add(body["artifact"])
     require(len(reports) == 3, "shared review report")
+    require(issued["classification"] >= issued["validation"], "classification predates validation")
     verify_validation(trust, binding, bodies, issued)
     _attachments(trust, binding, bodies)
     return digest({r: hashlib.sha256(receipts[r]).hexdigest() for r in TECHNICAL})

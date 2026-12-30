@@ -124,13 +124,18 @@ Use the **same reviewed Apps** with four separate trial installations and
 no production access. Private Apps install on their owning account.
 Do not assume two repositories on one installation provide two grants.
 Start the owner's private trial repository at the reviewed #50 head, with
-its exact tree and workflow. Record the same trial PR, protected base,
+its exact tree and workflow. Verify both `private: true` and
+`visibility: private` in the initial trial pin and each complete settings
+snapshot. The only write collaborator in the production and trial
+inventories is the enrolled developer. Confirm that developer has push
+access before testing the updater restriction. Record the same trial PR, protected base,
 head, reviewer and trial installation through the strictly ordered denial,
 counted approval and withdrawal observations. Attempt both the owner and
 developer merges strictly after GitHub counts the latest-push approval and
 before withdrawal. Verify that the same tested preview, hosted run, jobs
 and App evidence check succeeded, no thread remains unresolved and the
-updater restriction refused each attempt. Retain distinct native events for
+updater restriction refused each attempt. Keep the alternate workflow,
+trial and adoption runs distinct. Reject reused jobs. Retain distinct native events for
 the probe, review, recovery and denial observations. Record production
 observations only after the protected production readback.
 Authority and recovery independently witness four successive states. First
@@ -206,8 +211,10 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    original authorization at its witnessed time. Match the independently
    collected canary baseline to every signed #50 test ID and the #51
    baseline to every signed canary test ID. Obtain new custody records
-   after the witnessed stop.
-   Reject reused hosted runs, jobs, review IDs or challenge nonces.
+   after the witnessed stop. A new label on an earlier custody record
+   cannot demonstrate fresh control. Compare the tips from initial approval,
+   commissioning and the new owner operation. Reject reused hosted runs,
+   jobs, review IDs or challenge nonces.
    The observation binds the exact PR and tested preview, independently
    acquired refs, custody, effective rules, approved review, successful
    hosted jobs, original collection, scope and challenge. Each review
@@ -228,9 +235,19 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    and failure sign the same request after the current session readback
    and restoration. Check the enrolled package and source before reserving
    any action. Stop at the earliest signature expiry, session deadline or
-   original trial grant deadline. Check again immediately before use. The
-   production step adopts the exact protected readback without installing
-   weaker or duplicate rules.
+   original trial grant deadline. Apply the same deadline to the final
+   canary arm transition, including the final journal check. The production
+   step adopts the exact protected readback without installing weaker or
+   duplicate rules.
+
+   Preserve the original commits, all archived parent comparisons and
+   every referenced edge blob in independent custody. The packaged
+   preparation, journal audit and #51 operator replay require these bytes.
+   Bind the controller's `retained_adoption` RPC to the trusted
+   `EvidenceService` reader. It must rehash the historical objects from its
+   protected vault and return the matching scope at each request. Check
+   before and after the administrative readback and again on validation.
+   A recorded scope digest cannot replace live inspection.
 
 ### Two reserved integrations
 
@@ -245,7 +262,11 @@ classification, validation, behavior, compatibility, architecture, authority
 and failure evidence, then separate `governance` and `workflow` decisions.
 The owner-controlled route must independently prove issuer and executor
 custody, actual counted approval, rollback, protections and denied bypass
-before dispatch. The verifier under review cannot authorize its own adoption.
+before dispatch. The signed owner packet alone cannot establish a successful
+trial. The independent operator must verify the full private trial dossier,
+removal, production grants and recovery before authorizing #50. The later
+commissioning check cannot retroactively satisfy this prerequisite.
+The verifier under review cannot authorize its own adoption.
 The route must already be independently installed and verified outside
 the candidate. If unavailable, remain in Stage 1.
 

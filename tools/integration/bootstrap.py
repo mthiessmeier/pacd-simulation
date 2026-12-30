@@ -64,6 +64,8 @@ class TrialCollector:
             spec["trial"],
             "owner",
             "owner_type",
+            "visibility",
+            "private",
             "repository",
             "repository_id",
             "number",
@@ -99,6 +101,8 @@ class TrialCollector:
                 trial,
                 owner=OWNER,
                 owner_type="User",
+                visibility="private",
+                private=True,
                 base_ref=MAIN,
                 policy=POLICY_HASH,
                 workflow=POLICY["workflow_sha256"],
@@ -332,6 +336,11 @@ def _baseline(backup: Object, spec: Object) -> None:
             spec["people"]["recovery"] not in found
             and spec["people"]["github_reviewer"] not in found,
             "unexpected personal collaborator",
+        )
+        same(
+            sorted(actor for actor, access in found.items() if access == "push"),
+            [spec["people"]["developer"]],
+            "unexpected or missing personal writer",
         )
     for role in ("administration",) if personal else ("administration", "recovery"):
         require(
@@ -809,7 +818,11 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     verify_completion(trust, source, request, signed)
     applied = _document(trust, source["evidence"]["protected-readback"]["evidence"])
     reviewed_run: Object | None = None
+    alternate_run: int | None = None
     if installations:
+        # Application and the final arm transition each need an unexpired
+        # grant. Historical replay supplies the recorded transition time.
+        require(now < instant(application_expiry(trust, request)), "expired personal commissioning")
         # Each claimed effect needs its own event, even across evidence groups.
         personal = _document(trust, request["personal_evidence"])
         probe = _document(trust, request["probe"])
@@ -862,6 +875,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
                     and number(attempt["run"]),
                     "missing alternative workflow challenge",
                 )
+                alternate_run = attempt["run"]
                 stimulus = dict(
                     **stimulus, workflow=path, workflow_sha256=fingerprint, run=attempt["run"]
                 )
@@ -941,6 +955,17 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
             ),
             "wrong commissioning observation",
         )
+    if installations:
+        if reviewed_run is None or alternate_run is None:
+            raise ValueError("missing trial workflows")
+        session = _document(trust, personal["continuity"])
+        adoption = _document(trust, session["post"][0])
+        runs = [adoption["pull_request"], adoption["hosted"], reviewed_run]
+        require(
+            len({alternate_run, *(run["run"] for run in runs)}) == 4, "reused trial workflow run"
+        )
+        jobs = [job["id"] for run in runs for job in run["jobs"]]
+        require(len(set(jobs)) == len(jobs), "reused trial hosted job")
     same(_document(trust, request["probe"])["head"], head, "different verifier trial")
 
 

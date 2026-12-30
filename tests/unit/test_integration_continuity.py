@@ -41,6 +41,9 @@ def test_closed_handoff_does_not_create_an_owner(profile: Fixture) -> None:
         "authority",
         "release-authority",
         "release-flag-type",
+        "release-held",
+        "retained-owner",
+        "still-exclusive",
         "closing-time",
         "suspended",
         "late",
@@ -68,6 +71,12 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         released["authority_granted"] = True
     if fault == "release-flag-type":
         released["authority_granted"] = 0
+    if fault == "release-held":
+        released["exclusive_control"] = "held"
+    if fault == "retained-owner":
+        released["holder"] = f.r.OWNER
+    if fault == "still-exclusive":
+        released["exclusive"] = True
     if fault == "closing-time":
         end["acknowledged_release_utc"] = end["utc"]
     if fault == "suspended":
@@ -520,3 +529,25 @@ def test_adoption_check_cannot_be_reissued(profile: Fixture) -> None:
     h.coordinator.arm(h.source, h.setup)
     with pytest.raises(ValueError, match="invalid or reused check"):
         h.c._fresh_identity(f.trust, h.log.history(), "published", "check", 4050)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("stage", ["commission", "owner-51"])
+@pytest.mark.parametrize("kind", ["coordination", "registry", "reservation"])
+def test_original_owner_witnesses_cannot_be_relabelled(
+    profile: Fixture, stage: str, kind: str
+) -> None:
+    f = profile
+    c = importlib.import_module("integration.continuity")
+    target = f.spec["deployment"]["revision"] if stage == "commission" else f.head
+    key = session(f, stage, target)
+    c.continuity(f.trust, key, stage=stage, main=f.base, target=target, now=f.now)
+    item = read(f, key)
+    adoption = read(f, item["post"][0])
+    observation = read(f, read(f, adoption["request"])["observation"])
+    old = read(f, observation["continuity"])["current"]
+    tip = read(f, old[kind])["tip"]
+    row = read(f, item["current"][kind])
+    item["current"][kind] = f.store(dict(row, tip=tip))
+    with pytest.raises(ValueError, match="reused original owner custody"):
+        c.continuity(f.trust, f.store(item), stage=stage, main=f.base, target=target, now=f.now)

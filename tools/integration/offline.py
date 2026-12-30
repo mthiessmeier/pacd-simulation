@@ -20,7 +20,7 @@ from .controller import (
     _verified_collection,
     recover,
 )
-from .inspection import compare, history, verify_integration
+from .inspection import compare, history, retained_adoption, verify_integration
 from .journal import Journal, _bytes, _direct
 from .owner import preflight
 from .personal import provision
@@ -207,11 +207,14 @@ def _personal(
                 require(not location.anchor.startswith(("//", "\\\\")), "network journal")
                 _direct(location)
             _canary(trust, git, observation, Journal(events, anchor, pin), prior[2])
+            retained_adoption(trust, _document(trust, observation["continuity"])["post"][0])
         else:
             require(prior is None, "unrelated canary journal")
         compare(git, observation, trust)
         return canonical(preflight(trust, request, datetime.now(UTC)))
     subject = preparation(trust, request, datetime.now(UTC))
+    proof = _document(trust, request["personal_evidence"])
+    retained_adoption(trust, _document(trust, proof["continuity"])["post"][0])
     return canonical(
         dict(
             mode="offline",
@@ -246,6 +249,10 @@ def _audit(
     journal = Journal(events, anchor, pin)
     state = recover(trust, journal)
     same(state["tip"], tip, "unexpected recovery checkpoint")
+    if "personal" in trust.config():
+        records = journal.history()
+        if records and records[0]["event"] == "canary-armed":
+            retained_adoption(trust, _adoption(trust, records[0]["record"]["source"]))
     result = dict(
         mode="offline",
         event=state["event"],
