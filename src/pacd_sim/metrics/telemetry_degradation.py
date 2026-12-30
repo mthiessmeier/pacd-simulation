@@ -122,6 +122,7 @@ def telemetry_degradation(
         for level in _LEVELS.values():
             slots = []
             observed: dict[str, dict[str, object]] = {}
+            unqualified = False
             for i in by_level[level]:
                 a, row = plan.attempts[i], rows[i]
                 basis = inputs.get(a.attempt_id)
@@ -147,6 +148,7 @@ def telemetry_degradation(
                     observed[fingerprint] = sample
                     reason = "verified_loss_point"
                 elif row["status"] == "COMPLETED":
+                    unqualified = True
                     reason = "unqualified_loss_or_measurement_profile"
                 slots.append(
                     {
@@ -164,6 +166,16 @@ def telemetry_degradation(
                         else None,
                     }
                 )
+            if not slots:
+                eligibility = "not_enrolled"
+            elif unqualified:
+                eligibility = "unqualified"
+            elif not observed:
+                eligibility = "unobserved"
+            elif len(observed) > 1:
+                eligibility = "discordant_repeats"
+            else:
+                eligibility = "observed"
             points.append(
                 {
                     "additional_delivery_loss_exact": level,
@@ -171,16 +183,10 @@ def telemetry_degradation(
                     "declared": len(slots),
                     "status_counts": dict(Counter(s["status"] for s in slots)),
                     "distinct_verified_results": len(observed),
-                    "eligibility": (
-                        "not_enrolled"
-                        if not slots
-                        else "unobserved"
-                        if not observed
-                        else "discordant_repeats"
-                        if len(observed) > 1
-                        else "observed"
-                    ),
-                    "observed": next(iter(observed.values())) if len(observed) == 1 else None,
+                    "eligibility": eligibility,
+                    "observed": next(iter(observed.values()))
+                    if eligibility == "observed"
+                    else None,
                     "change_from_nominal": None,
                 }
             )
