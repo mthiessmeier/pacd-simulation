@@ -60,6 +60,8 @@ The CAL-005 developmental rule classifies two distinct origins as materially con
 
 The existing sensor-fabric and outage inputs provide nine and zero deliveries respectively at the governed default seed. The source-fabric regression checks 2/3 events and 3/9 pairs. The outage retains all 18 opportunities. A changed physical reading or missing completion receipt withholds the projection. `tests/scenario/test_source_conflict.py` also checks both inclusive threshold endpoints and repeated references.
 
+Before releasing the assembled verification report, the CLI checks the same physical completion snapshot again. Withdrawing the receipt, raw events or episode summary during assembly yields an invalid result with no verified hashes, event sequence, sensor coverage or source conflict. Restoring the original files restores the original report. This check covers the release boundary only. It provides no lock on subsequent filesystem changes.
+
 ## Controlled loss study
 
 GEN-003 and R-EC-027 use a three-point passive-sensor loss grid. Prospectively enroll `diagnostic_sensor_fabric.yaml`, `diagnostic_sensor_half_delivery.yaml` and `diagnostic_sensor_outage.yaml` with the static review condition, controlled comparison mode and `diagnostic_sensing_evidence.yaml`. Retain all declared invocations and the plan digest. Read `pacd-sim metrics --plan PLAN --plan-sha256 DIGEST --telemetry-degradation`. Each numeric seed has its own curve. No confidence interval or population estimate is calculated.

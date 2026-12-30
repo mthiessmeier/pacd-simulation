@@ -38,7 +38,7 @@ from pacd_sim.reproducibility.receipts import (
     IDENTITY_ASSURANCE_SCOPE,
 )
 from pacd_sim.reproducibility.reportable import ReportableModeDenied
-from pacd_sim.reproducibility.verify import verify_run, verify_run_with_summary
+from pacd_sim.reproducibility.verify import verify_run_with_summary
 
 
 def _default_repo_root() -> Path:
@@ -415,7 +415,7 @@ def _diagnostic_command(arguments: argparse.Namespace) -> int:
 def _verify_command(arguments: argparse.Namespace) -> int:
     repository = _default_repo_root().resolve(strict=True)
     workspace = _resolve_diagnostic_workspace(repository, arguments.workspace_root)
-    result = verify_run(
+    result, material = verify_run_with_summary(
         arguments.run_dir,
         unit_validation=tuple(arguments.unit_validation) if arguments.unit_validation else None,
         workspace_root=workspace,
@@ -428,6 +428,11 @@ def _verify_command(arguments: argparse.Namespace) -> int:
         include_source_conflict=arguments.show_source_conflict,
     )
     payload = result.to_dict()
+    if result.valid and (
+        material is None or material.completion is None or not material.completion.current()
+    ):
+        result = result.withheld("Completion evidence changed before verification report release")
+        payload = result.to_dict()
     payload["status"] = "VERIFIED" if result.valid else "INVALID"
     _emit_json(payload)
     return 0 if result.valid else 1
