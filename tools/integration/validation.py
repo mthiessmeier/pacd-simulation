@@ -52,12 +52,15 @@ _HOOKS = (
 
 
 def _owner_projection(scope: Object, base: Object, current: Object) -> None:
-    """Keep #51's dated observations, history and generators identical to protected main.
+    """Check the final #51 projection independently of the seven dated owner views.
 
-    The same protected generator must then reproduce all seven views in each
-    isolated --check run. Never execute any generator inside the verifier.
+    The protected Git reader checks the ancestry and the underlying source bytes.
+    The archived version records bind each final Git blob to its vaulted SHA-256.
     """
     ledger = "status/REMAINING_SCOPE_RECONCILIATION.csv"
+    decisions = "status/DECISIONS.md"
+    handoff = "status/SESSION_HANDOFF.md"
+    note = "docs/work_orders/PR51_ENGINEERING_NOTE.md"
     views = {
         "status/OWNER_ACTIONS.md",
         "status/ACCEPTANCE_QUEUE.md",
@@ -77,16 +80,72 @@ def _owner_projection(scope: Object, base: Object, current: Object) -> None:
         "status/owner_history.json",
         "status/owner_status.json",
     }
-    if not (views | fixed | {ledger}) & edits:
+    # Apply even when the proposed history omits every engineering evidence edit.
+    records = views | {ledger, decisions, handoff, note, "status/owner_status.json"}
+    require(bool(edits), "empty owner projection")
+    if records.isdisjoint(base) and records.isdisjoint(current) and not (records | fixed) & edits:
         return
     require(
-        ledger in edits
-        and views <= current.keys()
+        views <= current.keys()
         and views <= base.keys()
         and fixed.isdisjoint(edits)
         and all(p in base and current.get(p) == base[p] for p in fixed),
         "incomplete or untrusted owner projection",
     )
+    # The clarified ledger and the proposed engineering ledger independently
+    # lack part of the required evidence. Only their reviewed join retains both.
+    clarified = "1054e6edf83ac08c057d577c9e1b89cfb1af8fe6"
+    governance = "a1e707e66f6e2d613628c3238301d352997c7df3"
+    prior = {
+        ledger: clarified,
+        decisions: governance,
+        handoff: "ec8b4e8212b7d92c4fb8e94602edaf96a412f93d",
+    }
+    for path, blob in prior.items():
+        same(base.get(path), ["100644", blob], "wrong protected evidence base")
+    require(note not in base, "historical note must be a distinct addition")
+    expected = {
+        ledger: (
+            "614115b35d0cfe86a27b119838a155f4f54cb979",
+            "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",
+        ),
+        decisions: (
+            governance,
+            "393e64e1036f7d651ade7e9ec027e6bbf95f0b1b97b68456c425ff5dce42a686",
+        ),
+        handoff: (
+            "295923755c9f54058d2d1463d8ec6450a6f90dd7",
+            "488a171b3246154b1f59576fa1cc3e27bb927016e2dbecbe32f405329cb432c8",
+        ),
+        note: (
+            "adac5100e2bf360afde0332cf497c3cbc2d84133",
+            "ad123add6cabff7f6ea2ed87a4383c385ed3222c2c4902de17110d07ec25d020",
+        ),
+    }
+    for path, (blob, content) in expected.items():
+        versions = [change for change in scope["changes"] if change["path"] == path]
+        require(bool(versions), "missing engineering evidence version")
+        final = versions[-1]
+        same(current.get(path), ["100644", blob], "wrong final engineering evidence")
+        same(
+            [versions[0].get("before"), *(final.get(k) for k in ("mode", "after", "sha256"))],
+            [prior.get(path), "100644", blob, content],
+            "wrong final engineering version",
+        )
+        if path == ledger:
+            require(len(versions) >= 2, "missing engineering ledger history")
+            engineering = "71c341dd736773b383aece30d60abb5dcc8abda5"
+            source = versions[-2]
+            same(
+                [*(source.get(k) for k in ("mode", "after", "sha256")), final.get("before")],
+                [
+                    "100644",
+                    engineering,
+                    "98d4a24fa8c201aa6da3ff6abe9edd9d714e833dfa8706212ccabd93a8cc7eba",
+                    engineering,
+                ],
+                "unreviewed engineering ledger input",
+            )
 
 
 def _tooling(trust: Trust, records: Object, inventory: Object) -> None:

@@ -1,5 +1,6 @@
 """A single human administrator still needs independently enforced service custody."""
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -370,5 +371,250 @@ def test_personal_trial_event_rejects_another_installation(personal: Fixture, ca
     proof["evidence"][case] = f.store(row)
     request["personal_evidence"] = f.store(proof)
     with pytest.raises(ValueError, match="unproven personal operation"):
+        h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
+
+
+def test_trial_precedes_production_and_binds_the_reviewed_tree(personal: Fixture) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    proof = read(f, request["personal_evidence"])
+    rollback = read(f, request["rollback"])
+    trial = proof["trial"]
+    assert trial["number"] == 314 and trial["owner"] == f.r.OWNER
+    assert trial["repository"].split("/")[0] == f.r.REPOSITORY.split("/")[0]
+    assert trial["base"] == f.spec["deployment"]["revision"] != request["main"]
+    assert trial["tree"] == f.spec["deployment"]["tree"]
+    for stage in ("before", "changed", "restored"):
+        image = read(f, rollback[stage])["image"]
+        assert image["main"] == trial["base"] == image["workflow"]["main"]
+        assert image["workflow"]["sha256"] == trial["workflow"]
+        assert image["tree"] == trial["tree"]
+    doc = read(f, h.source["evidence"]["recoverable-failure"]["evidence"])
+    assert read(f, doc["inventory"]) == trial
+    result = doc["result"]
+    assert result["before"] == result["after"] == result["recovered"] == trial["base"]
+    assert h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("role", ["authority", "recovery", "administration", "failure"])
+@pytest.mark.parametrize("delay", [0, 1])
+def test_preparation_signer_must_follow_current_owner_session(
+    personal: Fixture, role: str, delay: int
+) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    proof = read(f, request["personal_evidence"])
+    observed = f.t.instant(read(f, proof["continuity"])["observed_at"])
+    payload = read(f, request["approvals"][role])["payload"]
+    early = f.sign(
+        role,
+        payload["subject"],
+        payload["details"],
+        issued=f.stamp(observed - timedelta(seconds=delay)),
+    )
+    request["approvals"][role] = f.save(early.decode())
+    with pytest.raises(ValueError, match="stale attestation"):
+        h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("case", "fault"),
+    [
+        ("review-counted", "tie"),
+        ("review-withdrawn", "tie"),
+        ("review-withdrawn", "reversed"),
+        ("review-counted", "number"),
+        ("review-missing", "base_ref"),
+        ("review-missing", "base"),
+        ("review-withdrawn", "owner"),
+        ("review-missing", "repository_id"),
+        ("review-counted", "actor"),
+        ("review-withdrawn", "installation"),
+        ("review-counted", "head"),
+        ("review-withdrawn", "app"),
+    ],
+)
+def test_counted_review_requires_one_ordered_trial_pr(
+    personal: Fixture, case: str, fault: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    proof = read(f, request["personal_evidence"])
+    evidence = proof["evidence"]
+    row = read(f, evidence[case])
+    if fault in ("tie", "reversed"):
+        previous = (
+            "review-counted" if case == "review-withdrawn" and fault == "tie" else "review-missing"
+        )
+        row["observed_at"] = read(f, evidence[previous])["observed_at"]
+        reason = "stale or repeated personal observation"
+    else:
+        row["trial"][fault] = {
+            "number": 315,
+            "base_ref": "refs/heads/elsewhere",
+            "base": request["main"],
+            "head": f.head,
+        }.get(fault, 998)
+        reason = "unproven personal operation"
+    evidence[case] = f.store(row)
+    request["personal_evidence"] = f.store(proof)
+    with pytest.raises(ValueError, match=reason):
+        h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("stage", "fault", "reason"),
+    [
+        ("trial", "overlap", "wrong installation readback"),
+        ("trial", "wrong-app", "wrong installation readback"),
+        ("trial", "late", "installation witness out of order"),
+        ("removed", "missing", "unexpected evidence fields"),
+        ("removed", "premature", "invalid installation chronology"),
+        ("removed", "token", "wrong installation readback"),
+        ("removed", "unconfirmed", "wrong installation readback"),
+        ("removed", "recovery", "wrong installation readback"),
+        ("removed", "one-party", "unexpected evidence fields"),
+        ("production", "before", "invalid installation chronology"),
+        ("production", "chain", "wrong installation readback"),
+        ("production", "shared", "wrong installation readback"),
+        ("production", "unsealed", "wrong installation readback"),
+        ("production", "scope", "wrong installation readback"),
+        ("production", "different-main", "wrong installation readback"),
+        ("adopted", "borrowed", "unapproved test receipt"),
+        ("adopted", "late", "invalid installation chronology"),
+        ("adopted", "receipt", "wrong installation readback"),
+    ],
+)
+def test_sequential_grant_history_cannot_skip_revocation(
+    personal: Fixture, stage: str, fault: str, reason: str
+) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    proof = read(f, request["personal_evidence"])
+    steps = proof["grants"]
+    envelope = read(f, steps[stage])
+    row = read(f, envelope["observation"])
+    result = row["result"]
+    if fault == "overlap":
+        result["production_access"] = [f.r.REPOSITORY_ID]
+    elif fault == "wrong-app":
+        row["apps"]["recovery"] = 98
+    elif fault in ("late", "premature", "before"):
+        age = {"trial": 85, "removed": 71, "production": 67, "adopted": 43}[stage]
+        row["observed_at"] = f.stamp(f.now - timedelta(seconds=age))
+    elif fault == "token":
+        result["remaining_tokens"] = [802]
+    elif fault == "unconfirmed":
+        del result["denied_installations"]["executor"]
+    elif fault == "recovery":
+        row["recovery_interruptions"] = [802]
+    elif fault == "chain":
+        row["prior"] = steps["trial"]
+    elif fault == "shared":
+        result["active"]["executor"]["installation"] = 804
+    elif fault == "unsealed":
+        result["active"]["recovery"]["sealed"] = False
+    elif fault == "scope":
+        result["active"]["verifier"]["repositories"].append(request["trial"])
+    elif fault == "different-main":
+        result["main"] = request["main"]
+    elif fault == "receipt":
+        result["adoption"] = f.digest("unverified adoption")
+    elif fault not in ("one-party", "borrowed", "missing"):
+        pytest.fail(fault)
+    # Authenticate the contradictory native record. It must fail on its
+    # actual meaning before any later countersignature or link is checked.
+    envelope["observation"] = f.store(row)
+    for role, signed in envelope["signatures"].items():
+        signed["issued"] = row["observed_at"]
+        message = f.canonical(
+            dict(
+                kind="personal-installation-witness",
+                observation=envelope["observation"],
+                role=role,
+                principal=f.spec["people"][role],
+                issued=signed["issued"],
+            )
+        )
+        signed["signature"] = str(len(f.register))
+        f.register[signed["signature"]] = (f.spec["keys"][role], message)
+    if fault == "one-party":
+        del envelope["signatures"]["recovery"]
+    elif fault == "borrowed":
+        envelope["signatures"]["recovery"] = envelope["signatures"]["authority"]
+    if fault == "missing":
+        del steps[stage]
+    else:
+        steps[stage] = f.store(envelope)
+    if stage == "trial":
+        # Preserve the direct trial binding so the signed readback itself is tested.
+        subject = f.digest(
+            dict(trial=proof["trial"], grant=steps["trial"], protection=proof["protection"])
+        )
+        for name, pin in proof["evidence"].items():
+            proof["evidence"][name] = f.store(dict(read(f, pin), subject=subject))
+    request["personal_evidence"] = f.store(proof)
+    with pytest.raises(ValueError, match=reason):
+        h.b.preparation(f.trust, request, f.now)
+    assert not h.calls
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("cross-owner", "wrong personal trial owner"),
+        ("same-head", "wrong verifier trial observation"),
+        ("tied-probes", "missing, reordered or substituted trial evidence"),
+        ("reversed-probes", "missing, reordered or substituted trial evidence"),
+        ("future-merge", "different protected trial baseline"),
+        ("wrong-tree", "different protected trial baseline"),
+        ("wrong-workflow", "different protected trial baseline"),
+    ],
+)
+def test_trial_must_be_feasible_before_adoption(personal: Fixture, fault: str, reason: str) -> None:
+    f = personal
+    h = Harness(f)
+    request = read(f, h.source["preparation"])
+    rollback = read(f, request["rollback"])
+    if fault == "cross-owner":
+        rollback["repository"] = "example/isolated-trial"
+        for stage in ("before", "changed", "restored"):
+            snapshot = read(f, rollback[stage])
+            snapshot["repository"] = rollback["repository"]
+            rollback[stage] = f.store(snapshot)
+    elif fault in ("same-head", "tied-probes", "reversed-probes"):
+        probe = read(f, request["probe"])
+        rows = probe["observations"]
+        item = read(f, rows["replay"])
+        if fault == "same-head":
+            item["trial"]["number"] += 1
+        else:
+            other = "incomplete" if fault == "tied-probes" else "failed"
+            item["observed_at"] = read(f, rows[other])["observed_at"]
+        rows["replay"] = f.store(item)
+        request["probe"] = f.store(probe)
+    else:
+        snapshot = read(f, rollback["before"])
+        if fault == "future-merge":
+            snapshot["image"]["main"] = request["main"]
+        elif fault == "wrong-tree":
+            snapshot["image"]["tree"] = f.tree
+        else:
+            snapshot["image"]["workflow"]["main"] = request["main"]
+        rollback["before"] = f.store(snapshot)
+    request["rollback"] = f.store(rollback)
+    with pytest.raises(ValueError, match=reason):
         h.b.preparation(f.trust, request, f.now)
     assert not h.calls

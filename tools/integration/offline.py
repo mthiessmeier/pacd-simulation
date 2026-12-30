@@ -12,12 +12,12 @@ from pathlib import Path
 from .attest import canonical
 from .bootstrap import _document, preparation
 from .continuity import handoff
-from .controller import _bundle, recover
-from .inspection import compare, history
+from .controller import _bundle, _fresh_hosted, recover
+from .inspection import compare, history, verify_integration
 from .journal import Journal, _bytes, _direct
 from .owner import preflight
 from .personal import provision
-from .rules import MAIN, REPOSITORY, REPOSITORY_ID, render, require, verify_rules
+from .rules import MAIN, REPOSITORY, REPOSITORY_ID, Object, render, require, verify_rules
 from .scope import POLICY, POLICY_BYTES, POLICY_HASH, Git, digest, sha, transition
 from .trust import MAX_BYTES, TECHNICAL, Trust, fields, same, wire
 from .verify import verify_packet
@@ -84,6 +84,62 @@ def _reader(binary: str, expected: str, store: str) -> Git:
     return Git(program, database)
 
 
+def _canary(trust: Trust, git: Git, observation: Object, journal: Journal, tip: str) -> None:
+    """Replay the one real trial and the explicit stop before evaluating #51."""
+    require(sha(tip), "missing independent journal tip")
+    history = journal.history()
+    state = recover(trust, journal)
+    require(
+        len(history) >= 2
+        and state["tip"] == tip
+        and state["stopped"] is True
+        and history[-1]["event"] == "suspended"
+        and history[-1]["record"] == {"attempt": "revoke"}
+        and history[-2]["event"] == "verified"
+        and history[-2]["record"]["mode"] == "canary",
+        "missing suspended canary closeout",
+    )
+    verified = history[-2]
+    result = verified["record"]
+    session = _document(trust, observation["continuity"])
+    pins = session["post"]
+    require(type(pins) is list and len(pins) == 2, "incomplete owner baseline")
+    adoption, canary = (_document(trust, key) for key in pins)
+    for record in (adoption, canary):
+        verify_integration(git, record)
+    close = _document(trust, canary["receipt"])
+    same(_document(trust, close["journal"])["tip"], verified["digest"], "other verified event")
+    after = _document(trust, result["after"])
+    same(
+        [
+            result["pr"],
+            result["integrated"],
+            result["candidate"],
+            result["parents"],
+            result["tree"],
+            after["hosted"],
+        ],
+        [
+            canary["pr"],
+            observation["base"],
+            canary["head"],
+            canary["parents"],
+            observation["base_tree"],
+            canary["hosted"],
+        ],
+        "wrong protected canary",
+    )
+    same(
+        [canary["main"], canary["tree"]],
+        [observation["base"], observation["base_tree"]],
+        "wrong protected baseline",
+    )
+    _fresh_hosted(trust, history, observation["hosted"])
+    _fresh_hosted(trust, history, adoption["hosted"])
+    same(history, journal.history(), "changed prior canary journal")
+    same(state, recover(trust, journal), "changed prior journal status")
+
+
 def _personal(
     archive: str,
     action: str,
@@ -92,6 +148,7 @@ def _personal(
     ssh: str,
     vault: str,
     mirror: tuple[str, str] | None = None,
+    prior: tuple[str, str, str] | None = None,
 ) -> bytes:
     paths = [Path(p) for p in (enrollment, ssh, vault)]
     require(
@@ -108,7 +165,18 @@ def _personal(
         if mirror is None:
             raise ValueError("missing independent mirror")
         git = _reader(mirror[0], trust.config()["git"], mirror[1])
-        compare(git, _document(trust, request["observation"]))
+        observation = _document(trust, request["observation"])
+        if observation["number"] == 51:
+            if prior is None:
+                raise ValueError("missing canary journal")
+            events, anchor = Path(prior[0]), Path(prior[1])
+            for location in (events, anchor):
+                require(not location.anchor.startswith(("//", "\\\\")), "network journal")
+                _direct(location)
+            _canary(trust, git, observation, Journal(events, anchor, pin), prior[2])
+        else:
+            require(prior is None, "unrelated canary journal")
+        compare(git, observation, trust)
         return canonical(preflight(trust, request, datetime.now(UTC)))
     subject = preparation(trust, request, datetime.now(UTC))
     return canonical(
@@ -205,6 +273,28 @@ def main(archive_sha256: str, arguments: list[str]) -> None:
             case ["owner-preflight", enrollment, pin, ssh, vault, binary, store]:
                 data = _personal(
                     archive_sha256, "owner-preflight", enrollment, pin, ssh, vault, (binary, store)
+                )
+            case [
+                "owner-preflight",
+                enrollment,
+                pin,
+                ssh,
+                vault,
+                binary,
+                store,
+                ledger,
+                witness,
+                tip,
+            ]:
+                data = _personal(
+                    archive_sha256,
+                    "owner-preflight",
+                    enrollment,
+                    pin,
+                    ssh,
+                    vault,
+                    (binary, store),
+                    (ledger, witness, tip),
                 )
             case ["personal-preparation", enrollment, pin, ssh, vault]:
                 data = _personal(

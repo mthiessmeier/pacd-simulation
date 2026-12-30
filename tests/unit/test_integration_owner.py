@@ -34,7 +34,6 @@ class OwnerWorld(Fixture):
         details, effective = rules(self.r)
         self.observation.update(
             number=number,
-            continuity=session(self, f"owner-{number}", self.head),
             author=self.r.OWNER,
             pusher=self.r.OWNER,
             head_ref=f"refs/heads/codex/{branch}-20261222",
@@ -64,6 +63,7 @@ class OwnerWorld(Fixture):
             early_history=self.owner.EARLY[number],
         )
         self.inventories(number)
+        self.observation["continuity"] = session(self, f"owner-{number}", self.head)
         preview = self.preview(self.base, self.head, self.tree)
         self.observation.update(
             merge_commit=preview, hosted=self.run("pull_request", self.head, preview)
@@ -672,7 +672,29 @@ def test_owner_capture_rejects_unverified_inputs(
 
 
 @pytest.mark.parametrize(
-    "fault", ["valid", "snapshot", "generator", "view", "base", "history", "stale"]
+    "fault",
+    [
+        "valid",
+        "snapshot",
+        "generator",
+        "view",
+        "base",
+        "history",
+        "omitted",
+        "ledger-base",
+        "ledger-input",
+        "ledger-history-base",
+        "ledger-reverted",
+        "ledger-version",
+        "ledger-digest",
+        "ledger-inventory",
+        "lost-note",
+        "changed-note",
+        "governance-only",
+        "engineering-only",
+        "different-base-handoff",
+        "decision-log",
+    ],
 )
 def test_derived_queue_projection_requires_exact_ledger_only_delta(
     tmp_path: Path,
@@ -683,6 +705,9 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
     validate = importlib.import_module("integration.validation")
     snapshot = "status/owner_status.json"
     ledger = "status/REMAINING_SCOPE_RECONCILIATION.csv"
+    handoff = "status/SESSION_HANDOFF.md"
+    decisions = "status/DECISIONS.md"
+    note = "docs/work_orders/PR51_ENGINEERING_NOTE.md"
     names = [
         snapshot,
         ledger,
@@ -701,14 +726,105 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
         "status/CONTROL_ASSURANCE.md",
     ]
     base = {p: ["100644", f.digest(p)[:40]] for p in names}
+    base[ledger][1] = "1054e6edf83ac08c057d577c9e1b89cfb1af8fe6"
+    base[handoff] = ["100644", "ec8b4e8212b7d92c4fb8e94602edaf96a412f93d"]
+    base[decisions] = ["100644", "a1e707e66f6e2d613628c3238301d352997c7df3"]
     current = copy.deepcopy(base)
-    current[ledger][1] = f.head
-    current["status/ACCEPTANCE_QUEUE.csv"][1] = f.tree
-    scope = dict(changes=[dict(path=ledger), dict(path="status/ACCEPTANCE_QUEUE.csv")])
+    changes: list[Document] = []
+    scope = dict(changes=changes)
+
+    def change(path: str, blob: str, content: str) -> None:
+        changes.append(
+            dict(
+                path=path,
+                mode="100644",
+                before=current[path][1] if path in current else None,
+                after=blob,
+                sha256=content,
+            )
+        )
+        current[path] = ["100644", blob]
+
+    # The dated views are identical for the correct join and the reversion.
+    change(
+        ledger,
+        "71c341dd736773b383aece30d60abb5dcc8abda5",
+        "98d4a24fa8c201aa6da3ff6abe9edd9d714e833dfa8706212ccabd93a8cc7eba",
+    )
+    change(
+        ledger,
+        "614115b35d0cfe86a27b119838a155f4f54cb979",
+        "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",
+    )
+    change(
+        decisions,
+        "26268991f3d70adc16e080c5688e7af7caa18dd6",
+        "589372ec6be67c990eabbaaad46345072251a8f6b835fea46dc95a152f204ab6",
+    )
+    change(
+        decisions,
+        base[decisions][1],
+        "393e64e1036f7d651ade7e9ec027e6bbf95f0b1b97b68456c425ff5dce42a686",
+    )
+    change(
+        handoff,
+        "51018351054c8e58e9758fa06ed080cf317f461c",
+        "7ea7122506970dfc58ad0341ac820069f4dc2b69614dce55ca6db4782cdeeaf6",
+    )
+    change(
+        handoff,
+        "295923755c9f54058d2d1463d8ec6450a6f90dd7",
+        "488a171b3246154b1f59576fa1cc3e27bb927016e2dbecbe32f405329cb432c8",
+    )
+    change(
+        note,
+        "adac5100e2bf360afde0332cf497c3cbc2d84133",
+        "ad123add6cabff7f6ea2ed87a4383c385ed3222c2c4902de17110d07ec25d020",
+    )
     if fault == "snapshot":
         current[snapshot][1] = f.head
-    if fault == "stale":
-        scope["changes"].pop(0)
+    if fault == "omitted":
+        changes[:] = [dict(path="README.md")]
+        current = copy.deepcopy(base)
+    if fault == "ledger-base":
+        base[ledger][1] = "a5ad265fa7386ee4c49b5eef2d5ee5f01af8fed0"
+    if fault == "ledger-input":
+        changes[0]["sha256"] = f.digest("unreviewed engineering source")
+    if fault == "ledger-history-base":
+        changes[0]["before"] = f.head
+    if fault == "ledger-reverted":
+        change(
+            ledger,
+            base[ledger][1],
+            "71d6ef3db8120be75f4609e98879b3bbd911a17705114ee2c234804f0b14d2ea",
+        )
+    if fault == "ledger-version":
+        changes[1]["after"] = base[ledger][1]
+    if fault == "ledger-digest":
+        changes[1]["sha256"] = f.digest("substitute")
+    if fault == "ledger-inventory":
+        current[ledger] = base[ledger]
+    if fault == "lost-note":
+        changes.pop()
+        del current[note]
+    if fault == "changed-note":
+        change(
+            note,
+            "1f162449d7a63aed50530cddedff1041cbb5cfc5",
+            "4ad92c93333feceb62e995eb3e85ce77ad335f91789e11a86fd5c786fc9b70e1",
+        )
+    if fault == "governance-only":
+        change(
+            handoff,
+            base[handoff][1],
+            "81707139284ff74891ac9c84b27c9a7ca44ed72d3c5a48e7368224a87a2e9d41",
+        )
+    if fault == "engineering-only":
+        change(handoff, changes[4]["after"], changes[4]["sha256"])
+    if fault == "different-base-handoff":
+        base[handoff][1] = f.head
+    if fault == "decision-log":
+        change(decisions, changes[2]["after"], changes[2]["sha256"])
     if fault == "generator":
         current["tools/owner_queue.py"][1] = f.head
     if fault == "view":
@@ -716,7 +832,7 @@ def test_derived_queue_projection_requires_exact_ledger_only_delta(
     if fault == "base":
         del base["status/ACCEPTANCE_QUEUE.md"]
     if fault == "history":
-        scope["changes"].append(dict(path="status/owner_history.json"))
+        changes.append(dict(path="status/owner_history.json"))
     if fault == "valid":
         assert validate._owner_projection(scope, base, current) is None
     else:

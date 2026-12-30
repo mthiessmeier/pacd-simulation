@@ -27,6 +27,7 @@ from .controller import (
     _witness,
     recover,
 )
+from .inspection import verify_integration
 from .journal import Journal, _bytes, _direct, _new
 from .owner import _subject as _owner_subject
 from .rules import ATTESTED, MAIN, REPOSITORY_ID, Object, number, require
@@ -215,6 +216,20 @@ def _active_main(trust: Trust, git: Git, main: str) -> None:
     )
     target = git.read("rev-parse", "--verify", MAIN + "^{commit}").decode().strip()
     require(target == main and oid(target), "unapproved main")
+    spec = trust.config()
+    if "personal" in spec:
+        prior = POLICY["workflow_predecessor"]["base"]
+        head = spec["deployment"]["revision"]
+        verify_integration(
+            git,
+            dict(
+                main=main,
+                parents=[prior, head],
+                base=prior,
+                head=head,
+                tree=spec["deployment"]["tree"],
+            ),
+        )
     same(
         dict(main=target, path=POLICY["workflow"], sha256=_workflow(git, target)),
         adopted_workflow(main),

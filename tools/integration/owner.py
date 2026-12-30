@@ -436,6 +436,16 @@ def _subject(trust: Trust, key: str, now: datetime) -> tuple[Object, tuple[str, 
     # Measure initial scheduling at the challenge. Independent live re-reads
     # are due again after validation, inside the much shorter decision window.
     continuity(trust, data["continuity"], stage=f"owner-{n}", main=base, target=head, now=issued)
+    if n == 51:
+        previous = _document(trust, data["continuity"])["post"]
+        prior_runs = [_document(trust, ref) for ref in previous]
+        same(prior_runs[-1]["tree"], data["base_tree"], "contradictory canary tree")
+        used_jobs = {job["id"] for row in prior_runs for job in row["hosted"]["jobs"]}
+        require(
+            data["hosted"]["run"] not in {row["hosted"]["run"] for row in prior_runs}
+            and used_jobs.isdisjoint(job["id"] for job in data["hosted"]["jobs"]),
+            "reused prior hosted evidence",
+        )
     _history(trust, data, scope)
     legacy = _base_collection(trust, data["base_collection"], scope)
     _collection(legacy, scope["base_tests"])
@@ -548,6 +558,7 @@ def _technical(
                 details=digest({k: v for k, v in body.items() if k != "artifact"}),
             ),
         )
+    require(issued["classification"] >= issued["validation"], "classification predates validation")
     _verify_validation(trust, binding, bodies, issued, legacy)
     for role in controls:
         raw = _receipt(trust, keys[role])

@@ -157,7 +157,31 @@ class Harness:
         else:
             backup = f.store(original)
         trial_image = {**original, "repository_id": trial}
-        trial_name = "example/isolated-trial"
+        trial_name = (
+            "mthiessmeier/isolated-trial" if "personal" in spec else "example/isolated-trial"
+        )
+        offset = 30 if "personal" in spec else 0
+        identity: dict[str, Any] = {}
+        if "personal" in spec:
+            identity = dict(
+                owner=f.r.OWNER,
+                owner_type="User",
+                repository=trial_name,
+                repository_id=trial,
+                number=314,
+                base_ref=f.r.MAIN,
+                base=spec["deployment"]["revision"],
+                tree=spec["deployment"]["tree"],
+                head="4" * 40,
+                policy=f.s.POLICY_HASH,
+                workflow=f.s.POLICY["workflow_sha256"],
+                archive=f.trust.archive_sha256,
+                epoch=1,
+                actor=spec["people"]["github_reviewer"],
+                app=71,
+                installation=801,
+            )
+            f.store(identity)
         details, effective = self.rules()
         for row in details:
             row["source"] = trial_name
@@ -170,6 +194,12 @@ class Harness:
                 row["ruleset_id"] += 100
             state = f.observation["custody"]["personal"]
             trial_image.update(
+                owner=f.r.OWNER,
+                owner_type="User",
+                trial=identity,
+                main=identity["base"],
+                tree=identity["tree"],
+                workflow=dict(original["workflow"], main=identity["base"]),
                 personal=dict(
                     installations=TRIAL_INSTALLATIONS,
                     repositories=[trial],
@@ -204,7 +234,7 @@ class Harness:
                     dict(
                         stage=stage,
                         repository=trial_name,
-                        observed_at=f.stamp(f.now - timedelta(seconds=age)),
+                        observed_at=f.stamp(f.now - timedelta(seconds=age + offset)),
                         image=image,
                     )
                 )
@@ -226,14 +256,17 @@ class Harness:
         )
 
         def observe(case: str) -> bytes:
+            age = 56
+            if "personal" in spec:
+                age = {"complete": 90, "failed": 89, "incomplete": 88, "replay": 87}[case]
             record: bytes = f.canonical(
                 dict(
                     repository_id=trial,
                     head="4" * 40,
-                    observed_at=f.stamp(f.now - timedelta(seconds=56)),
+                    observed_at=f.stamp(f.now - timedelta(seconds=age)),
                     app=10,
                     **(
-                        {"installation": TRIAL_INSTALLATIONS["verifier"]}
+                        {"installation": TRIAL_INSTALLATIONS["verifier"], "trial": identity}
                         if "personal" in spec
                         else {}
                     ),
@@ -264,14 +297,14 @@ class Harness:
                 f.trust,
                 trial,
                 "4" * 40,
-                f.now - timedelta(seconds=60),
+                f.now - timedelta(seconds=60 + offset),
                 observe,
-                lambda: f.now - timedelta(seconds=55),
+                lambda: f.now - timedelta(seconds=55 + offset),
             )
         )
         request = dict(main=f.base, trial=trial, backup=backup, rollback=rollback, probe=probe)
         if "personal" in spec:
-            request["personal_evidence"] = personal_evidence(f, request)
+            request["personal_evidence"] = personal_evidence(f, request, identity)
         subject = dict(
             kind="bootstrap-preparation",
             repository_id=f.r.REPOSITORY_ID,
@@ -344,6 +377,14 @@ class Harness:
         prepared = self.preparation(trial)
         request = f.t.wire((f.vault / prepared).read_bytes())
         rollback = f.t.wire((f.vault / request["rollback"]).read_bytes())
+        trial_main = f.base
+        trial_inventory = inventory
+        trial_age = 45
+        if "personal" in f.spec:
+            proof = f.t.wire((f.vault / request["personal_evidence"]).read_bytes())
+            trial_main = proof["trial"]["base"]
+            trial_inventory = f.digest(proof["trial"])
+            trial_age = 75
 
         def record(name: str, actor: str, operation: str, target: int, **result: Any) -> None:
             claims[name] = dict(
@@ -351,11 +392,11 @@ class Harness:
                 observed=True,
                 evidence=f.store(
                     dict(
-                        inventory=inventory,
+                        inventory=trial_inventory if target == trial else inventory,
                         demonstration=name,
                         event=f.digest(name),
                         observed_at=f.stamp(
-                            f.now - timedelta(seconds=45 if target == trial else 15)
+                            f.now - timedelta(seconds=trial_age if target == trial else 15)
                         ),
                         repository_id=target,
                         principal=(people | apps)[actor],
@@ -494,8 +535,8 @@ class Harness:
                 reason=reason,
                 allowed=False,
                 permits=0,
-                before=f.base,
-                after=f.base,
+                before=trial_main,
+                after=trial_main,
                 **extra,
             )
 
@@ -636,7 +677,7 @@ class Harness:
             dict(interrupted=True, durable_reservation=True),
             "suspended",
             audit_event=f.digest("recoverable-failure"),
-            recovered=f.base,
+            recovered=trial_main,
             retries=0,
             resume=False,
         )

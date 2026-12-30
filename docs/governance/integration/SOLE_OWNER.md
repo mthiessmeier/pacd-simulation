@@ -43,6 +43,9 @@ grant remains valid within its scope. No blanket approval is requested.
    under the standing engineering grant in the reserved route. Withhold any
    new reserved effect for separate disposition. Preserve the original
    scheduling release. Neither the old grant nor this checklist claims a lock.
+   Leave automatic integration suspended after #51. If you later want to
+   resume, decide a separately reviewed baseline transition that preserves
+   the consumed canary, prior reservations and the complete journal.
 
 The owner does not need to run suites, generate keys in chat, author an
 approval of their own PR or act as an additional engineer. A separate
@@ -107,11 +110,18 @@ Distinct names or hashes alone cannot prove isolation.
 Use the **same reviewed Apps** with four separate trial installations and
 no production access. Private Apps install on their owning account.
 Do not assume two repositories on one installation provide two grants.
-An isolated operator can stage trial-only installation first, retain
-native signed observations, revoke and verify removal, then enroll new
-production-only installations. Prove the actual IDs, unchanged App identities,
+Start the owner's private trial repository at the reviewed #50 head, with
+its exact tree and workflow. Record the same trial PR, protected base,
+head, reviewer and trial installation through the strictly ordered denial,
+counted approval and withdrawal observations. The new production merge
+commit is measured later. Retain native records in separate custody.
+Authority and recovery independently witness four successive states. First
+record trial-only grants before the tests. After the trial restore, revoke
+them and prove complete removal. Then establish production-only grants on
+the original main. Finally verify those grants again on the actual adoption
+merge. Check all four installation IDs in each environment, App identities,
 ordering, current permissions and freshness. Reconstruct the normalized
-trial witnesses from the retained native data under independent observation.
+witnesses from the retained native data under independent observation.
 Protect existing production access and recovery throughout any transition.
 If separate installation custody, recovery, timing or the actual protected
 trial cannot be demonstrated, hold deployment. Do not expand visibility or
@@ -150,10 +160,14 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    digest, role receipt digests and separate decision pairs in `observation`,
    `receipts` and `decisions`. See the [verifier](../../../tools/integration/owner.py)
    and [negative cases](../../../tests/unit/test_integration_owner.py).
+   For #51 append `LEDGER WITNESS TIP` from the independently witnessed,
+   suspended controller. Replay the complete canary journal through its
+   verified closeout and explicit stop. Check both merge objects, ordered
+   parents and trees in the mirror and require fresh run and job IDs.
    The observation binds the exact PR and tested preview, independently
    acquired refs, custody, effective rules, approved review, successful
    hosted jobs, original collection, scope and challenge. Each review
-   follows validation. Both the owner and recovery signer independently
+   and classification follow validation. Both owner and recovery independently
    confirm each decision and a new readback after validation. The challenge
    window stays at 3,600 seconds and live decisions at 120 seconds. A change
    invalidates the packet. No run may borrow a prior gate or omit a skip.
@@ -166,7 +180,8 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    the reversible test. Add only the main creation restriction, observe the
    effective change and restore the exact protected baseline. Verify nine
    reviewer and recovery witnesses. Administration, recovery, authority
-   and failure sign the same request. The production step adopts the exact
+   and failure sign the same request after the current session readback
+   and restoration. The production step adopts the exact
    protected readback without installing weaker or duplicate rules.
 
 ### Two reserved integrations
@@ -189,8 +204,12 @@ For **#51**, wait for verified #50 adoption and the separate useful canary.
 Keep both post-merge records with witnessed journal and registry references,
 parents, tested trees and fresh push runs. Refresh the feature using protected
 main, retaining the published engineering line. Preserve the signed decision
-log and move the distinct historical engineering note intact to the work-order
-history. Combine both handoffs. The [owner queue](../../../tools/owner_queue.py)
+log and move the distinct historical engineering section intact, including
+its heading and final newline, to `docs/work_orders/PR51_ENGINEERING_NOTE.md`.
+Retain the complete protected handoff, one additional LF and the complete
+published engineering handoff in that order. Append the observation-quality
+README section after the protected text. Preserve earlier scanner locations.
+The [owner queue](../../../tools/owner_queue.py)
 reconstructs the exact reviewed 69-row evidence delta and six clarification
 rows from their original Git inputs. Keep the owner snapshot, original
 criteria, 46 accepted rows, 293 outstanding requirements and all historical
@@ -198,6 +217,12 @@ failures intact. Verify all seven views and rerun the complete contract.
 The `retired` decision covers only the archived, withdrawn workflow.
 The `routine` decision applies only to the bounded engineering effects.
 A new workflow or another reserved matter cannot travel on this route.
+An owner merge changes the base outside the controller. Keep the stop in
+force. This package provides no import of that new baseline. Resumption
+requires an independently witnessed and reviewed transition reconciling
+the new main, tested tree and complete collection with all prior history.
+Never restart the journal, replace the enrollment to escape a hold or
+repeat the consumed canary.
 
 For each operation the independent owner service must repeat inspection on
 current Git and GitHub data. It must atomically consume a repository-wide

@@ -3,11 +3,13 @@
 import importlib
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from .integration_fixtures import Fixture
-from .integration_personal_fixtures import enable_personal, past, session
+from .integration_personal_fixtures import PersonalStore, enable_personal, past, session
+from .test_integration_controller import Harness
 from .test_integration_owner import OwnerWorld
 from .test_integration_validation import read
 
@@ -223,3 +225,129 @@ def test_provisioning_is_inert(profile: Fixture) -> None:
             )[role]
         ]
     assert plan["required_rules"] == profile.r.templates()
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["retired", "duplicate", "target", "closeout"])
+def test_resealed_custody_tips(profile: Fixture, fault: str) -> None:
+    f = profile
+    c = importlib.import_module("integration.continuity")
+    head = "3" * 40 if fault == "target" else f.head
+    item = read(f, session(f, "owner-51", head))
+    current = item["current"]
+    for kind, key in current.items():
+        row = read(f, key)
+        if fault == "duplicate":
+            row["tip"] = f.digest("one")
+        if fault == "retired":
+            row["tip"] = f.digest("first")
+        if fault == "closeout" and kind == "registry":
+            row["tip"] = f.digest("88journal")
+        current[kind] = f.store(row)
+    error = {"target": "wrong commissioning canary", "closeout": "reused verified tip"}
+    with pytest.raises(ValueError, match=error.get(fault, "retired or reused custody tip")):
+        c.continuity(f.trust, f.store(item), stage="owner-51", main=f.base, target=head, now=f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["tree", "run", "job"])
+def test_current_and_prior_receipts_must_agree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, 51)
+    obs = f.observation
+    error = "reused prior hosted evidence"
+    if fault == "tree":
+        before = obs["base_tree"]
+        obs["base_tree"] = "4" * 40
+        obs["continuity"] = session(f, "owner-51", f.head)
+        obs["base_tree"] = before
+        error = "contradictory canary tree"
+    if fault == "run":
+        obs["hosted"]["run"] = 910
+        for job in obs["hosted"]["jobs"]:
+            job["run"] = 910
+    if fault == "job":
+        obs["hosted"]["jobs"][0]["id"] = 911
+    with pytest.raises(ValueError, match=error):
+        f.owner._subject(f.trust, f.store(obs), f.now)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["tree", "base", "head"])
+def test_mirror_must_prove_adoption(profile: Fixture, fault: str) -> None:
+    f = profile
+    service = importlib.import_module("integration.service")
+    service._active_main(f.trust, f.git, f.base)
+    assert isinstance(f.git, PersonalStore)
+    original = f.git.adoption[fault]
+    f.git.adoption[fault] = ("6" if original[0] != "6" else "7") * 40
+    assert f.git.adoption[fault] != original
+    with pytest.raises(ValueError, match="different closeout"):
+        service._active_main(f.trust, f.git, f.base)
+
+
+@pytest.mark.negative
+def test_classification_cannot_predate_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = OwnerWorld(tmp_path, monkeypatch, 50)
+    request = f.request()
+    receipts = request["receipts"]
+    msg = read(f, receipts["classification"])["payload"]
+    issued = f.stamp(f.now - timedelta(seconds=7))
+    receipts["classification"] = f.save(
+        f.sign("classification", f.binding, msg["details"], issued=issued).decode()
+    )
+    with pytest.raises(ValueError, match="classification predates validation"):
+        f.owner.preflight(f.trust, request, f.now)
+
+
+def test_reserved_operation_needs_the_verified_and_suspended_canary(profile: Fixture) -> None:
+    f = profile
+    h = Harness(f)
+    h.execute()
+    assert h.coordinator.finish() == h.integrated_sha
+    verify = importlib.import_module("integration.offline")._canary
+    assert isinstance(f.git, PersonalStore)
+    first: dict[str, Any] = dict(
+        f.git.adoption, main=f.base, hosted=dict(run=900, jobs=[dict(id=901)])
+    )
+    first["parents"] = [first["base"], first["head"]]
+    last = dict(h.after, base=f.base)
+    verified = h.log.status()["tip"]
+
+    def observe(tip: str) -> dict[str, Any]:
+        post = [
+            f.store(first),
+            f.store(dict(last, receipt=f.store(dict(journal=f.store(dict(tip=tip)))))),
+        ]
+        return dict(
+            continuity=f.store(dict(post=post)),
+            base=h.integrated_sha,
+            base_tree=f.tree,
+            hosted=dict(run=920, jobs=[dict(id=921)]),
+        )
+
+    class Reader:
+        def read(self, *args: str) -> bytes:
+            if args == ("cat-file", "commit", h.integrated_sha):
+                return f"tree {f.tree}\nparent {f.base}\nparent {f.head}\n\nTest\n".encode()
+            if args == ("rev-parse", "--verify", f.head + "^{tree}"):
+                return f.tree.encode()
+            return f.git.read(*args)
+
+    obs = observe(verified)
+    git = Reader()
+    with pytest.raises(ValueError, match="missing suspended canary"):
+        verify(f.trust, git, obs, h.log, verified)
+    h.coordinator.suspend()
+    closed = h.log.status()["tip"]
+    verify(f.trust, git, obs, h.log, closed)
+    with pytest.raises(ValueError, match="missing suspended canary"):
+        verify(f.trust, git, obs, h.log, verified)
+    with pytest.raises(ValueError, match="other verified event"):
+        verify(f.trust, git, observe(closed), h.log, closed)
+    with pytest.raises(ValueError, match="reused hosted"):
+        verify(f.trust, git, dict(obs, hosted=f.observation["hosted"]), h.log, closed)
+    assert h.calls == ["publish", "merge", "record"]

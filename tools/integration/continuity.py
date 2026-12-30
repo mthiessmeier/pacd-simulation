@@ -173,7 +173,8 @@ def continuity(
 ) -> None:
     """Check a private observation within the signed preparation or reserved packet."""
     spec = trust.config()
-    proof = handoff(wire(_read(trust, spec["personal"]["handoff"])))
+    historical = wire(_read(trust, spec["personal"]["handoff"]))
+    proof = handoff(historical)
     row = wire(_read(trust, key))
     active = fields(row["current"], "coordination", "registry", "reservation")
     observed = instant(row["observed_at"])
@@ -211,9 +212,22 @@ def continuity(
     )
     # Keep the underlying private records and their bindings. These are
     # observations, never a lock. Recheck the latest tips outside this process.
+    used = {
+        *proof["registries"],
+        proof["released"],
+        proof["closed"],
+        proof["handoff"],
+        *active.values(),
+    }
+    for label in ("engineering", "governance"):
+        for old in historical[label]:
+            used.add(old["sha256"])
+            if sha(old.get("registry_tip")):
+                used.add(old["registry_tip"])
     for kind, address in active.items():
         record = wire(_read(trust, address))
-        require(sha(record["tip"]), "unverified current tip")
+        require(sha(record["tip"]) and record["tip"] not in used, "retired or reused custody tip")
+        used.add(record["tip"])
         same(
             record,
             dict(
@@ -257,6 +271,11 @@ def continuity(
             _post(summary, adoption["main"], main)
             require(
                 summary["pr"] >= spec["first_pr"]
+                and {summary["head"], summary["main"], summary["tree"]}.isdisjoint(
+                    {target, predecessor, adoption["head"], adoption["main"], adoption["tree"]}
+                )
+                and target
+                not in (predecessor, adoption["head"], adoption["main"], adoption["tree"])
                 and summary["hosted"]["run"] != adoption["hosted"]["run"]
                 and not {j["id"] for j in summary["hosted"]["jobs"]}.intersection(
                     j["id"] for j in adoption["hosted"]["jobs"]
@@ -287,7 +306,10 @@ def continuity(
         )
         for name in ("journal", "registry"):
             close = wire(_read(trust, witness[name]))
-            require(sha(close["tip"]), "missing verified tip")
+            require(
+                sha(close["tip"]) and close["tip"] not in used, "missing or reused verified tip"
+            )
+            used.add(close["tip"])
             same(
                 close,
                 dict(

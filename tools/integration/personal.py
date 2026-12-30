@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
+from . import attest
 from .attest import canonical
 from .continuity import continuity
 from .rules import (
+    MAIN,
     OWNER,
+    REPOSITORY,
     REPOSITORY_ID,
     Object,
     _normalize,
@@ -215,6 +219,7 @@ def protected_trial(
     repository: str,
     trial: int,
     installations: Object,
+    trial_pr: Object,
     backup: Object,
     before: Object,
     changed: Object,
@@ -228,6 +233,16 @@ def protected_trial(
     """
     apps = spec["apps"]
     baseline = before["image"]
+    owner, name = repository.split("/")
+    require(
+        owner == REPOSITORY.split("/")[0]
+        and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", name) is not None
+        and not name.endswith((".", ".git"))
+        and repository.casefold() != REPOSITORY.casefold(),
+        "wrong personal trial owner",
+    )
+    revision = spec["deployment"]["revision"]
+    require(revision != backup["main"], "trial cannot use the production merge")
     ids = _verify_repository(
         apps["verifier"], apps["executor"], baseline["rulesets"], baseline["effective"], repository
     )
@@ -236,6 +251,12 @@ def protected_trial(
     expected = dict(
         backup,
         repository_id=trial,
+        owner=OWNER,
+        owner_type="User",
+        trial=trial_pr,
+        main=revision,
+        tree=spec["deployment"]["tree"],
+        workflow=dict(main=revision, path=POLICY["workflow"], sha256=POLICY["workflow_sha256"]),
         personal=dict(
             repositories=[trial],
             installations=installations,
@@ -293,6 +314,144 @@ def protected_trial(
     )
 
 
+def _grant_history(
+    trust: Trust,
+    request: Object,
+    proof: Object,
+    session: Object,
+    probe: Object,
+    restored: datetime,
+    now: datetime,
+) -> datetime:
+    """Replay signed observations without requiring future installation IDs during trial.
+
+    The authority and recovery witnesses use their independently pinned public
+    keys. Their early observations cannot name the eventual production enrollment
+    or the adoption commit. The four later approvals cover this complete chain.
+    """
+    spec = trust.config()
+    profile = spec["personal"]
+    apps = dict(spec["apps"], review=profile["review_app"], recovery=profile["recovery_app"])
+    trial_ids = proof["installations"]
+    production_ids = {role: profile[role + "_installation"] for role in apps}
+
+    def grants(ids: Object, target: int) -> Object:
+        return {
+            role: dict(
+                app=app,
+                installation=ids[role],
+                repositories=[target],
+                permissions=_permissions(role),
+                sealed=True,
+                short_lived=True,
+            )
+            for role, app in apps.items()
+        }
+
+    trial = grants(trial_ids, request["trial"])
+    production = grants(production_ids, REPOSITORY_ID)
+    base = POLICY["workflow_predecessor"]["base"]
+    observed = instant(session["observed_at"])
+    steps = fields(proof["grants"], "trial", "removed", "production", "adopted")
+    earliest_probe = min(
+        instant(_artifact(trust, pin)["observed_at"]) for pin in probe["observations"].values()
+    )
+    previous: str | None = None
+    last = instant(spec["activated_after"])
+    for stage, expected in (
+        ("trial", dict(active=trial, main=base, production_access=[])),
+        (
+            "removed",
+            dict(
+                active={},
+                main=base,
+                removed=trial,
+                remaining_tokens=[],
+                production_access=[],
+                denied_installations=trial_ids,
+                rollback=request["rollback"],
+                probe=request["probe"],
+                witnesses=proof["evidence"],
+            ),
+        ),
+        (
+            "production",
+            dict(
+                active=production,
+                main=base,
+                trial_access=[],
+                retired=trial_ids,
+                rules=profile["rules"],
+            ),
+        ),
+        (
+            "adopted",
+            dict(
+                active=production,
+                main=request["main"],
+                trial_access=[],
+                retired=trial_ids,
+                backup=request["backup"],
+                adoption=session["post"][0],
+                enrollment=trust.pin,
+            ),
+        ),
+    ):
+        key = steps[stage]
+        envelope = fields(_artifact(trust, key), "observation", "signatures")
+        row = _artifact(trust, envelope["observation"])
+        when = instant(row["observed_at"])
+        require(
+            last < when <= observed <= now
+            and (now - when).total_seconds() < POLICY["maximum_receipt_seconds"]
+            and (stage != "removed" or restored < when),
+            "invalid installation chronology",
+        )
+        same(
+            row,
+            dict(
+                kind="personal-installation-readback",
+                stage=stage,
+                prior=previous,
+                trial=proof["trial"],
+                apps=apps,
+                production_repository=REPOSITORY_ID,
+                observed_at=row["observed_at"],
+                existing_access_changes=[],
+                recovery_interruptions=[],
+                pending=[],
+                unresolved=[],
+                result=expected,
+            ),
+            "wrong installation readback",
+        )
+        signatures = fields(envelope["signatures"], "authority", "recovery")
+        for role, signed in signatures.items():
+            fields(signed, "issued", "signature")
+            issued = instant(signed["issued"])
+            require(
+                when <= issued <= observed and (stage != "trial" or issued < earliest_probe),
+                "installation witness out of order",
+            )
+            attest.verify(
+                spec["keys"][role],
+                canonical(
+                    dict(
+                        kind="personal-installation-witness",
+                        observation=envelope["observation"],
+                        role=role,
+                        principal=spec["people"][role],
+                        issued=signed["issued"],
+                    )
+                ),
+                signed["signature"],
+                executable=trust.ssh,
+            )
+            last = max(last, issued)
+        previous = key
+    return observed
+
+
 def rehearsal(
     trust: Trust,
     request: Object,
@@ -301,7 +460,7 @@ def rehearsal(
     changed: datetime,
     restored: datetime,
     now: datetime,
-) -> None:
+) -> datetime:
     """Check witnessed operations on the protected trial before arming anything.
 
     All four independent preparation issuers sign the complete index, including
@@ -329,8 +488,39 @@ def rehearsal(
         target=spec["deployment"]["revision"],
         now=now,
     )
+    session = _artifact(trust, proof["continuity"])
+    identity = proof["trial"]
+    require(
+        number(identity.get("number"))
+        and head not in (request["main"], spec["deployment"]["revision"]),
+        "invalid trial PR",
+    )
+    same(
+        identity,
+        dict(
+            owner=OWNER,
+            owner_type="User",
+            repository=rollback["repository"],
+            repository_id=trial,
+            number=identity["number"],
+            base_ref=MAIN,
+            base=spec["deployment"]["revision"],
+            tree=spec["deployment"]["tree"],
+            head=head,
+            policy=POLICY_HASH,
+            workflow=POLICY["workflow_sha256"],
+            archive=trust.archive_sha256,
+            epoch=spec["epoch"],
+            actor=people["github_reviewer"],
+            app=profile["review_app"],
+            installation=installations["review"],
+        ),
+        "wrong trial review identity",
+    )
     readback = dict(
         continuity=proof["continuity"],
+        grants=proof["grants"],
+        trial=identity,
         repository_id=trial,
         enrollment=trust.pin,
         policy=POLICY_HASH,
@@ -423,6 +613,11 @@ def rehearsal(
     }
     observations = fields(proof.get("evidence"), *cases)
     same(proof, dict(**readback, evidence=observations), "wrong personal trial subject")
+    # Trial events precede production access. Bind them to the trial-only
+    # readback and leave later references on the countersigned index.
+    subject = digest(
+        dict(trial=identity, grant=proof["grants"]["trial"], protection=rollback["changed"])
+    )
     previous = changed
     events: set[str] = set()
     for name, (role, operation, result) in cases.items():
@@ -432,7 +627,7 @@ def rehearsal(
         require(
             sha(event)
             and event not in events
-            and previous <= measured <= restored
+            and previous < measured <= restored
             and (measured == restored) == (name == "recovery-exercised"),
             "stale or repeated personal observation",
         )
@@ -441,7 +636,8 @@ def rehearsal(
             dict(
                 event=event,
                 observed_at=row["observed_at"],
-                subject=digest(readback),
+                subject=subject,
+                trial=identity,
                 principal=people[role],
                 case=name,
                 operation=operation,
@@ -454,3 +650,4 @@ def rehearsal(
         )
         previous = measured
         events.add(event)
+    return _grant_history(trust, request, proof, session, probe, restored, now)

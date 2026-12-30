@@ -17,7 +17,8 @@ from .scope import (
     oid,
     transition,
 )
-from .trust import same
+from .trust import Trust, same, wire
+from .validation import _owner_projection, _read
 
 Tree = dict[str, tuple[bytes, str]]
 
@@ -214,6 +215,44 @@ def _versions(
     return changes, side_images
 
 
+def _engineering(git: Git, baseline: Tree, current: Tree, earlier: str) -> None:
+    """Check actual source bytes as well as the frozen evidence identities."""
+    ledger = "status/REMAINING_SCOPE_RECONCILIATION.csv"
+    log = "status/DECISIONS.md"
+    note = "docs/work_orders/PR51_ENGINEERING_NOTE.md"
+    handoff = "status/SESSION_HANDOFF.md"
+    original = _tree(git, earlier)
+    require(
+        {log, handoff, ledger} <= baseline.keys() & original.keys() & current.keys()
+        and note in current
+        and note not in baseline
+        and baseline[log] == current[log],
+        "lost engineering evidence",
+    )
+    blobs = git.contents(
+        sorted(
+            {
+                baseline[handoff][1],
+                original[handoff][1],
+                original[log][1],
+                current[handoff][1],
+                current[note][1],
+                current[ledger][1],
+            }
+        )
+    )
+    sections = blobs[original[log][1]].split(b"\n## ")
+    require(
+        len(sections) >= 3
+        and blobs[current[note][1]] == b"## " + sections[2].rstrip() + b"\n"
+        and blobs[current[handoff][1]]
+        == blobs[baseline[handoff][1]] + b"\n" + blobs[original[handoff][1]]
+        and hashlib.sha256(blobs[current[ledger][1]]).hexdigest()
+        == "ca45792e1c19244c722f73ddabefb1b30f32dbc05387b6e561d8a4e49ed784df",
+        "changed engineering evidence",
+    )
+
+
 def history(git: Git, pr: int, base: str, head: str, *, pin: str) -> Object:
     """Provide private data for the offline owner preflight, separate from automatic lanes."""
     require(
@@ -271,6 +310,9 @@ def history(git: Git, pr: int, base: str, head: str, *, pin: str) -> Object:
         side_images={commit: digest(files) for commit, files in side_images.items()},
         inventory=measured,
     )
+    if pr == 51:
+        _engineering(git, baseline, current, earlier)
+        _owner_projection(scope, base_inputs, inputs)
     return dict(
         mode="offline",
         action="owner-history",
@@ -285,7 +327,38 @@ def history(git: Git, pr: int, base: str, head: str, *, pin: str) -> Object:
     )
 
 
-def compare(git: Git, observation: Object) -> None:
+def verify_integration(git: Git, record: Object) -> None:
+    """Match a signed closeout to independently obtained commit objects."""
+    main, tree, parents = record["main"], record["tree"], record["parents"]
+    require(
+        oid(main)
+        and oid(tree)
+        and type(parents) is list
+        and len(parents) == 2
+        and all(oid(p) for p in parents)
+        and parents == [record["base"], record["head"]],
+        "invalid closeout identity",
+    )
+    raw = git.read("cat-file", "commit", main)
+    header = raw.split(b"\n\n", 1)[0].splitlines()
+    same(
+        [s[7:].decode() for s in header if s.startswith(b"parent ")],
+        parents,
+        "different closeout parents",
+    )
+    same(
+        [s[5:].decode() for s in header if s.startswith(b"tree ")],
+        [tree],
+        "different closeout tree",
+    )
+    same(
+        git.read("rev-parse", "--verify", parents[1] + "^{tree}").decode().strip(),
+        tree,
+        "integration changed reviewed tree",
+    )
+
+
+def compare(git: Git, observation: Object, trust: Trust) -> None:
     """Rebuild the entire witnessed scope. No private ref or checkout override."""
     pr = observation["number"]
     require(type(pr) is int and pr in (50, 51), "unrecognized PR")
@@ -305,4 +378,17 @@ def compare(git: Git, observation: Object) -> None:
     refs()
     packet = history(git, pr, observation["base"], observation["head"], pin=POLICY_HASH)
     same(digest(packet["scope"]), observation["scope"], "incomplete owner history")
+    commits = {c["commit"]: c["commit_sha256"] for c in packet["scope"]["changes"]}
+    for commit, archive in packet["archives"].items():
+        same(wire(_read(trust, digest(archive))), archive, "incomplete historical archive")
+        commits[commit] = archive["commit_sha256"]
+        for edge in archive["edges"].values():
+            for change in edge:
+                for version in (change["before"], change["after"]):
+                    if version is not None:
+                        _read(trust, version["sha256"])
+    for commit, key in commits.items():
+        require(
+            _read(trust, key) == git.read("cat-file", "commit", commit), "missing commit object"
+        )
     refs()

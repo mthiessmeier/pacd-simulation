@@ -39,37 +39,20 @@ retain their original dates and counts.
 
 ## Historical mission and process checkpoint
 
-The repository is public. This checkpoint records the December 1 integration
-and the subsequent owner disposition. Check the current handoff before work.
+The public December 1 checkpoint and subsequent dispositions are preserved below.
+Read the [current handoff](status/SESSION_HANDOFF.md) for pause state, integration work, evidence and recovery.
 
-- [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) integrated reviewed candidate
-  `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b` at
-  `034eec57350616bfe56d68bed89bd64f63c3c363`. The integration's file tree is
-  identical to the reviewed candidate.
-- [PR #46](https://github.com/mthiessmeier/pacd-simulation/pull/46) integrated the hosted validation workflow.
-  Both jobs passed on the integrated simulator revision:
-  [PACD validation](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802).
-- The [reconciliation ledger](status/REMAINING_SCOPE_RECONCILIATION.csv) records
-  **46 owner acceptances and 293 outstanding** implementation and acceptance/control
-  requirements on this revision. This includes the 32 on the December 1 main
-  checkpoint and [14 subsequent owner decisions](status/DECISIONS.md#december-1-owner-acceptance-of-14-requirements).
-  [PR #48](https://github.com/mthiessmeier/pacd-simulation/pull/48) carries those
-  14 decisions. R-MD-109 stays partial. R-MD-084 remains a separate decision.
-- The delivered engineering covers versioned diagnostic definitions, verified
-  synthetic mission availability and recovery, calibration and sensing evidence,
-  process observations, and approval-queue distributions.
-- The delivery reports 1,260 full-regression passes, one Windows privilege skip,
-  and verification of its 93/93 prespecified fixture pairs. The original failed
-  limitations invocation and its separate 91/92 cohort remain in the record;
-  passing later cohorts do not replace that failure.
-- Classification remains `NON_REPORTABLE_DIAGNOSTIC`. Hosted validation is active;
-  branch-protection rules and isolation of owner credentials remain pending
-  owner-controlled activation.
+- [PR #45](https://github.com/mthiessmeier/pacd-simulation/pull/45) integrated `0f3997c4408c100d00dc6de90ea6a595bdb2fa2b`
+  at `034eec57350616bfe56d68bed89bd64f63c3c363` with the identical file tree.
+- [PR #46](https://github.com/mthiessmeier/pacd-simulation/pull/46) integrated the hosted workflow. [Both jobs passed](https://github.com/mthiessmeier/pacd-simulation/actions/runs/46581423802) on the integrated simulator.
+- The [ledger](status/REMAINING_SCOPE_RECONCILIATION.csv) records **46 owner acceptances and 293 outstanding** implementation and acceptance/control requirements.
+  The 32 earlier acceptances and [14 decisions](status/DECISIONS.md#december-1-owner-acceptance-of-14-requirements) in [#48](https://github.com/mthiessmeier/pacd-simulation/pull/48) count once. R-MD-109 stays partial. R-MD-084 retains its separate disposition.
+- Delivery covered versioned diagnostics, verified synthetic mission availability and recovery, calibration, sensing, process observations and approval-queue distributions.
+- The report preserved 1,260 full-regression passes, one Windows privilege skip and 93/93 prespecified fixture pairs.
+  The original failed limitations invocation and its 91/92 cohort remain separate from later successful runs.
+- Classification remains `NON_REPORTABLE_DIAGNOSTIC`. Hosted validation is active. Branch protection and credential isolation await owner-controlled activation.
 
-Use [the current handoff](status/SESSION_HANDOFF.md) for the pause state,
-pending integration work, private evidence references, and resumption procedure.
-The walkthrough below reproduces a historical accepted Phase 2 revision; it is
-not the current engineering checkpoint.
+The walkthrough reproduces a historical accepted Phase 2 revision.
 
 ## Historical Phase 2 walkthrough
 

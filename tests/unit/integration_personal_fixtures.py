@@ -4,7 +4,7 @@ import importlib
 from datetime import timedelta
 from typing import Any
 
-from .integration_fixtures import Fixture
+from .integration_fixtures import Fixture, Store
 
 TRIAL_INSTALLATIONS = dict(review=801, recovery=802, verifier=803, executor=804)
 
@@ -123,7 +123,7 @@ def session(f: Fixture, stage: str, target: str) -> str:
             )
         )
         if stage == "owner-51":
-            post.append(result(88, adopted, "3" * 40, "4" * 40, f.base, 910))
+            post.append(result(88, adopted, "3" * 40, f.observation["base_tree"], f.base, 910))
     return f.store(
         dict(
             **proof,
@@ -163,7 +163,29 @@ def session(f: Fixture, stage: str, target: str) -> str:
     )
 
 
+class PersonalStore(Store):
+    adoption: dict[str, str]
+
+    def read(self, *args: str) -> bytes:
+        if self.adoption:
+            d = self.adoption
+            if args == ("cat-file", "commit", self.source["base"]):
+                return (
+                    f"tree {d['tree']}\nparent {d['base']}\nparent {d['head']}\n\nTrial\n".encode()
+                )
+            if args == ("rev-parse", "--verify", d["head"] + "^{tree}"):
+                return d["tree"].encode()
+        return super().read(*args)
+
+
 def enable_personal(f: Fixture) -> None:
+    git = PersonalStore(f.git.binary, f.git.source)
+    f.git = git
+    git.adoption = dict(
+        base=f.s.POLICY["workflow_predecessor"]["base"],
+        head=f.spec["deployment"]["revision"],
+        tree=f.spec["deployment"]["tree"],
+    )
     f.spec["personal"] = dict(
         version="personal-v1",
         handoff=f.store(past(f)),
@@ -214,13 +236,76 @@ def enable_personal(f: Fixture) -> None:
     f.store(f.observation)
 
 
-def personal_evidence(f: Fixture, request: dict[str, Any]) -> str:
+def personal_evidence(f: Fixture, request: dict[str, Any], identity: dict[str, Any]) -> str:
     """Nine independent trial effects or refusals. No rule or App is installed."""
     people = f.spec["people"]
     rollback = f.t.wire((f.vault / request["rollback"]).read_bytes())
     head = "4" * 40
+    grants: dict[str, str] = {}
+    apps = dict(f.spec["apps"], review=71, recovery=72)
+    state = f.observation["custody"]["personal"]
+    permissions = dict(
+        review=state["reviewer"]["permissions"],
+        recovery=state["recovery"]["permissions"],
+        verifier=f.observation["permissions"]["verifier"],
+        executor=f.observation["permissions"]["executor"],
+    )
+
+    def active(installs: dict[str, int], repository: int) -> dict[str, Any]:
+        return {
+            role: dict(
+                app=app,
+                installation=installs[role],
+                repositories=[repository],
+                permissions=permissions[role],
+                sealed=True,
+                short_lived=True,
+            )
+            for role, app in apps.items()
+        }
+
+    def capture(stage: str, age: int, **result: Any) -> None:
+        observed = f.stamp(f.now - timedelta(seconds=age))
+        native = f.store(
+            dict(
+                kind="personal-installation-readback",
+                trial=identity,
+                apps=apps,
+                production_repository=f.r.REPOSITORY_ID,
+                stage=stage,
+                prior=list(grants.values())[-1] if grants else None,
+                observed_at=observed,
+                existing_access_changes=[],
+                recovery_interruptions=[],
+                pending=[],
+                unresolved=[],
+                result=result,
+            )
+        )
+        signatures = {}
+        for role in ("authority", "recovery"):
+            message = f.canonical(
+                dict(
+                    kind="personal-installation-witness",
+                    observation=native,
+                    role=role,
+                    principal=people[role],
+                    issued=observed,
+                )
+            )
+            signature = str(len(f.register))
+            f.register[signature] = (f.spec["keys"][role], message)
+            signatures[role] = dict(issued=observed, signature=signature)
+        grants[stage] = f.store(dict(observation=native, signatures=signatures))
+
+    base = f.s.POLICY["workflow_predecessor"]["base"]
+    trial = active(TRIAL_INSTALLATIONS, request["trial"])
+    capture("trial", 92, active=trial, main=base, production_access=[])
+    binding = f.digest(dict(trial=identity, grant=grants["trial"], protection=rollback["changed"]))
     subject = dict(
         continuity=session(f, "commission", f.spec["deployment"]["revision"]),
+        trial=identity,
+        grants=grants,
         repository_id=request["trial"],
         enrollment=f.trust.pin,
         policy=f.s.POLICY_HASH,
@@ -236,12 +321,13 @@ def personal_evidence(f: Fixture, request: dict[str, Any]) -> str:
     rows: dict[str, str] = {}
 
     def event(case: str, role: str, operation: str, **result: Any) -> None:
-        observed = f.now - timedelta(seconds=48 - len(rows))
+        observed = f.now - timedelta(seconds=78 - len(rows))
         rows[case] = f.store(
             dict(
                 event=f.digest(case),
                 observed_at=f.stamp(observed),
-                subject=f.digest(subject),
+                subject=binding,
+                trial=identity,
                 principal=people[role],
                 case=case,
                 operation=operation,
@@ -331,5 +417,43 @@ def personal_evidence(f: Fixture, request: dict[str, Any]) -> str:
         expected=rollback["before"],
         changes_outside_delta=[],
         used_once=True,
+    )
+    capture(
+        "removed",
+        66,
+        active={},
+        main=base,
+        removed=trial,
+        remaining_tokens=[],
+        production_access=[],
+        denied_installations=TRIAL_INSTALLATIONS,
+        rollback=request["rollback"],
+        probe=request["probe"],
+        witnesses=rows,
+    )
+    production = active(
+        dict(review=701, recovery=702, verifier=703, executor=704),
+        f.r.REPOSITORY_ID,
+    )
+    capture(
+        "production",
+        60,
+        active=production,
+        main=base,
+        trial_access=[],
+        retired=TRIAL_INSTALLATIONS,
+        rules=f.spec["personal"]["rules"],
+    )
+    coordination = f.t.wire((f.vault / subject["continuity"]).read_bytes())
+    capture(
+        "adopted",
+        49,
+        active=production,
+        main=f.base,
+        trial_access=[],
+        retired=TRIAL_INSTALLATIONS,
+        backup=request["backup"],
+        adoption=coordination["post"][0],
+        enrollment=f.trust.pin,
     )
     return f.store(dict(**subject, evidence=rows))

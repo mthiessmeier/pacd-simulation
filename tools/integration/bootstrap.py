@@ -108,6 +108,7 @@ def trial_evidence(
     start: datetime,
     *,
     installation: int | None = None,
+    trial_pr: Object | None = None,
 ) -> None:
     """Verify four retained observations from a separate, non-production trial harness."""
     spec = trust.config()
@@ -132,6 +133,7 @@ def trial_evidence(
             and sha(event)
             and event not in ids
             and previous <= when <= instant(probe["observed_at"])
+            and ("personal" not in spec or not ids or previous < when)
             and (packet == original if case == "replay" else packet not in packets),
             "missing, reordered or substituted trial evidence",
         )
@@ -143,8 +145,13 @@ def trial_evidence(
             # independently match it to the four signed trial installations.
             if installation is None:
                 installation = item.get("installation")
+            if trial_pr is None:
+                trial_pr = item.get("trial")
             require(
                 number(installation)
+                and type(trial_pr) is dict
+                and trial_pr.get("repository_id") == trial
+                and trial_pr.get("head") == probe["head"]
                 and all(
                     installation != value
                     for name, value in spec["personal"].items()
@@ -163,7 +170,7 @@ def trial_evidence(
                 archive=trust.archive_sha256,
                 policy=POLICY_HASH,
                 app=spec["apps"]["verifier"],
-                **({"installation": installation} if "personal" in spec else {}),
+                **({"installation": installation, "trial": trial_pr} if "personal" in spec else {}),
                 context=ATTESTED,
                 case=case,
                 event=event,
@@ -345,10 +352,14 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         "invalid rollback chronology",
     )
     verifier_installation = None
+    trial_pr = None
     if personal:
         installations = trial_installations(trust, request)
         verifier_installation = installations["verifier"]
-        protected_trial(spec, trial_name, trial, installations, backup, before, changed, restored)
+        trial_pr = _document(trust, request["personal_evidence"])["trial"]
+        protected_trial(
+            spec, trial_name, trial, installations, trial_pr, backup, before, changed, restored
+        )
     else:
         trial_image = {**backup, "repository_id": trial}
         same(before["image"], trial_image, "different trial baseline")
@@ -394,7 +405,14 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         and first <= instant(probe["observed_at"]) < last,
         "missing verifier trial",
     )
-    trial_evidence(trust, probe, trial, first, installation=verifier_installation)
+    trial_evidence(
+        trust,
+        probe,
+        trial,
+        first,
+        installation=verifier_installation,
+        trial_pr=trial_pr,
+    )
     same(
         probe,
         dict(
@@ -415,8 +433,11 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         ),
         "unverified evidence service",
     )
+    earliest = order[2]
     if personal:
-        rehearsal(trust, request, rollback, probe, order[1], order[2], now)
+        observed = rehearsal(trust, request, rollback, probe, order[1], order[2], now)
+        # Witness timestamps have whole-second precision. A tie cannot prove ordering.
+        earliest = max(earliest, observed) + timedelta(seconds=1)
     subject = dict(
         kind="bootstrap-preparation",
         repository_id=REPOSITORY_ID,
@@ -435,7 +456,7 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
             subject,
             now,
             maximum_age=POLICY["maximum_receipt_seconds"],
-            earliest=order[2],
+            earliest=earliest,
         )
         same(
             details, dict(approved=True, isolated=True, one_time=True), "missing owner disposition"
@@ -509,6 +530,13 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
     request = _document(trust, source["preparation"])
     same([request["main"], request["trial"]], [source["main"], trial], "preflight drift")
     installations = trial_installations(trust, request) if "personal" in spec else {}
+    trial_main = spec["deployment"]["revision"] if installations else source["main"]
+    trial_inventory = source["inventory"]
+    if installations:
+        trial_identity = _document(trust, request["personal_evidence"])["trial"]
+        trial_inventory = digest(trial_identity)
+        same(_document(trust, trial_inventory), trial_identity, "wrong trial inventory")
+        require(trial_main not in (head, old), "ambiguous trial base")
     # Keep the expected actor independent of both the submitting signer and the
     # supplied observation. An unprivileged user's denial cannot prove a rule
     # also holds for the executor.
@@ -757,11 +785,11 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
                 reason=reason,
                 allowed=False,
                 permits=0,
-                before=source["main"],
-                after=source["main"],
+                before=trial_main,
+                after=trial_main,
             )
             if name == "recoverable-failure":
-                result.update(audit_event=event, recovered=source["main"], retries=0, resume=False)
+                result.update(audit_event=event, recovered=trial_main, retries=0, resume=False)
         else:
             if name == "pending-effects":
                 require(instant(applied["observed_at"]) <= when, "stale update inventory")
@@ -769,7 +797,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         same(
             doc,
             dict(
-                inventory=source["inventory"],
+                inventory=trial_inventory if target == trial else source["inventory"],
                 demonstration=name,
                 event=event,
                 observed_at=doc["observed_at"],

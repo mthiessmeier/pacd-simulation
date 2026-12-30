@@ -2,8 +2,6 @@
 
 import csv
 import hashlib
-import importlib
-import io
 import json
 import re
 import subprocess
@@ -82,67 +80,6 @@ def check_phase_routes(schedule: str, rows: list[dict[str, str]]) -> None:
                     routed.add(requirement)
     check(routed == outstanding, f"Phase routing differs: {sorted(routed ^ outstanding)}")
     print(f"{len(routed)} unique outstanding requirements routed exactly once")
-
-
-def audit_commits(revisions: list[str]) -> None:
-    """Inspect older immutable snapshots with this checkout's policy. No candidate imports."""
-    root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(root / "tools"))
-    try:
-        integrity = importlib.import_module("integration.criteria")
-        policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
-    finally:
-        sys.path.pop(0)
-
-    def git(*args: str) -> bytes:
-        return subprocess.check_output(
-            ["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=root
-        )
-
-    for ref in revisions:
-        check(bool(re.fullmatch("[0-9a-f]{40}", ref)), "full commit SHA required")
-        check(git("rev-parse", ref + "^{commit}").decode().strip() == ref, "unexpected revision")
-        raw = git("show", ref + ":" + integrity.LEDGER)
-        result = integrity.observe(
-            raw, git("show", ref + ":" + integrity.DECISIONS), policy, history=True
-        )
-        evidence_paths(
-            list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)),
-            root,
-        )
-        print(
-            "Historical comparison only",
-            ref,
-            result["version"],
-            result["accepted"],
-            result["criteria"],
-        )
-
-
-def evidence_paths(rows: list[dict[str, str]], root: Path) -> None:
-    trees: dict[str, set[str]] = {}
-    for row in rows:
-        unit = row["source_unit_id"]
-        revision = row["accepted_commit"] or "d5a29699e14409bfd54d30c51117c81077639ee6"
-        check(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, f"{unit} evidence revision")
-        if revision not in trees:
-            git = ["git", "--no-optional-locks", "--no-replace-objects"]
-            check(
-                subprocess.check_output([*git, "cat-file", "-t", revision], cwd=root).strip()
-                == b"commit",
-                f"{unit} evidence must name a commit",
-            )
-            listing = subprocess.check_output([*git, "ls-tree", "-r", "-z", revision], cwd=root)
-            trees[revision] = {
-                item.split(b"\t", 1)[1].decode("utf-8")
-                for item in listing.split(b"\0")
-                if item.startswith((b"100644 blob ", b"100755 blob "))
-            }
-        for column in ("code_paths", "test_paths"):
-            refs = row[column].split(" | ") if row[column] else []
-            check(len(set(refs)) == len(refs), f"{unit} repeated {column}")
-            for path in refs:
-                check(path in trees[revision], f"{unit} missing {path} at {revision}")
 
 
 def main(package: Path) -> None:
@@ -239,6 +176,70 @@ def main(package: Path) -> None:
         cwd=root,
         check=True,
     )
+
+
+def audit_commits(revisions: list[str]) -> None:
+    """Inspect older immutable snapshots with this checkout's policy. No candidate imports."""
+    import importlib
+    import io
+
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "tools"))
+    try:
+        integrity = importlib.import_module("integration.criteria")
+        policy = importlib.import_module("integration.scope").POLICY["criterion_integrity"]
+    finally:
+        sys.path.pop(0)
+
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "--no-optional-locks", "--no-replace-objects", *args], cwd=root
+        )
+
+    for ref in revisions:
+        check(bool(re.fullmatch("[0-9a-f]{40}", ref)), "full commit SHA required")
+        check(git("rev-parse", ref + "^{commit}").decode().strip() == ref, "unexpected revision")
+        raw = git("show", ref + ":" + integrity.LEDGER)
+        result = integrity.observe(
+            raw, git("show", ref + ":" + integrity.DECISIONS), policy, history=True
+        )
+        evidence_paths(
+            list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)),
+            root,
+        )
+        print(
+            "Historical comparison only",
+            ref,
+            result["version"],
+            result["accepted"],
+            result["criteria"],
+        )
+
+
+def evidence_paths(rows: list[dict[str, str]], root: Path) -> None:
+    trees: dict[str, set[str]] = {}
+    for row in rows:
+        unit = row["source_unit_id"]
+        revision = row["accepted_commit"] or "d5a29699e14409bfd54d30c51117c81077639ee6"
+        check(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, f"{unit} evidence revision")
+        if revision not in trees:
+            git = ["git", "--no-optional-locks", "--no-replace-objects"]
+            check(
+                subprocess.check_output([*git, "cat-file", "-t", revision], cwd=root).strip()
+                == b"commit",
+                f"{unit} evidence must name a commit",
+            )
+            listing = subprocess.check_output([*git, "ls-tree", "-r", "-z", revision], cwd=root)
+            trees[revision] = {
+                item.split(b"\t", 1)[1].decode("utf-8")
+                for item in listing.split(b"\0")
+                if item.startswith((b"100644 blob ", b"100755 blob "))
+            }
+        for column in ("code_paths", "test_paths"):
+            refs = row[column].split(" | ") if row[column] else []
+            check(len(set(refs)) == len(refs), f"{unit} repeated {column}")
+            for path in refs:
+                check(path in trees[revision], f"{unit} missing {path} at {revision}")
 
 
 if __name__ == "__main__":
