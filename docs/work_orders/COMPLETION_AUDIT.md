@@ -40,6 +40,16 @@ describes the files at that location. It carries no claim of successful
 execution or complete replay. The separate failed-attempt reader can bind
 a prefix under a pinned plan. It cannot fill missing tail measurements.
 
+For R-MD-066/076/078/079 and R-MD-084 the paired-file fallback checks the
+owned opening time, manifest interval, configuration components, row schema,
+allowed emitter and recorded identities before attributing a raw marker.
+The reader checks the configuration again after inspecting the peers.
+A timestamp outside the interval can leave the semantic hash unchanged.
+Such a row makes the raw boundary `UNESTABLISHED`. A missing derivative
+alone can still leave the raw marker observable. Neither case supplies
+a verified completion. Exercise both with
+`python -B -m pytest -q tests/scenario/test_episode_occurrence.py`.
+
 A raw summary retains its existing `completion_status` field and bytes. The
 verification report holds the separate attempt decision. An intact summary
 from a failed run is a reproducible derivative. It never grants eligibility.

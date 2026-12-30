@@ -7,6 +7,13 @@ from pathlib import Path
 
 import pyarrow as pa
 
+from pacd_sim.audit.writer import (
+    AttributedAuditEvent,
+    AuditEvent,
+    DefinitionAuditEvent,
+    OccurrenceAuditEvent,
+    ProvenanceAuditEvent,
+)
 from pacd_sim.reproducibility.canonical import canonical_json_bytes
 from pacd_sim.reproducibility.parquet_bounds import (
     _MAX_RAW_ARTIFACT_BYTES,
@@ -23,6 +30,19 @@ from pacd_sim.reproducibility.paths import path_has_symlink_or_reparse
 
 class FailedAuditUnavailable(ValueError):
     """A bounded reason that the partial safety view cannot release facts."""
+
+
+def retained_event_model(schema: pa.Schema) -> type[AuditEvent]:
+    """Select the writer contract from the configured schema, never a row's own claim."""
+    if "episode_id" in schema.names:
+        return OccurrenceAuditEvent
+    if "scenario_id" in schema.names:
+        return DefinitionAuditEvent
+    if "source_module" in schema.names:
+        return AttributedAuditEvent
+    if "created_at" in schema.names:
+        return ProvenanceAuditEvent
+    return AuditEvent
 
 
 def _bounded_file(path: Path, limit: int) -> tuple[bytes, _StableParquetIdentity]:

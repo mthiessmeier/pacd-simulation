@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -17,6 +18,8 @@ from pacd_sim.audit.writer import ACCOUNTING_EVENT_SCHEMA, OCCURRENCE_EVENT_SCHE
 from pacd_sim.constants import ACCOUNTING_METRIC_FILE, OCCURRENCE_METRIC_FILE
 from pacd_sim.harness import run as harness
 from pacd_sim.metrics.summarize import summary_from_raw_table
+from pacd_sim.metrics.terminal import raw_chain_boundary
+from pacd_sim.reproducibility import completion
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.reproducibility.manifest import semantic_events_hash
 
@@ -164,6 +167,103 @@ def test_other_occurrences_and_missing_duplicate_or_reassigned_ids_cannot_releas
     assert any("episode" in err.lower() for err in report["errors"])
     assert "metrics" not in command("metrics", str(run), "--terminal-evidence", code=1)
     assert command("verify", str(other))["valid"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize(
+    "change",
+    [
+        "created_at",
+        "configuration_hash",
+        "source_module",
+        "code_commit",
+        "scenario_id",
+        "start",
+        "component",
+        "artifact",
+    ],
+)
+def test_paired_completion_requires_attributable_occurrence_rows(
+    isolated_workspace: IsolatedWorkspace, command: Command, change: str
+) -> None:
+    ws = isolated_workspace
+    run = _run(ws, command, OCCURRENCE_METRIC_FILE)
+    rows = _raw(run)
+    read = ["metrics", str(run), "--completion-audit"]
+    manifest_path = run / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    with _withheld(ws, run / "derived/episode_summary.csv"):
+        refused = command(*read, code=1)
+        assert "metrics" not in refused
+        chain = refused["completion_audit"]["raw_event_chain"]
+        assert chain["basis"] == "paired_files_only"
+        assert chain["status"] == "EVENT_CHAIN_COMPLETED"
+        assert chain["progress"]["episode_id"] == _episode(run)
+
+    # Refresh the physical and semantic witnesses together. The invalid
+    # receipt alone cannot explain a refusal to attribute the raw marker.
+    if change == "start":
+        manifest["started_at"] = "2000-01-01T00:00:00+00:00"
+    elif change == "component":
+        manifest["configuration_hashes"]["safety_policy"] = "b" * 64
+    elif change == "artifact":
+        manifest["artifact_hashes"]["canonical_config.json"] = "b" * 64
+    else:
+        row = rows[1]
+        if change == "created_at":
+            row[change] = "2000-01-01T00:00:00.000000+00:00"
+            assert semantic_events_hash(rows) == manifest["raw_semantic_hash"]
+        elif change == "source_module":
+            assert row["event_type"] != "simulated_execution"
+            row[change] = "execution.broker"
+        elif change == "code_commit":
+            row[change] = "a" * 40
+        else:
+            row[change] = "b" * 64
+        _rewrite(run, rows)
+        manifest["raw_semantic_hash"] = semantic_events_hash(rows)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+    _refresh_integrity_closure(run, ("raw/events.jsonl", "raw/events.parquet"))
+    before = _inventory(run)
+    assert _raw(run) == rows
+    result = command(*read, code=1)
+    assert result["status"] == "INVALID" and "metrics" not in result
+    audit = result["completion_audit"]
+    assert not audit["verified_attempt"]["completed_measurements_eligible"]
+    assert audit["verified_attempt"]["receipt_status"] == "PRESENT_UNVERIFIED"
+    assert audit["raw_event_chain"] == {
+        "basis": "unestablished",
+        "status": "UNESTABLISHED",
+        "progress": None,
+    }
+    assert _inventory(run) == before
+
+
+@pytest.mark.negative
+def test_unverified_chain_needs_its_configuration_through_observation(
+    isolated_workspace: IsolatedWorkspace, command: Command
+) -> None:
+    ws = isolated_workspace
+    run = _run(ws, command, OCCURRENCE_METRIC_FILE)
+    config = run / "canonical_config.json"
+    read = ["metrics", str(run), "--completion-audit"]
+    before = _inventory(run)
+    with _withheld(ws, run / "derived/episode_summary.csv"):
+        available = command(*read, code=1)
+        assert available["completion_audit"]["raw_event_chain"]["basis"] == "paired_files_only"
+        with ExitStack() as held:
+
+            def lose_config(rows: tuple[dict[str, object], ...]) -> dict[str, object]:
+                result = raw_chain_boundary(rows)
+                held.enter_context(_withheld(ws, config))
+                return result
+
+            with patch.object(completion, "raw_chain_boundary", lose_config):
+                rejected = command(*read, code=1)
+            assert not config.exists() and "metrics" not in rejected
+            assert rejected["completion_audit"]["raw_event_chain"]["status"] == "UNESTABLISHED"
+        assert command(*read, code=1) == available
+    assert _inventory(run) == before
 
 
 @pytest.mark.negative

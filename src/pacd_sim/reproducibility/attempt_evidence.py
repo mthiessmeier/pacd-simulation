@@ -10,14 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pacd_sim.audit.writer import (
-    AttributedAuditEvent,
-    AuditEvent,
-    DefinitionAuditEvent,
-    OccurrenceAuditEvent,
-    ProvenanceAuditEvent,
-    event_schema,
-)
+from pacd_sim.audit.writer import event_schema
 from pacd_sim.comparison import ComparisonPlan, PlannedAttempt, RegisteredAttempt
 from pacd_sim.constants import EVIDENCE_LABEL, SCHEMA_VERSION
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -26,6 +19,7 @@ from pacd_sim.reproducibility.failed_peers import (
     _bounded_file,
     decode_failed_peers,
     read_failed_peers,
+    retained_event_model,
 )
 from pacd_sim.reproducibility.manifest import (
     RunManifest,
@@ -342,16 +336,7 @@ def _check_retry_capture(
         # The writer's typed model checks each format's direct and nested
         # policy bindings. A failed worker must not authenticate forged peers
         # merely because it captured their physical hashes afterwards.
-        if "episode_id" in schema.names:
-            writer_model: type[AuditEvent] = OccurrenceAuditEvent
-        elif "scenario_id" in schema.names:
-            writer_model = DefinitionAuditEvent
-        elif "source_module" in schema.names:
-            writer_model = AttributedAuditEvent
-        elif "created_at" in schema.names:
-            writer_model = ProvenanceAuditEvent
-        else:
-            writer_model = AuditEvent
+        writer_model = retained_event_model(schema)
         for sequence, row in enumerate(rows, 1):
             if row["sequence"] != sequence or any(row[k] != v for k, v in required.items()):
                 raise ValueError("Raw row does not match its parent")

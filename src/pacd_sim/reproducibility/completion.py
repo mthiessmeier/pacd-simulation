@@ -8,6 +8,7 @@ It performs no measurement, never releases a summary and never issues a receipt.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,11 @@ from pacd_sim.reproducibility.attempt_evidence import (
     unreceipted_terminal,
 )
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
-from pacd_sim.reproducibility.failed_peers import decode_failed_peers, read_failed_peers
+from pacd_sim.reproducibility.failed_peers import (
+    decode_failed_peers,
+    read_failed_peers,
+    retained_event_model,
+)
 from pacd_sim.reproducibility.manifest import RunManifest, semantic_events_hash
 from pacd_sim.reproducibility.parquet_bounds import (
     _parquet_identity_is_stable,
@@ -54,16 +59,33 @@ _DOCUMENT_LIMIT = 4 * 1024 * 1024
 
 def _observed(run: OwnedRun, seed: int) -> dict[str, object]:
     """Require both physical peers and matching occurrence before describing a marker."""
+    from pacd_sim.reproducibility.evidence_validation import _validate_raw_row_semantics
+
     path = run.final / "manifest.json"
     data = retained_object(path, _DOCUMENT_LIMIT)
     manifest = RunManifest.model_validate(data)
-    if manifest.run_id != run.run_id or manifest.seed != seed:
+    ended = datetime.fromisoformat(manifest.ended_at)
+    if (
+        manifest.run_id != run.run_id
+        or manifest.seed != seed
+        or manifest.started_at != run.started_at
+        or ended.tzinfo != UTC
+        or ended.isoformat() != manifest.ended_at
+    ):
         raise ValueError("Foreign manifest")
     hashes = manifest.artifact_hashes
-    config = retained_object(run.final / "canonical_config.json", _DOCUMENT_LIMIT)
+    config_path = run.final / "canonical_config.json"
+    config = retained_object(config_path, _DOCUMENT_LIMIT)
     definition = config.get("metric_definition")
-    if not isinstance(definition, dict) or canonical_sha256(config) != manifest.config_hash_start:
+    if (
+        not isinstance(definition, dict)
+        or hashes.configuration != manifest.config_hash_start
+        or canonical_sha256(config) != hashes.configuration
+    ):
         raise ValueError("Unbound event format")
+    for name, digest in manifest.configuration_hashes.model_dump(exclude={"aggregate"}).items():
+        if not isinstance(config.get(name), dict) or canonical_sha256(config[name]) != digest:
+            raise ValueError("Unbound configuration component")
     schema = event_schema(definition.get("raw_event_format"))
     identities: list[_StableParquetIdentity] = []
     peers = read_failed_peers(
@@ -83,17 +105,23 @@ def _observed(run: OwnedRun, seed: int) -> dict[str, object]:
     if not count or count * len(canonical_json_bytes(expected)) > len(raw):
         raise ValueError("Unbounded row count")
     rows = decode_failed_peers(peers, schema, count)
-    if (
-        any(
-            row["sequence"] != index or any(row[k] != v for k, v in expected.items())
-            for index, row in enumerate(rows, 1)
-        )
-        or semantic_events_hash(rows) != manifest.raw_semantic_hash
-    ):
+    # A matching semantic digest omits capture times. Check the physical
+    # occurrence and emitter contract even when no verified replay exists.
+    model = retained_event_model(schema)
+    for row in rows:
+        if canonical_json_bytes(model.model_validate(row).model_dump()) != canonical_json_bytes(
+            row
+        ):
+            raise ValueError("Raw row differs from its writer model")
+    errors: list[str] = []
+    _validate_raw_row_semantics(data, config, rows, [], schema, errors)
+    if errors or semantic_events_hash(rows) != manifest.raw_semantic_hash:
         raise ValueError("Unbound raw occurrence")
     result = raw_chain_boundary(rows)
-    if canonical_sha256(retained_object(path, _DOCUMENT_LIMIT)) != canonical_sha256(data) or any(
-        not _parquet_identity_is_stable(item) for item in identities
+    if (
+        canonical_sha256(retained_object(config_path, _DOCUMENT_LIMIT)) != hashes.configuration
+        or canonical_sha256(retained_object(path, _DOCUMENT_LIMIT)) != canonical_sha256(data)
+        or any(not _parquet_identity_is_stable(item) for item in identities)
     ):
         raise ValueError("Changed raw observation")
     return result
