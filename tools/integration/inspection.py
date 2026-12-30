@@ -387,11 +387,17 @@ def verify_integration(git: Git, record: Object) -> None:
 
 
 def retained_history(trust: Trust, scope: Object) -> None:
-    """Reopen raw commits and all early edge blobs after the PR refs have moved."""
+    """Reopen original commits, early edges and changed blobs after PR refs move."""
     commits: dict[str, str] = {}
     for change in scope["changes"]:
         key = change["commit_sha256"]
         same(commits.setdefault(change["commit"], key), key, "inconsistent retained commit")
+        raw = _read(trust, change["sha256"])
+        same(
+            hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest(),
+            change["after"],
+            "wrong retained feature blob",
+        )
     for commit, address in scope["early_history"].items():
         archive = wire(_read(trust, address))
         key = archive["commit_sha256"]

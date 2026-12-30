@@ -132,6 +132,8 @@ def handoff(proof: Object) -> Object:
         and ack["acknowledged_release_utc"] == release["utc"]
         and ack["ownership"] == "PR50"
         and ack["exclusive_control"] == "held"
+        and ack.get("holder", "PR50") == "PR50"
+        and ack.get("exclusive", True) is True
         and closed["status"] == "delivered-stage-one"
         and closed["ownership"] == "NONE"
         and closed.get("holder") is None

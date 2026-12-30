@@ -47,6 +47,8 @@ def test_closed_handoff_does_not_create_an_owner(profile: Fixture) -> None:
         "closing-time",
         "closing-holder",
         "closing-exclusive",
+        "ack-other-holder",
+        "ack-nonexclusive",
         "suspended",
         "late",
         "release",
@@ -83,6 +85,10 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         end["holder"] = f.r.OWNER
     if fault == "closing-exclusive":
         end["exclusive"] = True
+    if fault == "ack-other-holder":
+        ack["holder"] = "PR51"
+    if fault == "ack-nonexclusive":
+        ack["exclusive"] = False
     if fault == "closing-time":
         end["acknowledged_release_utc"] = end["utc"]
     if fault == "suspended":
@@ -109,6 +115,20 @@ def test_resealed_faulty_handoff_still_blocks(profile: Fixture, fault: str) -> N
         data["governance"].pop()
     with pytest.raises(ValueError):
         importlib.import_module("integration.continuity").handoff(data)
+
+
+def test_matching_explicit_acknowledgement_still_qualifies(profile: Fixture) -> None:
+    f = profile
+    data = past(f)
+    ack, closed = data["governance"]
+    ack["holder"] = "PR50"
+    ack["exclusive"] = True
+    del ack["sha256"], closed["sha256"]
+    ack["sha256"] = f.digest(ack)
+    closed["previous_sha256"] = ack["sha256"]
+    closed["sha256"] = f.digest(closed)
+    result = importlib.import_module("integration.continuity").handoff(data)
+    assert result["closed"] == closed["sha256"]
 
 
 @pytest.mark.negative

@@ -183,8 +183,10 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    and `governance` in original sequence order through the explicit release,
    acknowledgement and closed session. Pin the full input digest as
    `personal.handoff`. Independently verify the registry chains against
-   their original tips. An unavailable registry or ambiguous later record
-   stops effects. Acquire a new exclusive owner session separately, reconcile
+   their original tips. If the acknowledgement explicitly names a holder
+   or exclusivity, require the #50 holder and an active exclusive claim.
+   An unavailable registry or ambiguous later record stops effects. Acquire
+   a new exclusive owner session separately, reconcile
    all newer campaigns and verify no outstanding operation. Bind its observed
    coordination, registry and reservation documents to each challenge.
 3. `owner-history GIT GIT_PIN BARE PR BASE HEAD POLICY_PIN` measures a
@@ -249,7 +251,8 @@ illustrate record shapes only. Synthetic keys and observations are ineligible.
    preparation, journal audit and #51 operator replay require these bytes.
    Bind the controller's `retained_adoption` RPC to the trusted
    `EvidenceService` reader. It must rehash the historical objects from its
-   protected vault and return the matching scope at each request. Check
+   protected vault, including every later changed blob and its Git identity,
+   and return the matching scope at each request. Check
    before and after the administrative readback, through the final journal
    check, on validation and again when reserving an operation. Bind each
    App to an independent reader. Recheck retained evidence at admission,

@@ -142,7 +142,19 @@ def test_refresh_keeps_the_released_delta_and_main(
 
 
 @pytest.mark.parametrize(
-    "fault", ["control", "archive", "edge", "early-commit", "commit", "identity", "conflict"]
+    "fault",
+    [
+        "control",
+        "archive",
+        "edge",
+        "early-commit",
+        "commit",
+        "identity",
+        "conflict",
+        "feature",
+        "feature-missing",
+        "feature-identity",
+    ],
 )
 def test_retained_source_reader_reopens_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -164,20 +176,32 @@ def test_retained_source_reader_reopens_history(
     archive = f.store(
         dict(commit_sha256=f.save(first), edges={"3" * 40: [dict(before=None, after=version)]})
     )
-    changes = [dict(commit=head, commit_sha256=f.save(last))]
+    feature = "later synthetic feature"
+    changed = dict(
+        commit=head,
+        commit_sha256=f.save(last),
+        after=identity("blob", feature),
+        sha256=f.save(feature),
+    )
+    changes = [changed]
     scope = dict(early_history={early: archive}, changes=changes)
     if fault == "control":
         inspector.retained_history(f.trust, scope)
         return
     if fault == "conflict":
         changes.append(dict(commit=head, commit_sha256=f.save(first)))
+    elif fault == "feature-identity":
+        changed["after"] = "4" * 40
+    elif fault == "feature-missing":
+        (f.vault / changed["sha256"]).unlink()
     elif fault != "identity":
         key = {
             "archive": archive,
             "early-commit": f.save(first),
             "commit": f.save(last),
             "edge": f.save(blob),
+            "feature": changed["sha256"],
         }[fault]
         (f.vault / key).write_bytes(b"substituted synthetic bytes")
-    with pytest.raises(ValueError):
+    with pytest.raises((OSError, ValueError)):
         inspector.retained_history(f.trust, scope)
