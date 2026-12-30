@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Protocol
 
 from .attest import canonical
-from .bootstrap import application_expiry, preparation, trial_evidence, verify_completion
+from .bootstrap import (
+    adopted_workflow,
+    application_expiry,
+    preparation,
+    trial_evidence,
+    verify_completion,
+)
 from .controller import (
     _artifact,
     _bundle,
@@ -22,11 +28,11 @@ from .controller import (
     recover,
 )
 from .journal import Journal, _bytes, _direct, _new
-from .rules import ATTESTED, REPOSITORY_ID, Object, number, require
-from .scope import POLICY, POLICY_HASH, Git, digest, oid, sha
+from .rules import ATTESTED, MAIN, REPOSITORY_ID, Object, number, require
+from .scope import POLICY, POLICY_HASH, Git, _workflow, digest, oid, sha
 from .trust import APPLICATIONS, TECHNICAL, Trust, fields, instant, same, stamp, wire
 from .validation import _repeat
-from .verify import subject, verify_packet
+from .verify import subject, trusted_reader, verify_packet
 
 
 class Reader(Protocol):
@@ -181,6 +187,23 @@ class EvidenceService:
         return canonical(dict(subject=digest(binding), packet=proof, authority_granted=False))
 
 
+def _active_main(trust: Trust, git: Git, main: str) -> None:
+    """Require the independently mirrored main and its only workflow before installation."""
+    trusted_reader(trust, git)
+    require(
+        git.read("rev-parse", "--is-bare-repository").strip() == b"true"
+        and git.read("rev-parse", "--is-shallow-repository").strip() == b"false",
+        "invalid owner Git reader",
+    )
+    target = git.read("rev-parse", "--verify", MAIN + "^{commit}").decode().strip()
+    require(target == main and oid(target), "unapproved main")
+    same(
+        dict(main=target, path=POLICY["workflow"], sha256=_workflow(git, target)),
+        adopted_workflow(main),
+        "unadopted workflow",
+    )
+
+
 @dataclass(frozen=True)
 class Reservations:
     """Create-only witness for the independent reader, outside either App spool.
@@ -197,6 +220,8 @@ class Reservations:
         request: Object,
         current_settings: Callable[[], Object],
         clock: Callable[[], datetime],
+        *,
+        git: Git,
     ) -> str:
         """Owner installation only. Consume once, even if application never completes."""
         _direct(self.root)
@@ -209,13 +234,15 @@ class Reservations:
         request = wire(canonical(request))
         started = clock()
         subject_digest = preparation(trust, request, started)
-        # Consume before the first external read. Even a timeout on that read
+        _active_main(trust, git, request["main"])
+        # Consume before the first external settings read. Even a timeout on that read
         # leaves a durable incident, without a usable application permit.
         intent = self.root / f"{REPOSITORY_ID}-attempted"
         command = canonical(dict(request=digest(request), started=stamp(started)))
         _new(intent, command)
         same(digest(current_settings()), request["backup"], "settings changed after backup")
         same(digest(current_settings()), request["backup"], "settings changed at reservation")
+        _active_main(trust, git, request["main"])
         now = clock()
         require(started <= now, "bootstrap clock regressed")
         same(preparation(trust, request, now), subject_digest, "preparation changed")
@@ -233,8 +260,8 @@ class Reservations:
         require(_bytes(intent) == command, "lost bootstrap attempt")
         require(_bytes(marker) == payload, "lost bootstrap witness")
         key = _retain(trust, wire(payload))
-        _new(self.root / f"{REPOSITORY_ID}-ready", key.encode("ascii"))
         require(now <= clock() < instant(expires), "expired bootstrap permit")
+        _new(self.root / f"{REPOSITORY_ID}-ready", key.encode("ascii"))
         return key
 
     def complete_bootstrap(self, trust: Trust, source: Object, now: datetime) -> None:
@@ -332,7 +359,8 @@ def reconcile(
     )
     binding = pending[0]["record"]["binding"]
     fields(readers, "administration", "recovery")
-    started = clock()
+    started = sampled = clock()
+    require(started >= instant(history[-1]["utc"]), "recovery predates incident")
     request = dict(
         kind="reconcile",
         repository_id=REPOSITORY_ID,
@@ -349,11 +377,14 @@ def reconcile(
     deadlines = []
     for role in ("administration", "recovery"):
         raw = readers[role](wire(canonical(request)))
+        now = clock()
+        require(now >= sampled, "recovery clock regressed")
+        sampled = now
         answer = trust.receipt(
             raw,
             role,
             request,
-            clock(),
+            sampled,
             maximum_age=POLICY["maximum_live_seconds"],
             earliest=instant(request["requested"]),
         )
@@ -394,9 +425,13 @@ def reconcile(
         result = "observed-unmerged"
     snapshot = digest(after)
     same(recover(trust, journal), state, "recovery changed")
+    # Each observer must already have archived the exact signed bytes.
+    # This read-only operation can neither create nor repair a receipt.
+    for key in proofs.values():
+        _artifact(trust, key)
     now = clock()
     require(
-        started <= now < min(deadlines)
+        sampled <= now < min(deadlines)
         and (now - started).total_seconds() < POLICY["maximum_live_seconds"],
         "expired recovery readback",
     )

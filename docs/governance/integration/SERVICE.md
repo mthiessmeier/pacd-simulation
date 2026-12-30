@@ -54,6 +54,12 @@ addition to the normalized records. Never put secrets in a receipt.
    if either is missing, any additional actor has admin or maintain
    permissions, or automatic deletion of merged branches is enabled.
    Preserve the original export unchanged.
+   Before the one-time reservation, obtain the approved main ref through
+   the independent owner mirror. Verify the pinned Git reader, the exact
+   commit and the only workflow path and bytes. Bind this observation to
+   the backup and both approvals. A matching proposed transition on a
+   development branch cannot qualify. Recheck the mirror before readiness
+   and require the measured workflow on application and live readback.
    In the isolated equivalent trial, independently observe the original state,
    a changed state with **effective** validation and update protections, then
    the restored state. Compare both endpoint images to the backup under the
@@ -171,6 +177,12 @@ pins the head. Protect the base independently with strict
 [server rules](https://docs.github.com/en/rest/repos/rules) and exclusive
 execution. Hold if a concurrent main update cannot be excluded.
 
+Before refreshing the registry and baseline, re-read the full integrated
+state under the recorder's exclusive window. Check the witnessed tip,
+stop markers, revocation and approval deadline after the administrative
+verification. The recorder must check these again at its one-time write.
+A late or uncertain result requires read-only reconciliation.
+
 ## Read-only operator commands
 
 Use only verified local absolute paths from isolated operator configuration.
@@ -194,6 +206,8 @@ Closeout compares retained observation digests, even if a reader reuses
 a response buffer. For uncertain merges use `reconcile` with two independent,
 matching readbacks. Require fresh administration and recovery signatures
 over one nonce, witnessed tip, repository, enrollment, PR and references.
-Retain both receipts. One repeated cached response cannot resolve the outcome.
+Both observers must retain their signed bytes before responding. Check both
+digests in independent custody and refuse clock regression from the incident
+through the final read. One repeated cached response cannot resolve the outcome.
 Keep every result suspended, including an observed merge or an apparently
 unchanged base. Reconciliation cannot publish, merge, advance a stage or retry.

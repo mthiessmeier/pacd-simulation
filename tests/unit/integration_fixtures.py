@@ -119,8 +119,24 @@ class Store:
     def __init__(self, binary: Path, source: dict[str, Any]):
         self.binary = binary
         self.source = source
+        self.workflow_path = ".github/workflows/pacd-validation.yml"
+        self.workflow = (REPO_ROOT / self.workflow_path).read_bytes().replace(b"\r\n", b"\n")
+
+    def tree(self, revision: str) -> dict[str, tuple[bytes, str]]:
+        assert revision == self.source["base"]
+        return {self.workflow_path: (b"100644", "1" * 40)}
+
+    def blob(self, name: str) -> bytes:
+        assert name == "1" * 40
+        return self.workflow
 
     def read(self, *args: str) -> bytes:
+        if args == ("rev-parse", "--is-bare-repository"):
+            return b"true"
+        if args == ("rev-parse", "--is-shallow-repository"):
+            return b"false"
+        if args == ("rev-parse", "--verify", "refs/heads/main^{commit}"):
+            return str(self.source["base"]).encode()
         assert args == ("cat-file", "commit", self.source["merge_commit"])
         return (
             "tree "

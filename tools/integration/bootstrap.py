@@ -167,6 +167,12 @@ def custody(spec: Object) -> Object:
     )
 
 
+def adopted_workflow(main: str) -> Object:
+    """Expected observation for an already approved main. No transition is implied."""
+    require(oid(main), "invalid workflow revision")
+    return dict(main=main, path=POLICY["workflow"], sha256=POLICY["workflow_sha256"])
+
+
 def _baseline(backup: Object, spec: Object) -> None:
     # This first-install procedure can only restore an unprotected branch.
     # Do not replace, discard or attempt to reconstruct pre-existing rules.
@@ -225,7 +231,19 @@ def preparation(trust: Trust, request: Object, now: datetime) -> str:
         "unapproved bootstrap target",
     )
     backup = _document(trust, request["backup"])
-    fields(backup, "repository_id", "main", "ref", "rulesets", "effective", "settings", "actors")
+    fields(
+        backup,
+        "repository_id",
+        "main",
+        "ref",
+        "rulesets",
+        "effective",
+        "settings",
+        "actors",
+        "workflow",
+    )
+    same(backup["workflow"], adopted_workflow(request["main"]), "unadopted workflow")
+    rehash(trust.vault, backup["workflow"]["sha256"])
     same(
         [backup["repository_id"], backup["main"], backup["ref"]],
         [REPOSITORY_ID, request["main"], MAIN],
@@ -614,7 +632,7 @@ def _demonstrations(trust: Trust, source: Object, now: datetime, signed: datetim
         target = REPOSITORY_ID
         if name == "protected-readback":
             actor, operation = "administration", "read-main-rules"
-            result = fields(doc.get("result"), "rulesets", "effective", "custody")
+            result = fields(doc.get("result"), "rulesets", "effective", "custody", "workflow")
             same(result["custody"], custody(spec), "unverified update custody")
             require(
                 all(
@@ -734,7 +752,8 @@ def verify_completion(trust: Trust, source: Object, request: Object, when: datet
         "wrong completion observation",
     )
     same(preparation(trust, request, measured), pin, "expired application approval")
-    rules = fields(observation["result"], "rulesets", "effective", "custody")
+    rules = fields(observation["result"], "rulesets", "effective", "custody", "workflow")
+    same(rules["workflow"], adopted_workflow(source["main"]), "applied workflow drift")
     same(rules["custody"], custody(spec), "unverified update custody")
     verify_rules(
         spec["apps"]["verifier"], spec["apps"]["executor"], rules["rulesets"], rules["effective"]
@@ -899,7 +918,9 @@ def readback(trust: Trust, subject: Object, admin: bytes, now: datetime) -> tupl
         "observation",
         "readback",
         "custody",
+        "workflow",
     )
+    same(body["workflow"], adopted_workflow(subject["main"]), "live workflow drift")
     same(body["custody"], custody(spec), "concurrent update or lost custody")
     same(
         [

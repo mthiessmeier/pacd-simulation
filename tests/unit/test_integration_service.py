@@ -181,9 +181,11 @@ def test_owner_bootstrap_consumed_even_after_readback_race(sample: Harness) -> N
     original = read(f, request["backup"])
     answers = iter([original, dict(original, main=f.head)])
     with pytest.raises(ValueError, match="settings changed at reservation"):
-        reservations.reserve_bootstrap(f.trust, request, lambda: next(answers), lambda: f.now)
+        reservations.reserve_bootstrap(
+            f.trust, request, lambda: next(answers), lambda: f.now, git=f.git
+        )
     with pytest.raises(FileExistsError):
-        reservations.reserve_bootstrap(f.trust, request, lambda: original, lambda: f.now)
+        reservations.reserve_bootstrap(f.trust, request, lambda: original, lambda: f.now, git=f.git)
 
 
 @pytest.mark.negative
@@ -212,8 +214,13 @@ def observers(
 ) -> dict[str, Callable[[Document], bytes]]:
     def reader(role: str) -> Callable[[Document], bytes]:
         def read_subject(subject: Document) -> bytes:
-            return h.f.sign(
-                role, subject, dict(observation=read_pr(subject["pr"])), issued=h.f.stamp(h.f.now)
+            return h.archive(
+                h.f.sign(
+                    role,
+                    subject,
+                    dict(observation=read_pr(subject["pr"])),
+                    issued=h.f.stamp(h.f.now),
+                )
             )
 
         return read_subject
@@ -295,7 +302,7 @@ def test_owner_completion_requires_both_witnesses(sample: Harness) -> None:
         store.complete_bootstrap(f.trust, h.source, f.now)
     assert (
         store.reserve_bootstrap(
-            f.trust, request, lambda: backup, lambda: f.now - timedelta(seconds=25)
+            f.trust, request, lambda: backup, lambda: f.now - timedelta(seconds=25), git=f.git
         )
         == read(f, h.source["completion"])["reservation"]
     )
@@ -779,10 +786,10 @@ def test_first_bootstrap_read_failure_spends_attempt(sample: Harness, fault: str
         return baseline
 
     with pytest.raises((ValueError, TimeoutError)):
-        store.reserve_bootstrap(f.trust, request, read_settings, lambda: f.now)
+        store.reserve_bootstrap(f.trust, request, read_settings, lambda: f.now, git=f.git)
     assert not list(folder.glob("*-ready"))
     with pytest.raises(FileExistsError):
-        store.reserve_bootstrap(f.trust, request, lambda: baseline, lambda: now)
+        store.reserve_bootstrap(f.trust, request, lambda: baseline, lambda: now, git=f.git)
 
 
 @pytest.mark.negative
@@ -816,7 +823,9 @@ def test_approval_must_cover_actual_application(sample: Harness, role: str) -> N
 
 
 @pytest.mark.negative
-@pytest.mark.parametrize("fault", ["duplicate", "earlier", "late"])
+@pytest.mark.parametrize(
+    "fault", ["duplicate", "earlier", "late", "before-tip", "regression", "missing"]
+)
 def test_read_only_reconciliation_needs_two_fresh_observers(sample: Harness, fault: str) -> None:
     h, f = sample, sample.f
     h.issue()
@@ -826,6 +835,9 @@ def test_read_only_reconciliation_needs_two_fresh_observers(sample: Harness, fau
     status = h.log.status()
     readers = observers(h, h.integrated)
     recovery = readers["recovery"]
+    now = f.now
+    if fault == "before-tip":
+        f.now -= timedelta(seconds=1)
 
     def stale(subject: Document) -> bytes:
         if fault == "duplicate":
@@ -834,12 +846,25 @@ def test_read_only_reconciliation_needs_two_fresh_observers(sample: Harness, fau
             subject["nonce"] = f.digest("prior")
         if fault == "late":
             f.now += timedelta(seconds=91)
+        if fault == "regression":
+            f.now += timedelta(seconds=10)
+        if fault == "missing":
+            return f.sign("recovery", subject, dict(observation=h.after), issued=f.stamp(f.now))
         return recovery(subject)
 
     readers["recovery"] = stale
-    with pytest.raises(ValueError):
+    reads = 0
+
+    def clock() -> Any:
+        nonlocal reads
+        reads += 1
+        if fault == "regression" and reads == 4:
+            return now + timedelta(seconds=1)
+        return f.now
+
+    with pytest.raises(FileNotFoundError if fault == "missing" else ValueError):
         importlib.import_module("integration.service").reconcile(
-            f.trust, h.log, status["tip"], readers, lambda: f.now
+            f.trust, h.log, status["tip"], readers, clock
         )
     assert h.log.status() == status and h.calls == ["publish", "merge"]
 
@@ -900,3 +925,63 @@ def test_vault_outage_does_not_strand_incident(
     assert result["outcome"] == "observed-merged"
     assert not result["retry"] and not result["authority_granted"]
     assert h.log.status() == status and h.calls == ["publish", "merge"]
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["regressed", "expired", "unavailable"])
+def test_failed_final_clock_never_publishes_bootstrap_readiness(
+    sample: Harness, fault: str
+) -> None:
+    h, f = sample, sample.f
+    folder = f.root / "clock-witness"
+    folder.mkdir()
+    store = importlib.import_module("integration.service").Reservations(folder)
+    request = read(f, h.source["preparation"])
+    baseline = read(f, request["backup"])
+    start = f.now - timedelta(seconds=25)
+    samples = 0
+
+    def clock() -> Any:
+        nonlocal samples
+        samples += 1
+        if samples < 3:
+            return start
+        if fault == "unavailable":
+            raise OSError("no clock")
+        return start + timedelta(seconds=115 if fault == "expired" else -1)
+
+    with pytest.raises(OSError if fault == "unavailable" else ValueError):
+        store.reserve_bootstrap(f.trust, request, lambda: baseline, clock, git=f.git)
+    assert samples == 3 and not list(folder.glob("*-ready"))
+    with pytest.raises(ValueError, match="invalid journal object"):
+        store.complete_bootstrap(f.trust, h.source, f.now)
+    with pytest.raises(FileExistsError):
+        store.reserve_bootstrap(f.trust, request, lambda: baseline, lambda: f.now, git=f.git)
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("fault", ["predecessor", "other-main", "drift", "other-backup"])
+def test_bootstrap_needs_measured_adopted_workflow(sample: Harness, fault: str) -> None:
+    f = sample.f
+    folder = f.root / "adoption-witness"
+    folder.mkdir()
+    store = importlib.import_module("integration.service").Reservations(folder)
+    request = read(f, sample.source["preparation"])
+    baseline = read(f, request["backup"])
+    if fault == "predecessor":
+        f.git.workflow = b"name: prior workflow\n"
+    elif fault == "other-main":
+        f.git.source["base"] = f.head
+    elif fault == "other-backup":
+        baseline["workflow"]["sha256"] = f.s.POLICY["workflow_predecessor"]["sha256"]
+        request["backup"] = f.store(baseline)
+
+    def current() -> Document:
+        if fault == "drift":
+            f.git.workflow = b"name: new workflow\n"
+        return baseline
+
+    with pytest.raises(ValueError, match="unapproved main|unadopted workflow"):
+        store.reserve_bootstrap(f.trust, request, current, lambda: f.now, git=f.git)
+    assert not list(folder.glob("*-ready"))
+    assert bool(list(folder.glob("*-attempted"))) == (fault == "drift")

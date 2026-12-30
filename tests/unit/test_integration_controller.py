@@ -2,7 +2,9 @@
 
 import copy
 import importlib
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +119,11 @@ class Harness:
             repository_id=f.r.REPOSITORY_ID,
             main=f.base,
             ref=f.r.MAIN,
+            workflow=dict(
+                main=f.base,
+                path=f.git.workflow_path,
+                sha256=f.save(f.git.workflow.decode()),
+            ),
             rulesets=[],
             effective=[],
             actors=[
@@ -407,6 +414,7 @@ class Harness:
             rulesets=details,
             effective=effective,
             custody=f.observation["custody"],
+            workflow=dict(main=f.base, path=f.git.workflow_path, sha256=f.hash(f.git.workflow)),
         )
 
         def denied(
@@ -656,6 +664,9 @@ class Harness:
                 in_flight=[99] if self.fail == "competing" else [],
                 delete_branch_on_merge=self.fail == "auto-delete",
             ),
+            "workflow": dict(
+                main=request["main"], path=f.git.workflow_path, sha256=f.hash(f.git.workflow)
+            ),
             "live": True,
             "revoked": self.fail == "admin-revoke",
             "isolated": True,
@@ -716,7 +727,16 @@ class Harness:
     def integrated(self, pr: int) -> dict[str, Any]:
         return copy.deepcopy(self.after)
 
-    def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
+    @contextmanager
+    def record_window(self, reservation: str) -> Iterator[None]:
+        assert self.log.status()["tip"] == reservation
+        yield
+
+    def record(
+        self, receipt: dict[str, Any], reservation: str, expires: datetime
+    ) -> dict[str, Any]:
+        self.log.require_open()
+        assert self.log.status()["tip"] == reservation and self.f.now < expires
         self.calls.append("record")
         result = dict(binding=self.f.digest(receipt), baseline=self.integrated_sha)
 
@@ -1208,8 +1228,8 @@ def test_closeout_must_describe_the_current_merge(
     h.execute()
     observe = h.record
 
-    def record(receipt: dict[str, Any]) -> dict[str, Any]:
-        result = observe(receipt)
+    def record(receipt: dict[str, Any], reservation: str, expires: datetime) -> dict[str, Any]:
+        result = observe(receipt, reservation, expires)
         if change == "same-object":
             for key in ("registry", "recovery", "requirements", "progress"):
                 result[key] = h.f.save("placeholder")
@@ -1291,3 +1311,53 @@ def test_refuse_mismatched_or_unbounded_readers(
     assert detail["observations"] and event["event"] == "suspended"
     assert all(marker not in (h.f.vault / ref).read_text() for ref in detail["observations"])
     assert h.c.recover(h.f.trust, h.log)["event"] == "suspended"
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("failure", ["suspended", "revoked", "elapsed", "replaced-tip"])
+def test_stop_during_final_record_verification(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    h.execute()
+    original = h.c._admin
+    challenged = False
+
+    def interrupt(*args: Any) -> Any:
+        nonlocal challenged
+        result = original(*args)
+        if args[2] == "record" and h.log.status()["event"] == "recording":
+            challenged = True
+            if failure == "suspended":
+                h.log.stop()
+            elif failure == "revoked":
+                h.revoked = True
+            elif failure == "elapsed":
+                h.f.now += timedelta(seconds=90)
+            else:
+                h.coordinator.suspend()
+        return result
+
+    monkeypatch.setattr(h.c, "_admin", interrupt)
+    with pytest.raises(ValueError):
+        h.coordinator.finish()
+    assert challenged and h.calls == ["publish", "merge"]
+    assert h.log.status()["stopped"]
+
+
+@pytest.mark.negative
+def test_recovery_observes_new_stop_without_new_entry(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h.prepare()
+    original = h.c._replay
+    tip = h.log.status()["tip"]
+
+    def interrupted(*args: Any) -> Any:
+        state = original(*args)
+        h.log.stop()
+        return state
+
+    monkeypatch.setattr(h.c, "_replay", interrupted)
+    state = h.c.recover(h.f.trust, h.log)
+    assert state["tip"] == tip and state["stopped"] and state["inspect_before_retry"]
+    assert not state["authority_granted"]

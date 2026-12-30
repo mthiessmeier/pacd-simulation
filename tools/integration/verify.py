@@ -83,8 +83,7 @@ def hosted(run: Object, *, event: str, head: str, tree: str, base: str) -> None:
     require(names == set(HOSTED) and len(ids) == len(HOSTED), "ambiguous hosted checks")
 
 
-def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> Object:
-    """Reconstruct state. Never copy scope, test identities or policy from a receipt."""
+def trusted_reader(trust: Trust, git: Git) -> None:
     spec = trust.config()
     require(
         git.binary.is_absolute()
@@ -92,6 +91,12 @@ def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> O
         and hashlib.sha256(git.binary.read_bytes()).hexdigest() == spec["git"],
         "untrusted Git executable",
     )
+
+
+def subject(trust: Trust, git: Git, observation: Object, challenge: Object) -> Object:
+    """Reconstruct state. Never copy scope, test identities or policy from a receipt."""
+    trusted_reader(trust, git)
+    spec = trust.config()
     same(
         [observation[k] for k in ("number", "head", "base")],
         [challenge[k] for k in ("number", "head", "base")],

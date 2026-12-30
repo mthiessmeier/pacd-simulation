@@ -10,9 +10,9 @@ from __future__ import annotations
 import hashlib
 import secrets
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from . import verify
@@ -60,8 +60,12 @@ class Services(Protocol):
         """Return real main, merge object, PR disposition and completed post-merge checks."""
         ...
 
-    def record(self, receipt: Object) -> Object:
-        """Record in private registry, refresh baseline and generate a separate status update."""
+    def record_window(self, reservation: str) -> AbstractContextManager[None]:
+        """Finish queueing, then serialize the write with suspension, revocation and updates."""
+        ...
+
+    def record(self, receipt: Object, reservation: str, expires: datetime) -> Object:
+        """Commit once under the same lock. Recheck reservation and expiry at the write."""
         ...
 
 
@@ -453,7 +457,9 @@ def recover(trust: Trust, journal: Journal) -> Object:
     status = journal.status()
     state = _replay(trust, history)
     same(history, journal.history(), "history changed")
-    return dict(**status, **state)
+    current = journal.status()
+    same(current["tip"], status["tip"], "recovery tip changed")
+    return dict(**current, **state)
 
 
 def _replay(trust: Trust, history: list[Object]) -> Object:
@@ -931,15 +937,37 @@ class Coordinator:
             receipt["admin"] = self._read(history, "record", integrated, digest(after))
             _retain(self.trust, receipt)
             pending = self._append(history, "recording", receipt)
-            self._live()
-            same(
-                _admin(
-                    self.trust, pending[-1], "record", integrated, receipt["after"], self.clock()
-                ),
-                history[0]["record"]["rules"],
-                "record rules",
-            )
-            result = wire(canonical(self.services.record(wire(canonical(receipt)))))
+            tip = pending[-1]
+            with self.services.record_window(tip["digest"]):
+                self._live()
+                same(
+                    _admin(self.trust, tip, "record", integrated, receipt["after"], self.clock()),
+                    history[0]["record"]["rules"],
+                    "record rules",
+                )
+                proof = wire(_artifact(self.trust, receipt["admin"]))["payload"]
+                expires = min(
+                    instant(proof["expires"]),
+                    instant(proof["subject"]["requested"])
+                    + timedelta(seconds=POLICY["maximum_live_seconds"]),
+                )
+                latest = self.services.integrated(binding["pr"])
+                sanitized = _safe_post(latest)
+                observations.append(_retain(self.trust, sanitized))
+                require(sanitized is latest, "malformed pre-record observation")
+                same(observations[-1], receipt["after"], "main changed before recording")
+                self._live()
+                same(self.journal.history(), pending, "moved recording reservation")
+                self.journal.require_open()
+                require(
+                    max(instant(proof["issued"]), instant(tip["utc"])) <= self.clock() < expires,
+                    "expired recording authority",
+                )
+                result = wire(
+                    canonical(
+                        self.services.record(wire(canonical(receipt)), tip["digest"], expires)
+                    )
+                )
             _closeout(self.trust, receipt, result)
             _retain(self.trust, result)
             recover(self.trust, self.journal)
