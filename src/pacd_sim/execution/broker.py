@@ -1,5 +1,6 @@
 """The sole Release 1 execution adapter: pure in-memory simulated transitions."""
 
+from threading import Lock
 from typing import ClassVar, Literal
 
 from pacd_sim.actions.models import DefensiveAction
@@ -53,7 +54,7 @@ class ExecutionResult(StrictFrozenModel):
 
 
 class SimulatedExecutionBroker:
-    """Allowlisted state transitions with no socket, process, shell, or API facility."""
+    """One episode's allowlisted, in-memory transitions with no external capabilities."""
 
     adapter_name: ClassVar[Literal["simulated_only"]] = "simulated_only"
     network_enabled: ClassVar[Literal[False]] = False
@@ -63,6 +64,17 @@ class SimulatedExecutionBroker:
 
     def __init__(self, governor: SafetyGovernor) -> None:
         self._governor = governor
+        self._consumed_action_ids: set[str] = set()
+        self._claim_lock = Lock()
+
+    def _claim_action(self, action_id: str) -> bool:
+        # The action ID also determines the decision and execution IDs. Restoring
+        # environment state or recomputing a decision cannot renew that identity.
+        with self._claim_lock:
+            if action_id in self._consumed_action_ids:
+                return False
+            self._consumed_action_ids.add(action_id)
+            return True
 
     @property
     def governor(self) -> SafetyGovernor:
@@ -106,12 +118,16 @@ class SimulatedExecutionBroker:
             reason = "governor authorization does not bind the supplied environment state"
         elif decision.disposition is not PolicyDisposition.APPROVE:
             reason = "non-approved governor disposition cannot execute"
+        elif decision.tick < state.tick:
+            reason = "governor authorization predates the supplied environment state"
         elif action.requested_authority != "automatic":
             reason = "only automatic-authority diagnostic actions may execute"
         elif not action.reversible:
             reason = "non-reversible actions cannot execute in the diagnostic broker"
         elif action.action_type not in self.supported_action_types:
             reason = "action type is not implemented by the simulated broker"
+        elif not self._claim_action(expected_decision.action_id):
+            reason = "approved action ID already consumed in this episode"
 
         after = state
         if reason is None:

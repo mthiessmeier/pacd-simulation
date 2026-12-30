@@ -282,6 +282,7 @@ class ComparisonPlan(StrictFrozenModel):
                 or expected.code_commit != peer.code_commit
                 or expected.events_sha256 != peer.events_sha256
                 or expected.seed_registry_sha256 != peer.seed_registry_sha256
+                or expected.metric_dictionary_sha256 != peer.metric_dictionary_sha256
                 or expected.config_sha256 != binding.coordinated_config_sha256
                 or expected.config_sha256 == peer.config_sha256
             ):

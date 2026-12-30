@@ -1,5 +1,50 @@
 # PACD Environment Bootstrap — Validation Report
 
+## Retry evidence and diagnostic recovery · December 30, 2026
+
+Focused development checks expose the following boundaries. Keep the
+original acceptance criteria and dispositions in the
+[scope reconciliation](REMAINING_SCOPE_RECONCILIATION.csv).
+
+| Requirements | Challenge and witness | Remaining limit |
+| --- | --- | --- |
+| R-EC-096, R-MD-117 | [Guard failures](../docs/work_orders/GOVERNOR_FAILURE_CONTROLS.md) and [retry custody](../docs/work_orders/RETRY_EVIDENCE.md). All six failures reproduced on `c60bfae3`. The preserved repair passed all six, 12 contradictory-parent refusals and six further controls. The expanded cases retain 1/2 verified completion and no parent receipt. | A reported exception cannot determine service availability. |
+| R-FM-015, R-MD-112, R-MD-113 | Withdrawing the earliest marker, status or configuration during a later read used to permit allocation. Each now blocks the third slot. Restoring custody permits 1/3. | Keep all declarations, including missing and ineligible attempts. |
+| R-MD-084, R-MD-097 | [Completion audit](../docs/work_orders/COMPLETION_AUDIT.md) and [raw matrix](../docs/work_orders/RAW_COMPLETION_MATRIX.md). Six incorrect terminal observations reproduced. The matrix exercises 14 formats with independent regeneration. | A raw end and verified completion remain separate. A failed episode has no completed measures. |
+| R-TM-011, R-TM-012 | [Evidence context](../docs/work_orders/VERIFIED_EVIDENCE_CONTEXT_v1.0.md). Losing the receipt, raw events or summary during rendering previously released a verified projection. All three now withhold it. | The final observation cannot assure future file stability. |
+| R-EC-027, R-EC-098, R-FM-016, draft R-MD-053 | The controlled loss study previously used a compatible subset despite a completed incompatible repeat. Nominal and midpoint controls now withhold the affected comparison while retaining 3/3 completions. | The grid is synthetic and bounded. GEN-003 stays draft. |
+
+These observations cover separate development revisions. The full suite,
+coverage, scans and independent reviews must be checked against the actual
+delivered head and base. Use the pinned
+[campaign record](../docs/CAMPAIGN_REGISTRY.md) for that decision.
+
+## Measurement release and fixed controls · December 22
+
+Twelve synthetic playbook runs on `2ffcab8b78b9` verified twice. Each
+of the six repeated pairs reproduced both semantic digests. In the gap
+case the playbook made no request. The two denial conditions had no
+executed effect. The independent fallback challenge exposed three stale
+local audit observations on ineligible rows. Completed measurements stayed
+withheld. The corrected checks passed at `1b2dd2824d4e`. Two backdated
+dispatches in the earlier candidate were independently reproduced. The
+broker and verifier correction at `0868be78774d` passed 97 focused checks,
+including both handlers, forward controls, review and rollback. Keep
+failed and corrected outcomes separate. The final validation and review
+receipts belong to the actual delivered revision.
+
+## Observation quality checkpoint · December 22
+
+Matched controls retained unavailable slots, duplicate approval refusals,
+unsuccessful restorations and adverse consequences. The installed 12-slot
+sensing plan at `3df381ac4c94` completed all slots and reproduced the
+same report digest on a separate read. The original profile mismatch
+and Windows directory-symlink privilege limitation remain recorded.
+These focused results do not certify a later revision or override a failed
+gate. See [the handoff](SESSION_HANDOFF.md) and current external packet.
+
+## Historical environment report
+
 **Generated:** 2026-08-23T02:37:12-04:00
 **Evidence label:** `NON_REPORTABLE_DIAGNOSTIC`
 **Validated implementation commit:** `39cc2bcb04e36dee9133e66e71bd03ef33596e83`

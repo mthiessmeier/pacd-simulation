@@ -2,7 +2,7 @@
 
 Use a name or identifier with [registry search](CAMPAIGN_REGISTRY.md). The first
 five dates denote retained index timestamps. The next two denote commit times.
-The final row names the checkpoint recovered at registry startup. The private
+Later rows distinguish local checkpoints from public development bases. The private
 registry binds later commits, evidence, limitations, reviews and next steps.
 Neither this catalogue nor an earlier review grants authority.
 
@@ -15,7 +15,9 @@ Neither this catalogue nor an earlier review grants authority.
 | 2026-12-01 | PACD mission and process evidence | `mission-campaign-20261130` | `0f3997c4408c` | Access gaps on recheck |
 | 2026-12-01 | PACD integration and pause | `closeout-20261201` | `b78cff029293` | PR #47 merged at b409c1d9 |
 | 2026-12-01 | PACD owner acceptance followup | `acceptance-20261201` | `94e42a536ab4` | Original #48 record, superseded by the correction |
-| 2026-12-22 | PACD Passive Delay Recovery | `passive-delay-20261221` | `febe9ecf76de` | Recovered engineering checkpoint. Consult private tip for delivery. |
+| 2026-12-22 | PACD Passive Delay Recovery | `passive-delay-20261221` | `69adc24d3821` | Local delivery after recovery. Distinct PR #49 projection. |
+| 2026-12-22 | PACD Observation Quality and Guarded Recovery | `evidence-quality-20261222` | `0b0ef60a524c` | Local checkpoint based on the delivered passive campaign |
+| 2026-12-22 | PACD Observation Quality Public Delivery | `observation-delivery-20261222` | `dda95c021c29` | Public dependency for the stacked branch. Verify the later candidate and receipts separately. |
 
 The original 337b6aef delivery failure, two later successful repeats, later
 92/92 sweep and final 93/93 cohort are separate observations. The first

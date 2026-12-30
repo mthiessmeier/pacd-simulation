@@ -22,6 +22,7 @@ type SourceModule = Literal[
     "execution.verification",
     "environment.availability",
     "environment.model",
+    "defenders.baselines.playbook",
 ]
 
 EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
@@ -37,6 +38,7 @@ EVENT_SOURCES: Final[Mapping[str, tuple[SourceModule, ...]]] = MappingProxyType(
             "polymorphism.sensing",
             "polymorphism.selection",
             "harness.matched_review",
+            "defenders.baselines.playbook",
         ),
         "defender_decision": ("defenders.pacd.corroboration",),
         "candidate_action": ("harness.run",),

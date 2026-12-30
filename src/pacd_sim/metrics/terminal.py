@@ -5,6 +5,7 @@ import math
 from collections.abc import Mapping, Sequence
 
 from pacd_sim.reproducibility.canonical import canonical_json, canonical_sha256
+from pacd_sim.reproducibility.manifest import raw_episode_id
 
 
 def terminal_marker_observed(rows: Sequence[Mapping[str, object]]) -> bool:
@@ -83,7 +84,9 @@ def terminal_marker_observed(rows: Sequence[Mapping[str, object]]) -> bool:
 
 def raw_chain_boundary(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     last = rows[-1]
+    episode_id = raw_episode_id(rows)
     return {
+        **({"episode_id": episode_id} if episode_id is not None else {}),
         "terminal_marker_observed": terminal_marker_observed(rows),
         "examined_rows": len(rows),
         "last_sequence": last["sequence"],

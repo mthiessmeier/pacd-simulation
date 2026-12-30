@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from pacd_sim.comparison import PlannedAttempt, coordinated_config_sha256
 from pacd_sim.metrics.dispositions import fraction
+from pacd_sim.metrics.paired_inputs import ControlledInputs, input_parity
 from pacd_sim.metrics.resource_pairs import (
     ResourceDifference,
     ResourceRuntime,
@@ -33,6 +34,7 @@ class CoordinationEvidence:
     forwarded_referrals: int | None
     unavailable_mission_ticks: int | None
     resource_runtime: ResourceRuntime | None = None
+    inputs: ControlledInputs | None = None
 
     @classmethod
     def from_verified(
@@ -42,6 +44,7 @@ class CoordinationEvidence:
         guarded: Mapping[str, object],
         *,
         resource_runtime: ResourceRuntime | None = None,
+        inputs: ControlledInputs | None = None,
     ) -> CoordinationEvidence:
         """Project the pre-arbitration evidence from the verifier's authenticated rows."""
         trace = []
@@ -73,6 +76,7 @@ class CoordinationEvidence:
             _count(guarded.get("proposal_arbitration"), "forwarded"),
             _count(guarded.get("mission_availability"), "unavailable_mission_ticks"),
             resource_runtime,
+            inputs,
         )
 
 
@@ -96,6 +100,7 @@ def paired_coordination_report(
     outcomes: Mapping[str, Outcome],
     *,
     include_resources: bool = False,
+    include_inputs: bool = False,
 ) -> dict[str, object]:
     rows = []
     resource_observations: list[dict[str, ResourceDifference]] = []
@@ -104,6 +109,12 @@ def paired_coordination_report(
     for pair_id, (coordinated, independent) in pairs.items():
         coordinated_member = _member(coordinated, outcomes[coordinated.attempt_id])
         independent_member = _member(independent, outcomes[independent.attempt_id])
+        left = outcomes[coordinated.attempt_id].coordination_evidence
+        right = outcomes[independent.attempt_id].coordination_evidence
+        left_inputs = left.inputs if left and coordinated_member["status"] == "COMPLETED" else None
+        right_inputs = (
+            right.inputs if right and independent_member["status"] == "COMPLETED" else None
+        )
         if (
             coordinated_member["status"] != "COMPLETED"
             or independent_member["status"] != "COMPLETED"
@@ -123,6 +134,10 @@ def paired_coordination_report(
             != independent_member["decision_inputs_sha256"]
         ):
             status = "decision_inputs_mismatch"
+        elif include_inputs and (
+            left_inputs is None or right_inputs is None or left_inputs.common != right_inputs.common
+        ):
+            status = "controlled_inputs_mismatch"
         else:
             status = "matched"
             matched += 1
@@ -140,12 +155,14 @@ def paired_coordination_report(
                 delta[key] = value
             else:
                 delta[key] = None
-        resources: dict[str, object] = {}
+        extensions: dict[str, object] = {}
+        if include_inputs:
+            extensions["input_parity"] = input_parity(status, left_inputs, right_inputs)
         if include_resources:
             pair_resources, observed = pair_resource_observations(
                 status, outcomes[coordinated.attempt_id], outcomes[independent.attempt_id]
             )
-            resources["worker_resources"] = pair_resources
+            extensions["worker_resources"] = pair_resources
             resource_observations.append(observed)
         rows.append(
             {
@@ -155,7 +172,7 @@ def paired_coordination_report(
                 "coordinated": coordinated_member,
                 "independent": independent_member,
                 "independent_minus_coordinated": delta,
-                **resources,
+                **extensions,
             }
         )
     return {

@@ -1,7 +1,9 @@
 """Verified event-level conflict rates and read-only source/reference accounting."""
 
 import json
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 import pyarrow.parquet as pq
 import pytest
@@ -12,9 +14,51 @@ from pacd_sim.configuration import ScenarioConfig
 from pacd_sim.constants import PASSIVE_SOURCE_FILES
 from pacd_sim.harness.run import load_yaml_config
 from pacd_sim.metrics.source_conflict import source_conflict
+from pacd_sim.reproducibility.verify import VerificationResult
 
 from .test_approval_burden import Command
+from .test_mission_allocation import _withheld
 from .test_passive_sources import _launch
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("member", ["receipt", "raw/events.jsonl", "derived/episode_summary.csv"])
+def test_verify_withholds_sensor_projections_if_evidence_changes_during_render(
+    isolated_workspace: IsolatedWorkspace, command: Command, member: str
+) -> None:
+    ws = isolated_workspace
+    run = _launch(ws, command, 0)
+    args = [
+        "verify",
+        str(run),
+        "--show-source-conflict",
+        "--show-sensor-coverage",
+        "--show-event-sequence",
+    ]
+    before = command(*args)
+    keys = {"source_conflict", "sensor_coverage", "event_sequence"}
+    assert before["valid"] and before["execution_identity_assured"]
+    assert keys <= before.keys()
+    target = Path(before["receipt_path"]) if member == "receipt" else run / member
+    render = VerificationResult.to_dict
+    with ExitStack() as held:
+
+        def change(result: VerificationResult) -> dict[str, object]:
+            payload = render(result)
+            if result.valid:
+                assert keys <= payload.keys()
+                held.enter_context(_withheld(ws, target))
+            return payload
+
+        with patch.object(VerificationResult, "to_dict", change):
+            denied = command(*args, code=1)
+        assert not target.exists()
+        assert denied["status"] == "INVALID" and not denied["valid"]
+        assert not denied["semantic_content_valid"] and not denied["execution_identity_assured"]
+        assert denied["raw_semantic_hash"] is None and denied["summary_semantic_hash"] is None
+        assert not keys.intersection(denied)
+        assert any("changed" in reason for reason in denied["errors"])
+    assert command(*args) == before
 
 
 @pytest.mark.scenario

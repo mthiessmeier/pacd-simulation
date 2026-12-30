@@ -10,6 +10,17 @@ book, commercial-architecture and internal workflow materials retain their
 separate status as described in the licensing scope.
 
 
+## Observation quality and guarded recovery
+
+[Follow four guarded diagnostics and one unissued attempt](docs/examples/guarded_attempts.md) to compare per-run and registered measurements.
+
+The [diagnostic guide](docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)
+covers matched passive impairments, review freshness, belief replay and
+guarded failures. Its [outcome table](docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md#reading-the-matched-outcomes)
+links each comparison to its controls and explains what an unknown result
+means. See the [handoff](status/SESSION_HANDOFF.md) for branch dependencies.
+These are CPU-only synthetic diagnostics. They establish no field benefit.
+
 ## Matched passive telemetry and recovery
 
 Read the [comparison work order](docs/work_orders/PASSIVE_DELAY.md), the

@@ -14,7 +14,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from pacd_sim.actions.models import RequestedAuthority
-from pacd_sim.constants import RawEventFormat
+from pacd_sim.constants import PASSIVE_QUALITY, RawEventFormat, SourceFault
 from pacd_sim.schema import (
     STABLE_ID_MAX_LENGTH,
     DevelopmentSeedStream,
@@ -86,6 +86,16 @@ class ObservationSource(StrictFrozenModel):
     delay_ticks: Annotated[int, Field(ge=0, le=100)]
     delivery_probability: Probability
     signal_mean: Probability
+    diagnostic_fault: SourceFault | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None, validate_default=False, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("diagnostic_fault", mode="before")
+    @classmethod
+    def _reject_null_fault(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("omit diagnostic_fault when no fault is configured")
+        return value
 
 
 class IdentityConfig(StrictFrozenModel):
@@ -348,6 +358,22 @@ class ScenarioConfig(DiagnosticRecord):
     @model_validator(mode="after")
     def _validate_observation_sources(self) -> Self:
         sources = self.observation_sources
+        dose = PASSIVE_QUALITY.get(self.name)
+        if dose is not None:
+            if (
+                not sources
+                or len(sources) != 6
+                or self.telemetry.noise_standard_deviation != dose.noise_standard_deviation
+                or any(
+                    s.delivery_probability != dose.delivery_probability
+                    or s.delay_ticks != dose.delay_ticks
+                    or s.diagnostic_fault != (dose.identity_fault if s.kind == "identity" else None)
+                    for s in sources
+                )
+            ):
+                raise ValueError("passive quality inputs must match their declared impairment")
+        elif any(s.diagnostic_fault is not None for s in sources or ()):
+            raise ValueError("diagnostic faults require a registered passive quality control")
         if sources is None:
             return self
         if (
@@ -493,6 +519,7 @@ class BaselineConfig(DiagnosticRecord):
             "review_coordinated_v1",
             "review_independent_v1",
             "static_signal_review_v1",
+            "fixed_playbook_v1",
             "pacd_corroborated_review_v1",
             "sensing_fixed_v1",
             "sensing_adaptive_v1",
@@ -506,6 +533,12 @@ class BaselineConfig(DiagnosticRecord):
 
 class StaticReviewBaselineConfig(DiagnosticRecord):
     name: Literal["static_signal_review_v1"]
+    observations: Literal["synthetic_only"]
+    actions: Literal["require_human_review"]
+
+
+class FixedPlaybookConfig(DiagnosticRecord):
+    name: Literal["fixed_playbook_v1"]
     observations: Literal["synthetic_only"]
     actions: Literal["require_human_review"]
 
@@ -536,6 +569,7 @@ class SensingReviewConfig(DiagnosticRecord):
 
 type ReviewConfig = Annotated[
     StaticReviewBaselineConfig
+    | FixedPlaybookConfig
     | CorroboratedReviewConfig
     | SensingReviewConfig
     | MatchedReviewConfig,

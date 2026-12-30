@@ -26,13 +26,17 @@ from pacd_sim.metrics.coordination import CoordinationEvidence
 from pacd_sim.metrics.dispositions import guarded_review_metrics
 from pacd_sim.metrics.negative_controls import negative_control_status
 from pacd_sim.metrics.operational_burden import operational_burden
+from pacd_sim.metrics.paired_inputs import controlled_inputs
+from pacd_sim.metrics.resource_audit import verified_resource_observation
 from pacd_sim.metrics.resource_pairs import ResourceRuntime
+from pacd_sim.metrics.review_freshness import REVIEW_CONDITIONS, review_freshness_metrics
 from pacd_sim.metrics.review_routing import guarded_review_projections
 from pacd_sim.metrics.sensing_freshness import sensing_freshness_metrics
 from pacd_sim.metrics.source_conflict import source_conflict
 from pacd_sim.metrics.summarize import EpisodeRecord, episode_record, summary_from_raw_table
 from pacd_sim.metrics.telemetry_degradation import MatchedLossInput, matched_loss_input
 from pacd_sim.metrics.telemetry_delay import DelayInput, matched_delay_input
+from pacd_sim.metrics.telemetry_quality import QualityInput, matched_quality_input
 from pacd_sim.polymorphism.selection import CONTEXTUAL, SCHEDULED
 from pacd_sim.reproducibility.attempt_evidence import direct_stat
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
@@ -248,6 +252,8 @@ class VerifiedSummary:
     mission_model_sensitivity: dict[str, object] | None = field(default=None, kw_only=True)
     loss_input: MatchedLossInput | None = field(default=None, kw_only=True)
     delay_input: DelayInput | None = field(default=None, kw_only=True)
+    quality_input: QualityInput | None = field(default=None, kw_only=True)
+    resource_observation: dict[str, object] | None = field(default=None, kw_only=True)
 
 
 def _delivered_reading(row: dict[str, object], signal: float) -> BaselineObservation:
@@ -520,13 +526,17 @@ def _verify_run_impl(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_telemetry_delay: bool = False,
+    include_telemetry_quality: bool = False,
+    include_resource_audit: bool = False,
     include_coordination_evidence: bool = False,
+    include_paired_inputs: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
+    include_review_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
     include_profile_decay: bool = False,
@@ -1355,6 +1365,15 @@ def _verify_run_impl(
                         projections.pop("approval_burden")
                         projections.pop("review_overrides", None)
                 guarded_review.update(projections)
+            if include_review_freshness and isinstance(baseline_definition, Mapping):
+                condition = baseline_definition.get("name")
+                if condition in REVIEW_CONDITIONS and governed.guarded_review is not None:
+                    guarded_review["review_freshness"] = review_freshness_metrics(
+                        raw_rows,
+                        _verified_evidence_readings(raw_rows, governed),
+                        condition,
+                        rollback_enabled=governed.guarded_review.rollback,
+                    )
             if include_sensing_freshness and isinstance(baseline_definition, Mapping):
                 condition = baseline_definition.get("name")
                 if condition in (CONTEXTUAL, SCHEDULED):
@@ -1425,6 +1444,11 @@ def _verify_run_impl(
                 canonical_config,
                 raw_rows,
                 guarded_review,
+                inputs=controlled_inputs(
+                    canonical_config, raw_rows, raw_hash, result.metric_dictionary
+                )
+                if include_paired_inputs and raw_hash is not None
+                else None,
                 resource_runtime=ResourceRuntime(
                     str(manifest["os_class"]),
                     str(manifest["python_version"]),
@@ -1437,6 +1461,23 @@ def _verify_run_impl(
             and guarded_review is not None
             and isinstance(baseline_definition, Mapping)
             and baseline_definition.get("name") in MATCHED_REVIEW_NAMES
+            else None,
+            resource_observation=verified_resource_observation(
+                canonical_config,
+                manifest,
+                raw_rows,
+                retained_validation.worker_resources,
+                manifest_sha256=artifact_snapshots["manifest.json"].sha256,
+                raw_semantic_sha256=raw_hash,
+                raw_parquet_sha256=artifact_snapshots["raw/events.parquet"].sha256,
+                raw_jsonl_sha256=artifact_snapshots["raw/events.jsonl"].sha256,
+            )
+            if include_resource_audit and include_comparison_inputs and raw_hash is not None
+            else None,
+            quality_input=matched_quality_input(
+                canonical_config, cast(int, manifest["seed"]), raw_hash, raw_rows
+            )
+            if include_telemetry_quality and include_comparison_inputs and raw_hash is not None
             else None,
             delay_input=matched_delay_input(canonical_config, raw_hash, raw_rows)
             if include_telemetry_delay and include_comparison_inputs and raw_hash is not None
@@ -1471,13 +1512,17 @@ def verify_run_with_summary(
     include_observations: bool = False,
     include_comparison_inputs: bool = False,
     include_telemetry_delay: bool = False,
+    include_telemetry_quality: bool = False,
+    include_resource_audit: bool = False,
     include_coordination_evidence: bool = False,
+    include_paired_inputs: bool = False,
     include_evidence_readings: bool = False,
     include_switching_frequency: bool = False,
     include_switching_cost: bool = False,
     include_action_diversity: bool = False,
     include_polymorphism_class_coverage: bool = False,
     include_sensing_freshness: bool = False,
+    include_review_freshness: bool = False,
     include_function_availability: bool = False,
     include_mission_collateral: bool = False,
     include_profile_decay: bool = False,
@@ -1513,13 +1558,17 @@ def verify_run_with_summary(
             include_observations=include_observations,
             include_comparison_inputs=include_comparison_inputs,
             include_telemetry_delay=include_telemetry_delay,
+            include_telemetry_quality=include_telemetry_quality,
+            include_resource_audit=include_resource_audit,
             include_coordination_evidence=include_coordination_evidence,
+            include_paired_inputs=include_paired_inputs,
             include_evidence_readings=include_evidence_readings,
             include_switching_frequency=include_switching_frequency,
             include_switching_cost=include_switching_cost,
             include_action_diversity=include_action_diversity,
             include_polymorphism_class_coverage=include_polymorphism_class_coverage,
             include_sensing_freshness=include_sensing_freshness,
+            include_review_freshness=include_review_freshness,
             include_function_availability=include_function_availability,
             include_mission_collateral=include_mission_collateral,
             include_profile_decay=include_profile_decay,

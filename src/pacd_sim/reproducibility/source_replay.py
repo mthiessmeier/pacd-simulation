@@ -1,8 +1,40 @@
 """Independently reconstruct passive source coverage and deliveries from registered inputs."""
 
+import numpy as np
+
 from pacd_sim.configuration import ScenarioConfig
-from pacd_sim.reproducibility.canonical import create_rng
+from pacd_sim.reproducibility.canonical import create_rng, derive_component_seed
 from pacd_sim.telemetry.generator import Observation
+
+
+def expected_matched_observations(scenario: ScenarioConfig, seed: int) -> tuple[Observation, ...]:
+    """Rebuild full-coverage matched events without using the producing detector."""
+    guard = scenario.guarded_review
+    if guard is None or scenario.observation_sources is not None:
+        raise ValueError("Matched review requires the governed single detector")
+    sensor = "sensor-synthetic-diagnostic"
+    observations = []
+    for event in sorted(scenario.events, key=lambda item: (item.tick, item.id)):
+        key = derive_component_seed(seed, f"telemetry/{sensor}/{event.id}")
+        rng = np.random.default_rng(key)
+        # The coverage draw precedes noise even with full synthetic coverage.
+        rng.random()
+        signal = rng.normal(guard.matched_signal_mean, scenario.telemetry.noise_standard_deviation)
+        observations.append(
+            Observation(
+                id=f"observation-{sensor}-{event.id}",
+                configuration_version=scenario.protocol_version,
+                tick=event.tick + scenario.telemetry.delay_ticks,
+                event_id=event.id,
+                event_tick=event.tick,
+                event_kind=event.kind,
+                sensor_id=sensor,
+                identity_id=event.identity_id,
+                signal=max(0.0, min(1.0, float(signal))),
+                integrity=1.0,
+            )
+        )
+    return tuple(observations)
 
 
 def expected_source_records(
@@ -32,6 +64,9 @@ def expected_source_records(
                     signal = rng.normal(
                         source.signal_mean, scenario.telemetry.noise_standard_deviation
                     )
+                    bounded = max(0.0, min(1.0, float(signal)))
+                    if source.diagnostic_fault == "invert_signal_v1":
+                        bounded = 1.0 - bounded
                     reading = Observation(
                         id=f"observation-{sensor}-{event.id}",
                         event_id=event.id,
@@ -41,7 +76,8 @@ def expected_source_records(
                         event_tick=event.tick,
                         identity_id=event.identity_id,
                         configuration_version=scenario.protocol_version,
-                        signal=max(0.0, min(1.0, float(signal))),
+                        signal=bounded,
+                        integrity=0.0 if source.diagnostic_fault == "failed_integrity_v1" else 1.0,
                     )
                     delivered.append(reading)
             records.append(

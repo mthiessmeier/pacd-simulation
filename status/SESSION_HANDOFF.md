@@ -1,5 +1,80 @@
 # Autonomous implementation handoff
 
+## Retry evidence and diagnostic recovery · December 30, 2026
+
+The owner authorized a four-hour engineering session from 07:33:15 to
+11:33:15 UTC, including review and delivery. The fixed deadline survives
+resumption. Start at main `9a67f63373a721ffb064ebc3f76b37dc1948a485` and
+continue PR #51 on `codex/retry-evidence-20261230`. Keep #50 and #43
+separate. The standing amendments permit sanitized delivery and conditional
+integration subject to the applicable technical controls and approvals.
+Only the private coordination records can establish scheduling release.
+Preserve all owner reservations and the synthetic CPU-only
+`NON_REPORTABLE_DIAGNOSTIC` boundary.
+
+The six failures on `c60bfae3` reproduced. Its previously unpublished
+child `a4475d45` passed all six and the 18 retained retry challenges,
+including 12 contradictory parents. See [retry evidence](../docs/work_orders/RETRY_EVIDENCE.md).
+The earlier registry was inaccessible to this session. Its chain remains
+unverified. Use the separately pinned campaign `retry-session-20261230`
+and [recovery procedure](../docs/CAMPAIGN_REGISTRY.md) to check the
+latest clean revision, unfinished work and exact evidence. Preserve
+unsuccessful attempts. Before integration, check the live base, full frozen
+gates, independent behavior and compatibility verdicts, activated controls,
+approvals and exclusive ownership again. A focused pass cannot clear them.
+
+Follow the [focused challenge matrix](VALIDATION_REPORT.md) and
+[reproduction commands](COMMAND_LOG.md). Preserve the worker observation
+without inferring an outage. Keep R-MD-084 partial, including the distinction
+between a raw end and verified completion. Keep R-MD-109's original
+receiptless failure and 91/92 cohort separate from later results.
+Continue delivery on the existing #51 public branch. Release of integration
+scheduling to #50 requires a verified explicit record and grants no approval.
+
+## Observation quality and guarded recovery · December 22, 2026
+
+Use [the campaign work order](../docs/work_orders/OBSERVATION_QUALITY_CAMPAIGN.md)
+and [registry steps](../docs/CAMPAIGN_REGISTRY.md). This successor started
+at 02:38:52.3119185 UTC on December 22 after independent local delivery at
+`69adc24d382154b2812d08a0f4afb564bb60ae87`. The original deadline remains
+10:38:52.3119185 UTC on December 22. Never restart that clock. Later
+campaigns require separate authority.
+
+This engineering projection depends on #49 at `762b374e`.
+Any change requires fresh reconciliation. Follow the current checked head
+through the campaign register. Source, tests, configuration,
+work orders and evidence rows come from the local checkpoints
+`0b0ef60a524ce5558ac6945525341d6ee25fb213` and
+`945d900f70d1dbc67d9f786f259523efec5783d3`. Local commit IDs in evidence
+rows identify source versions. They need not resolve on the public remote.
+The routine projection holds the additional metric definitions and workflow
+selector separately. Use the files here for the delivered behavior.
+Keep the corrected registry and dependency
+lock from #49. Preserve the original results on their actual revisions.
+
+Find **PACD Routine Engineering and Receipt Verification** in the private registry
+and verify its independent tip before resuming. Check current Git state,
+the live target, outstanding commands and workers. Keep the governance
+bootstrap (#50) separate and regenerate its views against the combined
+ledger after integration. Main `0364cb5a` already contains all 14 #48
+decisions. This projection preserves every acceptance on the combined ledger.
+It adds evidence and records the [approved interpretation](DECISIONS.md) of R-MD-084.
+Formal acceptance remains reserved. At that observation 46 governed
+requirements were accepted and 293 remained outstanding. Keep #43 separate, R-MD-109 partial and R-EC-061 draft. Preserve the
+receiptless failure, the original 91/92 and all later distinct repeats.
+
+Keep the five adverse controls that originally admitted retries with a
+foreign episode or policy or admitted a single-reading allocation without
+its planned audit. Recheck the two raw peers and action-specific policy
+before allocating any retry. A zero in a failed prefix leaves the full
+episode count unknown. Verify a complete four-slot plan before launching
+one of the new single-reading controls.
+
+No authority follows from an entry. Stage 1 remains active.
+Only the owner’s conditional instructions apply to #49 and routine #51.
+Repeat full validation and both independent reviews at the delivered SHA.
+Keep exact candidate and review receipts outside that commit.
+
 ## Passive release verification · December 22, 2026
 
 Independent checks on `54d7700` reproduced a stale contrast after an

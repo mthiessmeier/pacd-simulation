@@ -8,7 +8,7 @@ import pytest
 from conftest import IsolatedWorkspace
 
 from pacd_sim.comparison import ComparisonPlan
-from pacd_sim.constants import SENSING_EVIDENCE_FILE
+from pacd_sim.constants import ATTRIBUTED_METRIC_FILE, SENSING_EVIDENCE_FILE
 from pacd_sim.harness import run as harness
 from pacd_sim.metrics.telemetry_degradation import (
     MatchedLossInput,
@@ -27,31 +27,108 @@ SCENARIOS = (
 )
 
 
+def _inputs(ws: IsolatedWorkspace, name: str, metric: str) -> dict[str, object]:
+    hashes = harness.validate_diagnostic_configuration_files(
+        ws.repo_root,
+        scenario_file=name + ".yaml",
+        defender_file="static_review.yaml",
+        metric_file=metric,
+    )
+    return {
+        "scenario": name,
+        "condition": "static_signal_review_v1",
+        "code_commit": git_commit(ws.repo_root),
+        "config_sha256": hashes["config_hash"],
+        "seed_registry_sha256": hashes["seed_registry_hash"],
+        "events_sha256": canonical_sha256(
+            harness.load_yaml_config(ws.config_root / "scenarios" / (name + ".yaml"))["events"]
+        ),
+    }
+
+
+@pytest.mark.negative
+@pytest.mark.parametrize("repeat", [0, 1])
+def test_completed_repeat_with_an_incompatible_profile_withholds_that_loss_point(
+    isolated_workspace: IsolatedWorkspace, command: Command, repeat: int
+) -> None:
+    ws = isolated_workspace
+    profiles = [SENSING_EVIDENCE_FILE, SENSING_EVIDENCE_FILE, ATTRIBUTED_METRIC_FILE]
+    scenarios = [SCENARIOS[0], SCENARIOS[1], SCENARIOS[repeat]]
+    plan = ComparisonPlan.model_validate(
+        {
+            "format": "pacd-development-comparison-plan-v1",
+            "evidence_label": "NON_REPORTABLE_DIAGNOSTIC",
+            "attempts": [
+                {
+                    "attempt_id": f"reading-{i}",
+                    "invocation_id": f"{i:032x}",
+                    "seed": 424242,
+                    "cell_id": f"cell-{i}",
+                    "comparison_mode": "controlled",
+                    "expected": _inputs(ws, name, metric),
+                }
+                for i, (name, metric) in enumerate(zip(scenarios, profiles, strict=True), 1)
+            ],
+        }
+    )
+    path = ws.root / "profile-controls.json"
+    path.write_bytes(canonical_json_bytes(plan))
+    pin = ["--plan", str(path), "--plan-sha256", canonical_sha256(plan)]
+    read = ["metrics", *pin, "--telemetry-degradation"]
+    for i, attempt in enumerate(plan.attempts):
+        if i == 2:
+            # A missing repeat is retained and cannot supply a conflicting observation.
+            earlier = command(*read)
+            curve = earlier["telemetry_degradation"]["curves"][0]
+            assert curve["points"][repeat]["status_counts"] == {"COMPLETED": 1, "INCOMPLETE": 1}
+            assert curve["points"][1]["change_from_nominal"]["delivered"] == -4
+        result = command(
+            "diagnostic",
+            "--scenario",
+            str(ws.config_root / "scenarios" / (scenarios[i] + ".yaml")),
+            "--baseline",
+            str(ws.config_root / "defenders/static_review.yaml"),
+            "--metrics",
+            str(ws.config_root / "metrics" / profiles[i]),
+            "--seed",
+            str(attempt.seed),
+            *pin,
+            "--invocation-id",
+            attempt.invocation_id,
+        )
+        assert command("verify", result["run_dir"])["valid"]
+    report = command(*read)
+    assert all(row["status"] == "COMPLETED" and row["metrics"] for row in report["attempts"])
+    assert report["completion_fraction"]["numerator"] == 3
+    assert report["completion_fraction"]["denominator"] == 3
+    grid = report["telemetry_degradation"]
+    assert grid["declared_slots"] == 3
+    (curve,) = grid["curves"]
+    point = curve["points"][repeat]
+    assert point["status_counts"] == {"COMPLETED": 2}
+    assert point["distinct_verified_results"] == 1
+    assert [slot["reason"] for slot in point["attempts"]] == [
+        "verified_loss_point",
+        "unqualified_loss_or_measurement_profile",
+    ]
+    assert point["eligibility"] == "unqualified"
+    assert point["observed"] is None and point["change_from_nominal"] is None
+    assert curve["points"][1 - repeat]["eligibility"] == "observed"
+    if repeat == 0:
+        assert curve["status"] == "unobserved_nominal"
+        assert all(p["change_from_nominal"] is None for p in curve["points"])
+    else:
+        assert curve["status"] == "partial"
+        assert curve["points"][0]["change_from_nominal"]["delivered"] == 0
+    assert command(*read) == report
+
+
 @pytest.mark.reproducibility
 def test_verified_three_point_loss_grid_and_adverse_slots(
     isolated_workspace: IsolatedWorkspace, command: Command
 ) -> None:
     ws = isolated_workspace
-
-    def inputs(name: str) -> dict[str, object]:
-        hashes = harness.validate_diagnostic_configuration_files(
-            ws.repo_root,
-            scenario_file=name + ".yaml",
-            defender_file="static_review.yaml",
-            metric_file=SENSING_EVIDENCE_FILE,
-        )
-        return {
-            "scenario": name,
-            "condition": "static_signal_review_v1",
-            "code_commit": git_commit(ws.repo_root),
-            "config_sha256": hashes["config_hash"],
-            "seed_registry_sha256": hashes["seed_registry_hash"],
-            "events_sha256": canonical_sha256(
-                harness.load_yaml_config(ws.config_root / "scenarios" / (name + ".yaml"))["events"]
-            ),
-        }
-
-    expected = {name: inputs(name) for name in SCENARIOS}
+    expected = {name: _inputs(ws, name, SENSING_EVIDENCE_FILE) for name in SCENARIOS}
     entries = [(s, seed) for seed in (424242, 424243) for s in SCENARIOS]
     entries.extend([(SCENARIOS[1], 424242), (SCENARIOS[1], 424242), (SCENARIOS[2], 424242)])
     slots = [

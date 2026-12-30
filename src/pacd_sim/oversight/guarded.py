@@ -5,22 +5,31 @@ from dataclasses import dataclass
 
 from pacd_sim.actions.models import DefensiveAction
 from pacd_sim.configuration import ReviewOverridePolicy
+from pacd_sim.constants import PermitChallenge
 from pacd_sim.environment.availability import continuity_transition, evaluate_availability
 from pacd_sim.environment.model import EnvironmentState
 from pacd_sim.evidence.context import MAX_READINGS, EvidenceReading
 from pacd_sim.evidence.normalize import EvidenceItem, normalize_observation
 from pacd_sim.execution.broker import ExecutionResult, SimulatedExecutionBroker
-from pacd_sim.execution.verification import rollback_execution, verify_execution
-from pacd_sim.governance.governor import PolicyDecision
+from pacd_sim.execution.verification import (
+    SCHEDULED_REFUSAL_REASON,
+    rollback_execution,
+    stage_matches_execution,
+    verification_confirms_result,
+    verify_execution,
+)
+from pacd_sim.governance.governor import PolicyDecision, SafetyGovernor
 from pacd_sim.oversight.review_brief import operator_brief
 from pacd_sim.reproducibility.canonical import canonical_json_bytes, canonical_sha256
 from pacd_sim.schema import (
     MAX_AUDIT_PAYLOAD_BYTES,
+    ExecutionDisposition,
     PolicyDisposition,
     RollbackDisposition,
-    VerificationDisposition,
+    RollbackRecord,
+    VerificationRecord,
 )
-from pacd_sim.state.snapshot import create_snapshot
+from pacd_sim.state.snapshot import StateSnapshot, create_snapshot, verify_snapshot
 from pacd_sim.telemetry.generator import Observation
 
 
@@ -49,6 +58,8 @@ class ReviewStep:
             if event.outcome
             in {
                 "authorization_failed",
+                "permit_refused",
+                "permit_challenge_failed",
                 "execution_failed",
                 "verification_failed",
                 "mission_measurement_failed",
@@ -181,6 +192,20 @@ def mission_effect(before: EnvironmentState, after: EnvironmentState) -> dict[st
     }
 
 
+def _stage_payload(record: VerificationRecord | RollbackRecord) -> dict[str, object]:
+    # A malformed copied model can hold a boolean tick. Its JSON serializer
+    # would turn True into 1, hiding the original value in a failed attempt.
+    return record.model_dump(mode="json") | {"tick": record.tick}
+
+
+@dataclass(frozen=True)
+class _UnavailableEvaluation:
+    """An attempted evaluation had no available policy service and issued no decision."""
+
+    snapshot_sha256: str
+    state_sha256: str
+
+
 class GuardedReviewQueue:
     """One-shot review reservations owned by one serial diagnostic episode."""
 
@@ -192,6 +217,9 @@ class GuardedReviewQueue:
         ttl_ticks: int,
         approve: bool | None,
         rollback: bool,
+        refusal_control: bool = False,
+        policy_unavailable: bool = False,
+        permit_challenge: PermitChallenge | None = None,
         include_brief: bool = False,
         override_policy: ReviewOverridePolicy | None = None,
         observe: Callable[[ReviewEvent], None] | None = None,
@@ -203,12 +231,30 @@ class GuardedReviewQueue:
             raise ValueError("invalid simulated reviewer or recovery setting")
         if override_policy not in (None, "retain_approval", "veto_approval"):
             raise ValueError("invalid simulated override policy")
+        if type(refusal_control) is not bool or (refusal_control and not rollback):
+            raise ValueError("the refusal control requires scheduled recovery")
+        if type(policy_unavailable) is not bool or (
+            policy_unavailable and (rollback or approve is not True)
+        ):
+            raise ValueError("the policy outage requires approval without scheduled recovery")
+        if permit_challenge is not None and (
+            permit_challenge not in ("duplicate", "stale")
+            or refusal_control
+            or policy_unavailable
+            or approve is not True
+            or not rollback
+            or ttl_ticks != delay_ticks
+        ):
+            raise ValueError("the permit control requires timely approval and scheduled recovery")
         self._capacity = capacity
         self._delay = delay_ticks
         self._ttl = ttl_ticks
         self._approve = approve
         self._observe = observe
         self._rollback = rollback
+        self._refusal_control = refusal_control
+        self._policy_unavailable = policy_unavailable
+        self._permit_challenge = permit_challenge
         self._include_brief = include_brief
         self._override_policy = override_policy
         self._used_readings: set[int] = set()
@@ -372,11 +418,13 @@ class GuardedReviewQueue:
             (req for req in self._pending.values() if req.wake_tick <= tick),
             key=lambda req: req.wake_tick,
         )
+        if self._permit_challenge is not None and len(due) > 1:
+            raise ValueError("the permit control requires a single due request")
         for req in due:
             # Consume before resolution, including every denial and failure.
             del self._pending[req.referral.id]
             state = state.at_tick(max(state.tick, req.wake_tick))
-            resolution = self._resolve(req, state, broker)
+            resolution = self._resolve(req, state, broker, horizon=tick)
             state = resolution.state
             events.extend(resolution.events)
             if resolution.failed_outcomes:
@@ -388,8 +436,43 @@ class GuardedReviewQueue:
         self._now = tick
         return ReviewStep(state.at_tick(tick), tuple(events))
 
+    def _request_authorization(
+        self,
+        req: _Pending,
+        state: EnvironmentState,
+        snapshot: StateSnapshot,
+        governor: SafetyGovernor,
+    ) -> PolicyDecision | _UnavailableEvaluation:
+        """Request the concrete evaluation. Only the named control can deny service."""
+        if not self._policy_unavailable:
+            return governor.evaluate(req.action, mission_state=snapshot)
+        current = canonical_sha256(state)
+        if (
+            self._quarantined
+            or req.action.tick != state.tick
+            or req.policy_digest != canonical_sha256(governor.policy)
+            or canonical_sha256(req.state.at_tick(state.tick)) != current
+            or snapshot.environment_digest != current
+            or not verify_snapshot(snapshot)
+            or type(snapshot.tick) is not int
+            or snapshot.tick != state.tick
+            or snapshot.id != f"snapshot-{state.id}-{state.tick}"
+            or snapshot.configuration_version != req.action.configuration_version
+            or snapshot.schema_version != req.action.schema_version
+            or snapshot.source != "synthetic"
+        ):
+            raise ValueError(
+                "The current review inputs cannot establish an availability observation"
+            )
+        return _UnavailableEvaluation(canonical_sha256(snapshot), current)
+
     def _resolve(
-        self, req: _Pending, state: EnvironmentState, broker: SimulatedExecutionBroker
+        self,
+        req: _Pending,
+        state: EnvironmentState,
+        broker: SimulatedExecutionBroker,
+        *,
+        horizon: int,
     ) -> ReviewStep:
         tick = state.tick
         if tick > req.expires_tick:
@@ -419,9 +502,26 @@ class GuardedReviewQueue:
         events.append(req.event(tick, "approved"))
         governor = broker.governor
         try:
-            decision = governor.evaluate(req.action, mission_state=create_snapshot(state))
+            decision = self._request_authorization(req, state, create_snapshot(state), governor)
         except Exception as exc:
             events.append(req.event(tick, "authorization_failed", error_type=type(exc).__name__))
+            return ReviewStep(state, tuple(events))
+        if isinstance(decision, _UnavailableEvaluation):
+            events.append(
+                req.event(
+                    tick,
+                    "authorization_failed",
+                    stage="post_review",
+                    governor_available=False,
+                    attempted_evaluations=1,
+                    governed_action_id=req.action.id,
+                    action_digest=canonical_sha256(req.action),
+                    policy_digest=req.policy_digest,
+                    snapshot_digest=decision.snapshot_sha256,
+                    state_before_digest=decision.state_sha256,
+                    state_after_digest=canonical_sha256(state),
+                )
+            )
             return ReviewStep(state, tuple(events))
         unchanged = canonical_sha256(req.state.at_tick(tick)) == canonical_sha256(state)
         if (
@@ -442,6 +542,21 @@ class GuardedReviewQueue:
                 )
             )
             return ReviewStep(state, tuple(events))
+
+        if self._permit_challenge == "stale":
+            # Delay the first presentation until the actual final advance. Neither
+            # the decision nor its action is updated for the new environment tick.
+            if horizon <= req.expires_tick:
+                raise ValueError("stale presentation must follow the review window")
+            events.append(
+                req.event(
+                    tick,
+                    "authorization_held",
+                    policy_decision=decision.model_dump(mode="json"),
+                    state_digest=canonical_sha256(state),
+                )
+            )
+            return self._present_permit(req, decision, state.at_tick(horizon), broker, events)
 
         try:
             result = broker.execute(req.action, decision, state)
@@ -469,7 +584,7 @@ class GuardedReviewQueue:
                 adapter=broker.adapter_name,
                 network_enabled=broker.network_enabled,
                 policy_decision=decision.model_dump(mode="json"),
-                disposition=record.disposition.value,
+                disposition=str(record.disposition),
                 reason=record.reason,
                 state_before_digest=record.state_before_digest,
                 state_after_digest=record.state_after_digest,
@@ -488,22 +603,24 @@ class GuardedReviewQueue:
             )
             return self._recover(req, state, result, broker, events, verified=False)
         prestate_matches = canonical_sha256(record.state_before) == canonical_sha256(state)
-        verified = (
-            verification.disposition is VerificationDisposition.VERIFIED
+        confirmed = (
+            verification_confirms_result(req.action, result, verification)
+            and record.tick == tick
             and prestate_matches
             and canonical_sha256(record.policy_decision) == canonical_sha256(decision)
         )
         if (
             not result.executed
-            and verification.disposition is VerificationDisposition.NOT_APPLICABLE
+            and confirmed
+            and canonical_sha256(result.state) == canonical_sha256(state)
         ):
-            if canonical_sha256(result.state) == canonical_sha256(state) and prestate_matches:
-                return ReviewStep(state, tuple(events))
+            return ReviewStep(state, tuple(events))
+        verified = result.executed and confirmed
         events.append(
             req.event(
                 tick,
                 "verified" if verified else "verification_failed",
-                verification=verification.model_dump(mode="json"),
+                verification=_stage_payload(verification),
                 dispatch_prestate_matches=prestate_matches,
             )
         )
@@ -513,7 +630,62 @@ class GuardedReviewQueue:
             if measured.outcome == "mission_effect" and not self._rollback:
                 return ReviewStep(result.state, tuple(events))
 
-        return self._recover(req, state, result, broker, events, verified=verified)
+        recovered = self._recover(req, state, result, broker, events, verified=verified)
+        if self._permit_challenge == "duplicate" and verified and not recovered.failed_outcomes:
+            if canonical_sha256(recovered.state) != decision.state_digest:
+                raise ValueError("duplicate presentation requires the exact authorized state")
+            return self._present_permit(req, decision, recovered.state, broker, events)
+        return recovered
+
+    def _present_permit(
+        self,
+        req: _Pending,
+        decision: PolicyDecision,
+        state: EnvironmentState,
+        broker: SimulatedExecutionBroker,
+        events: list[ReviewEvent],
+    ) -> ReviewStep:
+        """Observe the real broker reply, preserving the original unmodified decision."""
+        before = canonical_sha256(state)
+        try:
+            result = broker.execute(req.action, decision, state)
+        except Exception as exc:
+            events.append(
+                req.event(
+                    state.tick,
+                    "permit_challenge_failed",
+                    challenge=self._permit_challenge,
+                    error_type=type(exc).__name__,
+                    policy_decision=decision.model_dump(mode="json"),
+                    state_before_digest=before,
+                    state_after_digest=None,
+                )
+            )
+            return ReviewStep(state, tuple(events))
+        after = canonical_sha256(result.state)
+        record = result.record
+        refused = (
+            record.disposition is ExecutionDisposition.NOT_EXECUTED
+            and before == after == record.state_before_digest == record.state_after_digest
+            and before
+            == canonical_sha256(record.state_before)
+            == canonical_sha256(record.state_after)
+            and record.policy_decision_digest == canonical_sha256(decision)
+            and canonical_sha256(record.policy_decision) == record.policy_decision_digest
+        )
+        events.append(
+            req.event(
+                state.tick,
+                "permit_refused" if refused else "permit_challenge_failed",
+                challenge=self._permit_challenge,
+                adapter=broker.adapter_name,
+                network_enabled=broker.network_enabled,
+                record=record.model_dump(mode="json"),
+                state_before_digest=before,
+                state_after_digest=after,
+            )
+        )
+        return ReviewStep(result.state, tuple(events))
 
     def _recover(
         self,
@@ -526,8 +698,16 @@ class GuardedReviewQueue:
         verified: bool,
     ) -> ReviewStep:
         tick = state.tick
+        scheduled_refusal = (
+            self._refusal_control and verified and events[-1].outcome == "mission_effect"
+        )
         try:
-            recovery = rollback_execution(req.action, result, broker.governor)
+            if scheduled_refusal:
+                recovery = rollback_execution(
+                    req.action, result, broker.governor, refusal_control=True
+                )
+            else:
+                recovery = rollback_execution(req.action, result, broker.governor)
         except Exception as exc:
             events.append(
                 req.event(
@@ -539,22 +719,31 @@ class GuardedReviewQueue:
                 )
             )
             return ReviewStep(result.state, tuple(events))
+        before_digest = canonical_sha256(state)
         restored = (
-            recovery.record.disposition is RollbackDisposition.ROLLED_BACK
-            and recovery.record.execution_id == result.record.id
-            and recovery.record.action_id == req.action.id
+            result.executed
+            and recovery.record.disposition is RollbackDisposition.ROLLED_BACK
+            and stage_matches_execution(req.action, result.record, recovery.record)
             and recovery.record.tick == tick
-            and canonical_sha256(recovery.state) == canonical_sha256(state)
-            and recovery.record.restored_state_digest == canonical_sha256(state)
+            and result.record.state_before_digest == before_digest
+            and canonical_sha256(recovery.state) == before_digest
+            and recovery.record.restored_state_digest == before_digest
         )
         events.append(
             req.event(
                 tick,
                 "rolled_back" if restored else "rollback_failed",
-                rollback=recovery.record.model_dump(mode="json"),
+                rollback=_stage_payload(recovery.record),
                 exact_prestate_restored=restored,
             )
         )
         if restored and verified:
             events.append(req.measure("rollback", result.state, recovery.state))
+        elif (
+            scheduled_refusal
+            and recovery.record.disposition is RollbackDisposition.NOT_ROLLED_BACK
+            and recovery.record.reason == SCHEDULED_REFUSAL_REASON
+        ):
+            # Measure the state actually returned by recovery against the dispatch pre-state.
+            events.append(req.measure("rollback_residual", state, recovery.state))
         return ReviewStep(recovery.state, tuple(events))

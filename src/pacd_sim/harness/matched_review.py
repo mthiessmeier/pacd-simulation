@@ -24,6 +24,47 @@ def _bound_action_bytes(action: DefensiveAction) -> bytes:
     return canonical_json_bytes(fields)
 
 
+def _specialist_reading(reading: BaselineObservation) -> BaselineObservation:
+    """Rebuild a plain sensor input before either specialist can inspect the object."""
+    message = "Matched review requires only a validated tick, subject_id and signal"
+    if type(reading) is not BaselineObservation:
+        raise ValueError(message)
+    # A frozen model copied with updates can carry undeclared values that its
+    # serializer omits, including fields that only one policy could consume.
+    fields = vars(reading)
+    supplied = getattr(reading, "__pydantic_fields_set__", None)
+    expected = {"tick", "subject_id", "signal"}
+    if (
+        type(fields) is not dict
+        or type(supplied) is not set
+        or any(type(key) is not str for key in fields)
+        or any(type(key) is not str for key in supplied)
+        or fields.keys() != expected
+        or supplied != expected
+        or getattr(reading, "__pydantic_extra__", ...) is not None
+        or getattr(reading, "__pydantic_private__", ...) is not None
+        or type(fields["tick"]) is not int
+        or (fields["subject_id"] is not None and type(fields["subject_id"]) is not str)
+        or type(fields["signal"]) is not float
+    ):
+        raise ValueError(message)
+    try:
+        return BaselineObservation.model_validate(fields, strict=True)
+    except ValueError as error:
+        raise ValueError(message) from error
+
+
+def bind_specialist_delivery(
+    reading: BaselineObservation, *, tick: int, subject_id: str | None, signal: float
+) -> BaselineObservation:
+    """Keep valid-looking adapter substitutions out of both specialist calls."""
+    clean = _specialist_reading(reading)
+    expected = {"tick": tick, "signal": signal, "subject_id": subject_id}
+    if canonical_json_bytes(clean) != canonical_json_bytes(expected):
+        raise ValueError("Matched review requires the delivered tick, subject_id and signal")
+    return clean
+
+
 class MatchedReviewTeam:
     """Two sensor-only roles sharing one evaluator-defined submission opportunity."""
 
@@ -34,8 +75,10 @@ class MatchedReviewTeam:
     def propose(
         self, reading: BaselineObservation, ordinal: int, protocol: str
     ) -> tuple[tuple[DefensiveAction, ...], dict[str, object]]:
-        step = self.planner.observe(reading)
-        roles = (("static", propose_review(reading)), ("pacd", step.proposal))
+        reading = _specialist_reading(reading)
+        # Only immutable primitives remain. Each role gets a distinct model and field set.
+        step = self.planner.observe(reading.model_copy())
+        roles = (("static", propose_review(reading.model_copy())), ("pacd", step.proposal))
         decisions = []
         role_ids: dict[str, str | None] = {}
         for role, proposal in roles:

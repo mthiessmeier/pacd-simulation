@@ -1,5 +1,29 @@
 # PACD Environment Bootstrap — Work Log
 
+## Retry evidence and diagnostic recovery · December 30, 2026
+
+Continued #51 from its published faulting revision and preserved the local
+repair as its direct descendant. Tested both defenders and all three fault
+sites, including the successful retry and refusal of contradictory captures.
+Rechecked earlier retained ancestors after observing a later failure.
+Kept worker exception identity separate from the controlled outage and
+from every completed measurement.
+
+Bound the paired raw observation to the owned episode interval and matching
+configuration. Rechecked the completion snapshot after verification report
+assembly. Withheld a loss point when a completed repeat used an incompatible
+profile. These are diagnostic evidence checks. The original scope, accepted
+rows, disputed definitions and owner reservations remain unchanged.
+
+## Observation quality and guarded recovery · December 22
+
+Reconstructed the reviewed passive delivery, isolated the successor and
+rechecked custody. Added matched impairment, review, calibration, verification,
+recovery and variation controls. The first two evidence updates together
+touch 24 implementation, 25 acceptance or control and 10 draft definition
+rows. They change no dispositions. The [handoff](SESSION_HANDOFF.md)
+distinguishes the source history, public projection and actual main.
+
 ## R-MD-109 local pilot · November 29
 
 The owner approved local phase delivery, the run-limitations pilot and in-scope remediation. The [handoff](SESSION_HANDOFF.md) tracks the implementation and review corrections. The private packet `review/autonomous-phase-plan-20261129` retains the initial failures, public diagnostic identities, exact-head gates and both independent review histories.

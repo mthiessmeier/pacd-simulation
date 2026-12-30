@@ -5,6 +5,7 @@ from typing import Literal
 
 from pacd_sim.actions.models import DefensiveAction
 from pacd_sim.configuration import GuardedReviewConfig, MissionModelStudy
+from pacd_sim.constants import PermitChallenge
 from pacd_sim.defenders.observations import BaselineObservation
 from pacd_sim.environment.availability import (
     AvailabilityReport,
@@ -205,12 +206,19 @@ class ExpectedReviewQueue:
         rows: list[dict[str, object]],
         mission_timeline: list[GuardedStatePoint] | None = None,
         model_study: MissionModelStudy | None = None,
+        *,
+        refusal_control: bool = False,
+        policy_unavailable: bool = False,
+        permit_challenge: PermitChallenge | None = None,
     ) -> None:
         self.config = config
         self.governor = governor
         self.rows = rows
         self.mission_timeline = mission_timeline
         self.model_study = model_study
+        self.refusal_control = refusal_control
+        self.policy_unavailable = policy_unavailable
+        self.permit_challenge = permit_challenge
         self.pending: list[_ExpectedRequest] = []
         self.history: list[tuple[BaselineObservation, bool]] = []
 
@@ -363,6 +371,8 @@ class ExpectedReviewQueue:
     def advance(self, horizon: int, state: EnvironmentState) -> EnvironmentState:
         # Sort stably so equal deadlines preserve the governed observation order.
         due = sorted((r for r in self.pending if r.wake <= horizon), key=lambda r: r.wake)
+        if self.permit_challenge and due and (len(due) != 1 or horizon != self.config.end_tick):
+            raise ValueError("Permit controls require one review due during the final advance")
         self.pending = [r for r in self.pending if r.wake > horizon]
         for req in due:
             state = state.at_tick(req.wake)
@@ -397,6 +407,27 @@ class ExpectedReviewQueue:
 
         record("approved")
         action = req.action
+        if self.policy_unavailable:
+            current = canonical_sha256(before)
+            if (
+                action.tick != before.tick
+                or canonical_sha256(req.submitted_state.at_tick(before.tick)) != current
+                or canonical_sha256(self.governor.policy) != req.policy_digest
+            ):
+                raise ValueError("The unavailable request must match the admitted policy and state")
+            record(
+                "authorization_failed",
+                stage="post_review",
+                governor_available=False,
+                attempted_evaluations=1,
+                governed_action_id=action.id,
+                action_digest=canonical_sha256(action),
+                policy_digest=req.policy_digest,
+                snapshot_digest=canonical_sha256(create_snapshot(before)),
+                state_before_digest=current,
+                state_after_digest=current,
+            )
+            return before
         decision = self.governor.evaluate(action, mission_state=create_snapshot(before))
         policy = decision.model_dump(mode="json")
         unchanged = canonical_sha256(req.submitted_state.at_tick(before.tick)) == canonical_sha256(
@@ -417,6 +448,14 @@ class ExpectedReviewQueue:
                 dispatch_suspended=False,
             )
             return before
+
+        if self.permit_challenge == "stale":
+            record(
+                "authorization_held", policy_decision=policy, state_digest=canonical_sha256(before)
+            )
+            held = before.at_tick(self.config.end_tick)
+            self._expected_refusal(req, decision, held)
+            return held
 
         # The bound unique session is active in the submitted state. A valid dispatch changes
         # exactly that session, preserving all other field values and entity memberships.
@@ -465,14 +504,30 @@ class ExpectedReviewQueue:
             dispatch_prestate_matches=True,
         )
         source = MissionAction(req.digest, action.id, execution_id)
-        record(
-            "mission_effect",
-            stage="execution",
-            **_expected_mission_effect(
-                before, after, self.mission_timeline, source, model_study=self.model_study
-            ),
+        effect = _expected_mission_effect(
+            before, after, self.mission_timeline, source, model_study=self.model_study
         )
+        record("mission_effect", stage="execution", **effect)
         if not self.config.rollback:
+            return after
+        if self.refusal_control:
+            # The independently projected isolation is the only possible residual.
+            # The actual recovery state must produce a second matching measurement.
+            refusal = RollbackRecord.model_validate(
+                {
+                    **common,
+                    "id": f"rollback-{execution_id}",
+                    "disposition": RollbackDisposition.NOT_ROLLED_BACK,
+                    "restored_state_digest": canonical_sha256(after),
+                    "reason": "scheduled rollback refused by the synthetic diagnostic control",
+                }
+            )
+            record(
+                "rollback_failed",
+                rollback=refusal.model_dump(mode="json"),
+                exact_prestate_restored=False,
+            )
+            record("mission_effect", stage="rollback_residual", **effect)
             return after
         rollback = RollbackRecord.model_validate(
             {
@@ -498,4 +553,66 @@ class ExpectedReviewQueue:
                 model_study=self.model_study,
             ),
         )
+        if self.permit_challenge == "duplicate":
+            self._expected_refusal(req, decision, before)
         return before
+
+    def _expected_refusal(
+        self, req: _ExpectedRequest, original: PolicyDecision, state: EnvironmentState
+    ) -> None:
+        """Project the refused presentation without asking the broker for its answer."""
+        action = req.action
+        current = canonical_sha256(state)
+        fresh = self.governor.evaluate(action, mission_state=create_snapshot(state))
+        # For the unused stale decision, only the state's tick has advanced. The
+        # original action, policy and governance context remain bound to the due tick.
+        if (
+            original.tick != req.expiry
+            or canonical_sha256(req.submitted_state.at_tick(state.tick)) != current
+            or canonical_sha256(fresh)
+            != canonical_sha256(original.model_dump(mode="json") | {"state_digest": current})
+        ):
+            raise ValueError("Permit challenge differs from its approved request")
+        if self.permit_challenge == "duplicate":
+            if state.tick != original.tick or current != original.state_digest:
+                raise ValueError("Replay must use the original authorized state")
+            reason = "approved action ID already consumed in this episode"
+        else:
+            if state.tick <= req.expiry or current == original.state_digest:
+                raise ValueError("Stale presentation must be unused beyond the review window")
+            reason = "policy decision is not an exact fresh governor authorization"
+        unchanged = state.model_dump(mode="json")
+        self._emit(
+            req.referral,
+            state.tick,
+            "permit_refused",
+            request_digest=req.digest,
+            challenge=self.permit_challenge,
+            adapter="simulated_only",
+            network_enabled=False,
+            state_before_digest=current,
+            state_after_digest=current,
+            record={
+                "id": f"execution-{action.id}",
+                "tick": state.tick,
+                "source": "synthetic",
+                "schema_version": action.schema_version,
+                "configuration_version": original.policy_version,
+                "action_id": action.id,
+                "action_configuration_version": action.configuration_version,
+                "action_type": action.action_type,
+                "target_id": action.target_id,
+                "authorized_action_digest": canonical_sha256(action),
+                "authorized_state_digest": original.state_digest,
+                "policy_decision": original.model_dump(mode="json"),
+                "policy_decision_id": original.id,
+                "policy_decision_digest": canonical_sha256(original),
+                "policy_digest": req.policy_digest,
+                "disposition": "NOT_EXECUTED",
+                "reason": reason,
+                "state_before_digest": current,
+                "state_after_digest": current,
+                "state_before": unchanged,
+                "state_after": unchanged,
+            },
+        )
